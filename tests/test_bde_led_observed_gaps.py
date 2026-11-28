@@ -54,6 +54,7 @@ COMFORT = synthetic_payload(MODE, bytes.fromhex("0300"))
 STOVE = synthetic_payload(MODE, bytes.fromhex("0400"))
 ECO_SUMMER = synthetic_payload(MODE, bytes.fromhex("0100"))
 DARK_STATUS = synthetic_payload(STATUS, bytes.fromhex("0a100080"))
+WINTER_RUNNING_BLANK = (MODE, STATUS_1A930080, VALVES, RPM)
 OBSERVED_CONTEXTS = (
     (MODE, STATUS_12930080, VALVES, RPM),
     (MODE, STATUS_12930082, VALVES_67, RPM),
@@ -65,6 +66,7 @@ OBSERVED_CONTEXTS = (
     (MODE, STATUS_12930090, VALVES_A7, RPM),
     (MODE, STATUS_12930090, VALVES_C7, RPM),
     (MODE, STATUS_12930090, VALVES_E7, RPM),
+    WINTER_RUNNING_BLANK,
     (MODE, STATUS_12930092, VALVES_C7, RPM),
     (MODE, STATUS_12930092, VALVES_E7, RPM),
     (MODE, STATUS_1A930082, VALVES_67, RPM),
@@ -95,6 +97,7 @@ OBSERVED_CONTEXTS = (
         "winter-12930090-a7",
         "winter-12930090-c7",
         "winter-12930090-e7",
+        "winter-1a930080-27",
         "winter-12930092-c7",
         "winter-12930092-e7",
         "winter-1a930082-67",
@@ -328,20 +331,23 @@ def test_nonmonotonic_receipt_cannot_refresh_a_reference(stream, context, source
     assert display.green_led(11) is True
 
 
-def test_only_the_separately_observed_morning_context_assigns_heating_and_fan(
-    stream, context
-):
+def test_led_heating_and_fan_have_independently_confirmed_contexts(stream, context):
     display, feed = stream
     morning = context[1] == STATUS_12930092 and context[2] == VALVES
-    fan = 3 if context[1] == STATUS_1A930082 else 2 if morning else None
+    stage_two = morning or (context[1] == STATUS_12930080 and context[2] == VALVES)
+    fan = 3 if context[1] == STATUS_1A930082 else 2 if stage_two else None
+    operating_field = "heating" if morning else None
+    if context[:3] == (MODE, STATUS_1A930080, VALVES):
+        operating_field = "blank"
     for at in (0, 5, 10, 15):
         feed(b"".join(context), at)
         assert display.green_led(at) is True
-        assert display.value(at) == ("heating" if morning and at == 15 else None)
+        assert display.value(at) == (operating_field if at == 15 else None)
         assert display.fan_level(at) == fan
     if morning:
         assert display.value(22) == "heating"
         assert display.value(22.000001) is None
+    if stage_two:
         assert display.fan_level(22) == 2
         assert display.fan_level(22.000001) is None
         assert display.green_led(23) is True
@@ -413,7 +419,14 @@ async def test_ha_receiver_publishes_the_references_and_invalidates_on_disconnec
             assert not state.attributes.get("assumed_state", False)
         await receive_at(5, UNOBSERVED_VALVES, "unavailable")
         await receive_at(6, b"".join(OBSERVED_CONTEXTS[0]), "on")
-        await receive_at(7, DARK_STATUS, "off")
+        fan_id = sensor_entities["controller_fan_level"].entity_id
+        assert hass.states.is_state(fan_id, "2")
+        assert hass.states.is_state(
+            sensor_entities["bde_operating_display"].entity_id, "unmapped"
+        )
+        await receive_at(6.5, VALVES_A7, "unavailable")
+        assert hass.states.is_state(fan_id, "unavailable")
+        await receive_at(7, DARK_STATUS + VALVES, "off")
         await receive_at(8, STATUS_12930080, "on")
         await receive_at(9, MODE + STATUS_12930092 + VALVES_A7 + RPM, "on")
         await receive_at(10, VALVES, "on")
@@ -427,7 +440,7 @@ async def test_ha_receiver_publishes_the_references_and_invalidates_on_disconnec
             )
             assert hass.states.is_state(
                 sensor_entities["bde_operating_display"].entity_id,
-                "heating" if at >= 25 else "unavailable",
+                "heating" if at >= 25 else "qualifying",
             )
         await receive_at(112, VALVES_A7, "on")
         assert hass.states.is_state(
@@ -438,9 +451,11 @@ async def test_ha_receiver_publishes_the_references_and_invalidates_on_disconnec
         assert hass.states.get(registered.entity_id).attributes["state_basis"] == (
             "display_reference"
         )
-        assert all(
-            hass.states.is_state(entity.entity_id, "unavailable")
-            for entity in sensor_entities.values()
+        assert hass.states.is_state(
+            sensor_entities["bde_operating_display"].entity_id, "unmapped"
+        )
+        assert hass.states.is_state(
+            sensor_entities["controller_fan_level"].entity_id, "unavailable"
         )
         for at, context in enumerate(OBSERVED_CONTEXTS[6:], start=115):
             await receive_at(at, b"".join(context), "on")
@@ -448,7 +463,14 @@ async def test_ha_receiver_publishes_the_references_and_invalidates_on_disconnec
             assert state.attributes["state_basis"] == "display_reference"
             assert not state.attributes.get("assumed_state", False)
             assert hass.states.is_state(
-                sensor_entities["bde_operating_display"].entity_id, "unavailable"
+                sensor_entities["bde_operating_display"].entity_id,
+                "qualifying" if context == WINTER_RUNNING_BLANK else "unmapped",
+            )
+        for delta in (1, 6, 11, 16):
+            await receive_at(at + delta, b"".join(WINTER_RUNNING_BLANK), "on")
+            assert hass.states.is_state(
+                sensor_entities["bde_operating_display"].entity_id,
+                "blank" if delta == 16 else "qualifying",
             )
         runtime = entry.runtime_data
         reader.feed_eof()

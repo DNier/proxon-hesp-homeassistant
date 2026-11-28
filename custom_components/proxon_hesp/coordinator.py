@@ -7,6 +7,7 @@ from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
+from math import isclose
 from zoneinfo import ZoneInfo
 
 from homeassistant.core import HomeAssistant, callback
@@ -200,6 +201,11 @@ class ProxonRuntime:
             return None
         return self.bde_display.value(time.monotonic())
 
+    def get_bde_operating_display_state(self) -> str | None:
+        if not self.connected:
+            return None
+        return self.bde_display.operating_state(time.monotonic())
+
     def get_bde_green_led(self) -> bool | None:
         if not self.connected or self.profile != PROFILE:
             return None
@@ -374,6 +380,44 @@ class ProxonRuntime:
         item = self.values.get(key)
         return item[0] if item is not None and now - item[1] < STALE_SECONDS else None
 
+    def fan_control(self, direction: str) -> dict:
+        """Describe a received control and how it matches its curve."""
+        control = self.get(f"fan_{direction}_control")
+        raw = control.value if control is not None else None
+        stages = [
+            reading.value if reading is not None else None
+            for reading in (
+                self.get(f"fan_{direction}_stage_{stage}") for stage in range(1, 5)
+            )
+        ]
+        matched = None
+        if raw is not None:
+            matched = next(
+                (
+                    value
+                    for value in stages
+                    if value is not None
+                    and isclose(raw / 100, value, rel_tol=0, abs_tol=0.0001)
+                ),
+                None,
+            )
+        if not self.connected:
+            status = "disconnected"
+        elif raw is None:
+            status = "control_not_fresh"
+        elif matched is not None:
+            status = "matched_stage"
+        elif None in stages:
+            status = "incomplete_curve"
+        else:
+            status = "no_matching_stage"
+        return {
+            "raw_control": raw,
+            "configured_stages_percent": stages,
+            "matched_percent": matched,
+            "status": status,
+        }
+
     def diagnostics(self) -> dict:
         counters = {
             name: value + getattr(self.previous_stats, name)
@@ -403,6 +447,10 @@ class ProxonRuntime:
             "reconnects": self.reconnects,
             "statistics": counters,
             "fresh_keys": sorted(key for key in self.values if self.get(key)),
+            "fan_control": {
+                direction: self.fan_control(direction)
+                for direction in ("supply", "extract")
+            },
             "application_bytes_sent": self.application_bytes_sent,
             "clock_bytes_attempted": self.clock_bytes_attempted,
             "clock_bytes_confirmed": self.clock_bytes_confirmed,

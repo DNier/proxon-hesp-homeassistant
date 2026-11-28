@@ -3,6 +3,29 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.16.26 – Regler-Luftstufe 2 und Diagnose der BDE-Betriebsanzeige
+
+- Für das ausgewählte **P2-Referenzgerät** erkennt Home Assistant in
+  **Eco Winter** eine weitere bestätigte Kombination für die
+  **Regler-Luftstufe 2**. Die Zuordnung erfordert frische Betriebsart,
+  Status, Ventilwort und eine positive Verdichterdrehzahl.
+- Bei einer weiteren bestätigten Kombination in **Eco Winter** zeigt das
+  P2-Referenzgerät **Obere grüne BDE-LED Ein** und **Betriebsfeld leer**.
+  Die Kombination ist auch mit laufendem Verdichter belegt. Die LED
+  erscheint bei frischen Quelldaten, das Betriebsfeld nach Bestätigung.
+- Der Diagnoseexport zeigt die Zu- und Abluft-Ansteuerung getrennt von den
+  jeweils konfigurierten Stufenwerten. Er zeigt auch, ob ein empfangener
+  Stellwert einem dieser Stufenwerte entspricht.
+- Die optionale **BDE-Betriebsanzeige** unterscheidet bei verbundenem Empfang
+  fehlende oder veraltete Anzeigedaten, eine laufende Bestätigung und
+  **Anzeige nicht zugeordnet**. Das gilt auch für noch offene Kombinationen
+  in Komfort. Bei getrenntem Empfänger erscheint **Nicht verfügbar**.
+
+Die Entitäts-ID und die Aktivierungseinstellung bleiben erhalten.
+Automationen für bestätigte Betriebsanzeigen können die Zustände
+`heating`, `cooling` und `blank` gezielt verwenden.
+[Zustände und Belege (Englisch)](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/docs/BDE_DISPLAY_EVIDENCE.md).
+
 ## 0.16.25 – Grüne BDE-LED im Ofenbetrieb
 
 - Die optionale **Obere grüne BDE-LED** erkennt am ausgewählten

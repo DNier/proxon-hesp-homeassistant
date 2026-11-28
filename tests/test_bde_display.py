@@ -17,7 +17,7 @@ from pytest_homeassistant_custom_component.common import (
     get_scheduled_timer_handles,
 )
 
-from custom_components.proxon_hesp.bde_display import BdeDisplay
+from custom_components.proxon_hesp.bde_display import DISPLAY_STATES, BdeDisplay
 from custom_components.proxon_hesp.binary_sensor import (
     async_setup_entry as setup_binary_sensors,
 )
@@ -74,9 +74,16 @@ def checked(body):
 
 
 STATUS_8200111A = checked(STATUS[:8] + bytes.fromhex("1a110082"))
+COMFORT_UNMAPPED = (
+    checked(MODE[:8] + b"\x03\x00"),
+    checked(STATUS[:8] + bytes.fromhex("1a930080")),
+    VALVES,
+    RPM,
+)
 # Synthetic frames for complete display-backed payload contexts; replay timing
 # is synthetic and is not an original transport recording.
 STATUS_8200931A = checked(STATUS[:8] + bytes.fromhex("1a930082"))
+STATUS_8000931A = checked(STATUS[:8] + bytes.fromhex("1a930080"))
 STATUS_92009312 = checked(STATUS[:8] + bytes.fromhex("12930092"))
 P2_HEATING_SOURCES = (
     (MODE, STATUS_8200931A, VALVES, RPM),
@@ -353,6 +360,56 @@ def test_complete_p2_references_remain_disabled_without_display_opt_in(sources):
         assert display.value(clock.now) is None
         assert display.green_led(clock.now) is None
         assert display.fan_level(clock.now) is None
+
+
+def test_p2_running_blank_and_led_keep_independent_qualification(led_stream):
+    display, feed = led_stream
+    sources = (MODE, STATUS_8000931A, VALVES, RPM)
+    for now in (0, 5, 10, 14.999):
+        feed(b"".join(sources), now)
+        assert display.value(now) is None
+        assert display.operating_state(now) == "qualifying"
+        assert display.green_led(now) is True
+    feed(RPM, 15)
+    assert display.value(15) == display.operating_state(15) == "blank"
+    feed(b"".join(sources), 16)
+    assert display.value(23) == "blank"
+    assert display.value(23.001) is None
+    assert display.operating_state(23.001) == "stale_sources"
+    assert display.green_led(24) is True
+    assert display.green_led(24.001) is None
+
+
+@pytest.mark.parametrize(
+    ("p2_reference", "mode", "status", "valves", "rpm", "led"),
+    (
+        (True, MODE, STATUS_8000931A, VALVES, STOPPED, None),
+        (True, MODE, STATUS_8000931A, A7, RPM, None),
+        (True, MODE, STATUS_8200111A, VALVES, RPM, None),
+        (
+            True,
+            checked(MODE[:8] + bytes.fromhex("0300")),
+            STATUS_8000931A,
+            VALVES,
+            RPM,
+            True,
+        ),
+        (False, MODE, STATUS_8000931A, VALVES, RPM, None),
+    ),
+)
+def test_running_blank_does_not_expand_to_unobserved_contexts(
+    p2_reference, mode, status, valves, rpm, led
+):
+    display = BdeDisplay(p2_reference=p2_reference, supports_green_led=True)
+    clock = SimpleNamespace(now=0.0)
+    decoder = Decoder(
+        lambda source, readings: display.observe(source, readings, clock.now)
+    )
+    for clock.now in (0, 5, 10, 15, 20):
+        decoder.feed(mode + status + valves + rpm)
+    assert display.value(clock.now) is None
+    assert display.operating_state(clock.now) == "unmapped"
+    assert display.green_led(clock.now) is led
 
 
 @pytest.mark.parametrize("sources", P2_HEATING_SOURCES)
@@ -807,7 +864,7 @@ async def test_ha_defaults_identity_availability_unknown_mode_reload_and_recover
         probe = ProxonSensor(
             entry, next(d for d in DESCRIPTIONS if d.key == "bde_operating_display")
         )
-        assert hass.states.get(entity_id).state == "unavailable"
+        assert hass.states.get(entity_id).state == "waiting_for_sources"
 
         async def receive_at(data, now):
             clock.now = now
@@ -816,27 +873,27 @@ async def test_ha_defaults_identity_availability_unknown_mode_reload_and_recover
 
         for now in (100, 105, 110):
             await receive_at(all_sources, now)
-            assert hass.states.get(entity_id).state == "unavailable"
+            assert hass.states.get(entity_id).state == "qualifying"
         await receive_at(all_sources, 115)
         state = hass.states.get(entity_id)
         assert state.state == expected_state
         assert state.attributes["device_class"] == "enum"
-        assert state.attributes["options"] == ["heating", "blank", "cooling"]
+        assert state.attributes["options"] == list(DISPLAY_STATES)
         assert "state_class" not in state.attributes
         assert "unit_of_measurement" not in state.attributes
         clock.now = 122.001
-        assert not probe.available
-        assert probe.native_value is None
+        assert probe.available
+        assert probe.native_value == "stale_sources"
         for now in (123, 128, 133, 138):
             await receive_at(all_sources, now)
             if now == 123:
-                assert hass.states.get(entity_id).state == "unavailable"
+                assert hass.states.get(entity_id).state == "qualifying"
         assert hass.states.get(entity_id).state == expected_state
         # A rejected-mode-only chunk yields no typed readings, yet must notify HA.
         rejected = runtime.decoder.stats.value_rejected
         await receive_at(checked(sources[0][:8] + b"\xff\xff"), 138)
         assert runtime.decoder.stats.value_rejected == rejected + 1
-        assert hass.states.get(entity_id).state == "unavailable"
+        assert hass.states.get(entity_id).state == "waiting_for_sources"
         for now in (139, 144, 149, 154):
             await receive_at(all_sources, now)
         assert hass.states.get(entity_id).state == expected_state
@@ -849,7 +906,7 @@ async def test_ha_defaults_identity_availability_unknown_mode_reload_and_recover
         assert runtime.task is None and runtime.timer is None
         assert registry.async_get(entity_id).name == "My BDE display"
         assert registry.async_get(entity_id).disabled_by is None
-        assert hass.states.get(entity_id).state == "unavailable"
+        assert hass.states.get(entity_id).state == "waiting_for_sources"
         for now in (160, 165, 170, 175):
             await receive_at(all_sources, now)
         assert hass.states.get(entity_id).state == expected_state
@@ -861,10 +918,10 @@ async def test_ha_defaults_identity_availability_unknown_mode_reload_and_recover
         await hass.async_block_till_done()
         assert entry.runtime_data.connected
         assert entry.runtime_data.reconnects == 1
-        assert hass.states.get(entity_id).state == "unavailable"
+        assert hass.states.get(entity_id).state == "waiting_for_sources"
         for now in (180, 185, 190):
             await receive_at(all_sources, now)
-            assert hass.states.get(entity_id).state == "unavailable"
+            assert hass.states.get(entity_id).state == "qualifying"
         await receive_at(all_sources, 195)
         assert hass.states.get(entity_id).state == expected_state
         # Both directions use the same entity and require a new 15-second proof.
@@ -872,12 +929,12 @@ async def test_ha_defaults_identity_availability_unknown_mode_reload_and_recover
         other_state = "heating" if expected_state == "blank" else "blank"
         for now in (196, 201, 206):
             await receive_at(b"".join(other_sources), now)
-            assert hass.states.get(entity_id).state == "unavailable"
+            assert hass.states.get(entity_id).state == "qualifying"
         await receive_at(b"".join(other_sources), 211)
         assert hass.states.get(entity_id).state == other_state
         for now in (212, 217, 222):
             await receive_at(all_sources, now)
-            assert hass.states.get(entity_id).state == "unavailable"
+            assert hass.states.get(entity_id).state == "qualifying"
         await receive_at(all_sources, 227)
         assert hass.states.get(entity_id).state == expected_state
         assert (
@@ -889,11 +946,11 @@ async def test_ha_defaults_identity_availability_unknown_mode_reload_and_recover
         assert registry.async_get(entity_id).name == "My BDE display"
         # Expired state must also notify when the next chunk is rejected-only.
         await receive_at(checked(sources[0][:8] + b"\xff\xff"), 234.001)
-        assert hass.states.get(entity_id).state == "unavailable"
+        assert hass.states.get(entity_id).state == "waiting_for_sources"
         assert await hass.config_entries.async_unload(entry.entry_id)
 
 
-async def test_silent_stream_publishes_unavailable_at_scheduled_source_deadline(
+async def test_silent_stream_publishes_stale_sources_at_scheduled_source_deadline(
     hass, frames, display_context
 ):
     """Drive the real event-loop timer, including a refreshed earliest deadline."""
@@ -977,7 +1034,7 @@ async def test_silent_stream_publishes_unavailable_at_scheduled_source_deadline(
         assert hass.states.get(registered.entity_id).state == expected_state
         await advance_to(23.002)
         # The stored HA state changes during a completely silent receive stream.
-        assert hass.states.get(registered.entity_id).state == "unavailable"
+        assert hass.states.get(registered.entity_id).state == "stale_sources"
         assert runtime.bde_display.expires_at is None
         assert_one_expiry_timer()
         assert len(diagnostics_updates) == updates_at_general_tick
@@ -985,6 +1042,15 @@ async def test_silent_stream_publishes_unavailable_at_scheduled_source_deadline(
         assert runtime.get("fan_level") is not None
         await advance_to(25)
         assert len(diagnostics_updates) == updates_at_general_tick + 1
+        # A complete Comfort tuple has a deadline even without a display mapping.
+        await receive_at(b"".join(COMFORT_UNMAPPED), 26)
+        assert hass.states.get(registered.entity_id).state == "unmapped"
+        await advance_to(30)
+        assert runtime.timer.when() == pytest.approx(start + 32.001, abs=0.00001)
+        await advance_to(32.002)
+        assert hass.states.get(registered.entity_id).state == "stale_sources"
+        assert runtime.bde_display.expires_at is None
+        assert_one_expiry_timer()
         assert await hass.config_entries.async_unload(entry.entry_id)
         assert runtime.timer is None
         assert runtime._next_general_expiry is None
@@ -1667,4 +1733,9 @@ def test_display_enum_has_specific_labels_in_both_languages():
         ]["state"]
         assert states["blank"] == label
         assert states["cooling"] == cooling
-        assert set(states) == {"heating", "blank", "cooling"}
+        assert set(states) == set(DISPLAY_STATES)
+        assert states["unmapped"] == (
+            "Anzeige nicht zugeordnet"
+            if name.endswith("/de.json")
+            else "Display not mapped"
+        )

@@ -354,6 +354,12 @@ stage, not measured voltage, airflow, fan speed, operating mode or Auto/manual
 selection. Configured stages, current control percentages and measured speeds
 remain separate readings.
 
+The diagnostics export includes both direction-specific control values without a
+unit, the fresh curve, the matched percentage and the reason if the match is
+missing. For example, a fresh control pair of 2000/6000 with 25/40/52/100 %
+curves remains inspectable as `no_matching_stage` for both directions.
+[Diagnostic fields](DIAGNOSTICS.md#diagnosedaten-herunterladen)
+
 During transitions, the request and control values can change before the next
 controller-status poll, approximately five seconds later in reviewed captures.
 Keep requested level, reported level, current control percentages and measured rpm
@@ -633,9 +639,10 @@ Mode, complete status and valve words, and finite positive compressor RPM must
 all have actually arrived within eight seconds. Stale sources, different words
 or zero speed do not admit these new contexts. A mode change still requires a
 new status receipt. These finite additions do not define individual bits or
-extend the existing inferred-continuity word set. Only the last combination
-also adds the independently documented heating-label and level-2 rules; the
-other three add no operating-display, fan or PTC interpretation.
+extend the existing inferred-continuity word set. In 0.16.23 the last
+combination also gained a heating-label and level-2 rule. The later
+[native Eco Winter trial](BDE_DISPLAY_EVIDENCE.md#controller-fan-level-2-in-a-native-eco-winter-trial)
+supports controller fan level 2 for `12930080 / 27000000`.
 
 **From 0.16.24:** The directly reported continuously green LED across the
 extended November observation also admits the finite Eco Winter and Comfort
@@ -655,6 +662,11 @@ positive RPM, once with PTC-Wohnen On and once Off. Only this complete tuple
 is added under the existing P2/freshness checks; other Stove words and a
 general mode-independent bit-8 rule remain unassigned.
 [Stove evidence and limits](BDE_DISPLAY_EVIDENCE.md#additional-stove-led-reference-01625).
+
+**From 0.16.26:** Eco Winter with `1a930080 / 27000000` and fresh positive
+compressor speed also reports LED On for the selected P2 reference display.
+The same exact context has its own confirmed blank operating field.
+[Display evidence](BDE_DISPLAY_EVIDENCE.md#evidence-and-time-alignment).
 
 **From 0.16.18:** Both checksum-validated sources, `118000 / 020A / 2` for
 mode and `224000 / 0208 / 4` for status, must have arrived within the last
@@ -737,11 +749,12 @@ literal label and level 2. The seven-second source bound and 15-second initial
 heating qualification remain in force. Qualified heating may continue between
 the admitted `0xA7` and `0x27` valve contexts while all four sources remain
 fresh and valid; the photographs are not retroactive qualification replays.
-From 0.16.5 the same entity additionally reports `blank` only for Eco Winter,
+From 0.16.5 the same entity reports `blank` for Eco Winter,
 full `0208=0x8000100A`, full `006C=0x25` and finite compressor speed exactly zero.
 Two independent device-minute-backed references support this blank-label
-context. It describes the absent visible BDE operating label, not absent heat
-output, a PTC state or a general idle state.
+context. From 0.16.26 the P2 reference option also admits Eco Winter with
+`0208=0x8000931A`, `006C=0x27` and fresh positive compressor speed.
+Both contexts describe the visible operating field on the BDE.
 
 With **P2 reference BDE display** enabled, the same entity reports `cooling`
 for Comfort with full
@@ -756,6 +769,9 @@ requires 15 seconds of actual valid receptions. Already qualified heating
 continues between admitted heating contexts for the active display profile
 while every source remains fresh and valid. Changes to blank or cooling,
 unassigned contexts and invalid or expired sources start a new qualification
-window. Other combinations are unavailable. The existing entity
-identity, opt-in setting and general telemetry freshness are preserved.
+window. While connected, the entity reports `unmapped` for combinations that
+have no confirmed label, `waiting_for_sources` for incomplete observations,
+`stale_sources` for expired inputs and `qualifying` during the stability check.
+The existing entity identity, opt-in setting and general telemetry freshness
+are preserved.
 [Evidence and regression scope](BDE_DISPLAY_EVIDENCE.md).

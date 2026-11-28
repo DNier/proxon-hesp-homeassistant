@@ -13,6 +13,15 @@ Hardwareprofil, letzten gültigen Empfang und vorhandene Mitschnitte.
 Konfigurierte Netzwerkadressen und Identifikatoren lässt die Integration aus.
 Metadaten, Nutzermarkierungen und Busdaten trotzdem vor dem Teilen prüfen.
 
+`fan_control` zeigt Zu- (`supply`) und Abluft (`extract`) getrennt. Für jede
+Richtung enthält der Export den aktuellen `raw_control` ohne Einheit, die vier
+frisch empfangenen `configured_stages_percent` und den zugeordneten
+`matched_percent`. Fehlende oder veraltete Werte erscheinen als `null`.
+`status` erklärt den Vergleich mit `matched_stage`, `no_matching_stage`,
+`incomplete_curve`, `control_not_fresh` oder `disconnected`. Der Rohstellwert
+steht auch bei unverfügbarem Prozentsensor bereit, solange der Stellwert
+frisch empfangen wird. [Lüfterstellwerte](DATA_POINTS.md#fan-control-values-and-update-timing)
+
 `application_bytes_sent` zählt die seit dem Laden der Integration zur
 Übertragung übergebenen Bytes. Eine erforderliche Kalenderkorrektur per
 Schaltfläche oder Sommer-/Winterzeit-Schalter erhöht den Zähler. Für die

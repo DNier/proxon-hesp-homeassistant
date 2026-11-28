@@ -10,6 +10,7 @@ from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.proxon_hesp.const import DOMAIN, PROFILE
+from custom_components.proxon_hesp.diagnostics import async_get_config_entry_diagnostics
 from custom_components.proxon_hesp.hesp.checksum import checksum
 from custom_components.proxon_hesp.hesp.decoder import Decoder
 
@@ -56,6 +57,7 @@ CONTROLS = [
     ("224000d70000001000007a4500007a459941", (4000.0, 4000.0)),
     ("224000d70000001000401c4600c0da450bbb", (10000.0, 7000.0)),
 ]
+UNMATCHED_CONTROL_FRAME = "224000d7000000100000fa440080bb45dcd9"
 CONTROL_KEYS = ("fan_supply_control", "fan_extract_control")
 KEYS = ("controller_fan_level", *CONTROL_KEYS)
 PERCENT_KEYS = tuple(f"{key}_percent" for key in CONTROL_KEYS)
@@ -299,6 +301,13 @@ async def test_enabled_diagnostics_missing_expiry_recovery_disconnect(hass, fram
         runtime._notify()
         assert hass.states.get(ids[PERCENT_KEYS[0]]).state == "100.0"
         assert hass.states.get(ids[PERCENT_KEYS[1]]).state == "unavailable"
+        channel = runtime.diagnostics()["fan_control"]["extract"]
+        assert channel == {
+            "raw_control": 7000.0,
+            "configured_stages_percent": [None] * 4,
+            "matched_percent": None,
+            "status": "incomplete_curve",
+        }
         reader.feed_data(CURVES)
         await hass.async_block_till_done()
         assert hass.states.get(ids[PERCENT_KEYS[1]]).state == "70.0"
@@ -311,10 +320,40 @@ async def test_enabled_diagnostics_missing_expiry_recovery_disconnect(hass, fram
         await hass.async_block_till_done()
         assert hass.states.get(ids[PERCENT_KEYS[0]]).state == "unavailable"
         assert hass.states.get(ids[PERCENT_KEYS[1]]).state == "0.0"
-        assert runtime.diagnostics()["application_bytes_sent"] == 0
+
+        # This archived frame was received with fresh complete curves for both fans.
+        reader.feed_data(
+            bytes.fromhex(UNMATCHED_CONTROL_FRAME) + curve(0xD3, (25, 40, 52, 100))
+        )
+        await hass.async_block_till_done()
+        assert all(hass.states.get(ids[k]).state == "unavailable" for k in PERCENT_KEYS)
+        diagnostic = await async_get_config_entry_diagnostics(hass, entry)
+        assert diagnostic["fan_control"] == {
+            direction: {
+                "raw_control": raw,
+                "configured_stages_percent": [25, 40, 52, 100],
+                "matched_percent": None,
+                "status": "no_matching_stage",
+            }
+            for direction, raw in (("supply", 2000.0), ("extract", 6000.0))
+        }
+        assert diagnostic["application_bytes_sent"] == 0
+        assert not diagnostic["capture"]["chunks"]
+
+        reading, timestamp = runtime.values[CONTROL_KEYS[0]]
+        runtime.values[CONTROL_KEYS[0]] = (reading, timestamp - 31)
+        export = runtime.diagnostics()["fan_control"]
+        assert export["supply"]["raw_control"] is None
+        assert export["supply"]["status"] == "control_not_fresh"
+        assert export["extract"]["raw_control"] == 6000.0
+
         reader.feed_eof()
         await hass.async_block_till_done()
         assert all(hass.states.get(i).state == "unavailable" for i in ids.values())
+        assert all(
+            channel["status"] == "disconnected" and channel["raw_control"] is None
+            for channel in runtime.diagnostics()["fan_control"].values()
+        )
         assert await hass.config_entries.async_unload(entry.entry_id)
         assert not runtime.listeners
 

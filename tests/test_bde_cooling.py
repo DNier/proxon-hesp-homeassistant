@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from custom_components.proxon_hesp import coordinator
-from custom_components.proxon_hesp.bde_display import BdeDisplay
+from custom_components.proxon_hesp.bde_display import DISPLAY_STATES, BdeDisplay
 from custom_components.proxon_hesp.const import PROFILE
 from custom_components.proxon_hesp.coordinator import ProxonRuntime
 from custom_components.proxon_hesp.hesp.checksum import checksum
@@ -125,8 +125,10 @@ def test_runtime_profile_connected_state_and_enum(
     feed = receiver(runtime.bde_display)
     run_cycles(feed, COOLING)
     assert runtime.get_bde_operating_display() is None
+    assert runtime.get_bde_operating_display_state() is None
     runtime.connected = True
     monkeypatch.setattr(coordinator, "time", SimpleNamespace(monotonic=lambda: 20))
     assert runtime.get_bde_operating_display() == expected
+    assert runtime.get_bde_operating_display_state() == (expected or "unmapped")
     options = next(d.options for d in DESCRIPTIONS if d.key == "bde_operating_display")
-    assert options == ["heating", "blank", "cooling"]
+    assert options == list(DISPLAY_STATES)
