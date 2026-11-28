@@ -116,10 +116,11 @@ Für Eco Winter müssen alle vier Quellen höchstens sieben Sekunden alt sein;
 die Komfort-Kühlanzeige behält ihre sechs Sekunden. Die erste Bestätigung
 braucht mindestens 15 Sekunden kohärenten echten Empfang. Ein bereits
 qualifizierter Heiztext darf zwischen den für das gewählte Profil zugelassenen
-Heizkombinationen wechseln, solange alle Quellen frisch bleiben. Andere Kontexte
-bleiben nicht verfügbar. „Betriebsfeld leer“ bezeichnet ausschließlich die
-sichtbare BDE-Beschriftung, keine allgemeine Anlagenbetriebsart und keine
-Aussage „Heizung aus“ oder „keine Wärmeabgabe“.
+Heizkombinationen wechseln, solange alle Quellen frisch bleiben.
+Bei bestehender Verbindung unterscheidet der Sensor fehlende oder
+abgelaufene Datenquellen, eine laufende Stabilitätsprüfung und eine
+fehlende Zuordnung. „Betriebsfeld leer“ bezeichnet ausschließlich
+die sichtbare BDE-Anzeige. [Zustände der Betriebsanzeige](BDE_DISPLAY_EVIDENCE.md).
 
 Ab 0.16.21 sind die getrennt belegten P2-Heizkombinationen
 `0x8200931A/0x27` und `0x92009312/0xA7` mit positiver Drehzahl zusätzlich
@@ -131,9 +132,15 @@ Heiztext und Luftstufe benötigen alle vier empfangenen Quellen innerhalb von
 sieben Sekunden, die LED innerhalb von acht Sekunden. Der Heiztext benötigt
 zunächst 15 Sekunden gültigen Empfang; ein bereits qualifizierter Heiztext
 darf bei frischen Quellen zwischen den zugelassenen A7- und 27-Ventilworten
-wechseln. Die weiteren LED-Kontexte `12930080/27000000`,
-`12930082/67000000` und `12930082/47000000` ergänzen ausschließlich die
-LED-Anzeige, keinen Heiztext, keine neue Luftstufe und keinen PTC-Zustand.
+wechseln. In 0.16.23 ergänzten die weiteren Kontexte `12930080/27000000`,
+`12930082/67000000` und `12930082/47000000` die LED-Anzeige. Ein
+späterer nativer Versuch belegt die Regler-Luftstufe 2 für
+`12930080/27000000` in Eco Winter.
+[Luftstufenbeleg](BDE_DISPLAY_EVIDENCE.md#controller-fan-level-2-in-a-native-eco-winter-trial).
+Ab 0.16.26 ist außerdem für das ausgewählte P2-Referenzgerät in Eco Winter
+`1a930080/27000000` mit frischer positiver Verdichterdrehzahl für die
+obere LED Ein und das leere Betriebsfeld belegt.
+[Foto- und Mitschnittabgleich](BDE_DISPLAY_EVIDENCE.md#evidence-and-time-alignment).
 Die unabhängig zeitgeprüften PTC-Ein/000-Gegenfälle gelten weiterhin;
 der Heiztext ergänzt keinen PTC- oder Abtauzustand. Entitäts-ID und
 Aktivierungseinstellung bleiben erhalten.

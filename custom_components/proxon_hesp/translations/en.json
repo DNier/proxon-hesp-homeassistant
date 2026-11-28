@@ -54,7 +54,11 @@
         "state": {
           "heating": "Heating",
           "cooling": "Cooling",
-          "blank": "Blank operating field"
+          "blank": "Blank operating field",
+          "unmapped": "Display not mapped",
+          "waiting_for_sources": "Waiting for display data",
+          "stale_sources": "Display data stale",
+          "qualifying": "Confirming display"
         }
       },
       "operating_mode": {

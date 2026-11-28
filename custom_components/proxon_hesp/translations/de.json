@@ -54,7 +54,11 @@
         "state": {
           "heating": "Heizbetrieb",
           "cooling": "Kühlbetrieb",
-          "blank": "Betriebsfeld leer"
+          "blank": "Betriebsfeld leer",
+          "unmapped": "Anzeige nicht zugeordnet",
+          "waiting_for_sources": "Warte auf Anzeigedaten",
+          "stale_sources": "Anzeigedaten veraltet",
+          "qualifying": "Anzeige wird bestätigt"
         }
       },
       "operating_mode": {

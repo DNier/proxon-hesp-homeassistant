@@ -2,7 +2,6 @@
 
 import time
 from datetime import UTC, date, datetime, timedelta
-from math import isclose
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -16,6 +15,7 @@ from homeassistant.helpers.entity import DeviceInfo, EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import ProxonConfigEntry
+from .bde_display import DISPLAY_STATES
 from .capture import STATUSES
 from .const import DOMAIN
 from .event_capture import EVENT_STATUSES
@@ -36,7 +36,7 @@ DESCRIPTIONS = (
         key="bde_operating_display",
         translation_key="bde_operating_display",
         device_class=SensorDeviceClass.ENUM,
-        options=["heating", "blank", "cooling"],
+        options=list(DISPLAY_STATES),
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
         icon="mdi:monitor-dashboard",
@@ -323,7 +323,7 @@ class ProxonSensor(SensorEntity):
     @property
     def available(self) -> bool:
         if self.entity_description.key == "bde_operating_display":
-            return self.runtime.get_bde_operating_display() is not None
+            return self.runtime.connected
         if self.entity_description.key.endswith("_control_percent"):
             return self._fan_control_percent() is not None
         return self.runtime.get(self.source_key) is not None
@@ -339,7 +339,7 @@ class ProxonSensor(SensorEntity):
     @property
     def native_value(self):
         if self.entity_description.key == "bde_operating_display":
-            return self.runtime.get_bde_operating_display()
+            return self.runtime.get_bde_operating_display_state()
         if self.entity_description.key.endswith("_control_percent"):
             return self._fan_control_percent()
         reading = self.runtime.get(self.source_key)
@@ -349,17 +349,8 @@ class ProxonSensor(SensorEntity):
 
     def _fan_control_percent(self) -> float | None:
         """Only interpret controls corroborated by a fresh matching curve stage."""
-        control = self.runtime.get(self.source_key)
-        if control is None:
-            return None
         direction = self.source_key.removeprefix("fan_").removesuffix("_control")
-        for stage in range(1, 5):
-            configured = self.runtime.get(f"fan_{direction}_stage_{stage}")
-            if configured is not None and isclose(
-                control.value / 100, configured.value, rel_tol=0, abs_tol=0.0001
-            ):
-                return configured.value
-        return None
+        return self.runtime.fan_control(direction)["matched_percent"]
 
     @property
     def extra_state_attributes(self):

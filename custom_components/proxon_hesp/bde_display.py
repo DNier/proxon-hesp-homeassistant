@@ -16,6 +16,15 @@ MAX_LED_SOURCE_AGE = 8.0
 # Bounded tolerance for observed Eco Winter poll intervals above six seconds.
 MAX_WINTER_SOURCE_AGE = 7.0
 STABILITY_SECONDS = 15.0
+DISPLAY_STATES = (
+    "heating",
+    "blank",
+    "cooling",
+    "unmapped",
+    "waiting_for_sources",
+    "stale_sources",
+    "qualifying",
+)
 # Only complete, independently display-backed contexts belong here.
 HEATING_CONTEXTS = frozenset(
     {
@@ -34,6 +43,7 @@ P2_HEATING_CONTEXTS = frozenset(
 )
 
 BLANK_CONTEXT = ("eco_winter", 0x8000100A, 0x25)
+P2_RUNNING_BLANK_CONTEXT = ("eco_winter", 0x8000931A, 0x27)
 COOLING_CONTEXT = ("comfort", 0x80001522, 0x0227)
 
 
@@ -64,6 +74,7 @@ CONTEXT_GREEN_LED_CONTEXTS = frozenset(
         ("eco_winter", "12930090", "a7000000"),
         ("eco_winter", "12930090", "c7000000"),
         ("eco_winter", "12930090", "e7000000"),
+        ("eco_winter", "1a930080", "27000000"),
         ("eco_winter", "12930092", "c7000000"),
         ("eco_winter", "12930092", "e7000000"),
         ("eco_winter", "1a930082", "67000000"),
@@ -88,8 +99,9 @@ INFERRED_GREEN_LED_CONTEXTS = frozenset(
 MODE_STATUS_SOURCE_KEYS = ("operating_mode", "raw_0208")
 # Exact P2 references requiring a fresh preceding Eco Winter mode receipt.
 P2_CONTROLLER_FAN_LEVELS = {"1a130092": 3, "1a930082": 3}
-# This reference also depends on the complete valve word and positive RPM.
+# These references also depend on the complete valve word and positive RPM.
 P2_CONTEXT_CONTROLLER_FAN_LEVELS = {
+    ("eco_winter", "12930080", "27000000"): 2,
     ("eco_winter", "12930092", "a7000000"): 2,
     ("eco_winter", "12930092", "27000000"): 2,
 }
@@ -115,6 +127,7 @@ class BdeDisplay:
         self._cooling_sources: set[str] = set()
         self._supports_green_led = supports_green_led
         self._sources: dict[str, tuple[Reading, float]] = {}
+        self._source_expiry: float | None = None
         self._green_led: tuple[bool, float, float] | None = None
         self._green_led_basis: str | None = None
         self._led_on_continuity = False
@@ -135,6 +148,7 @@ class BdeDisplay:
     def reset(self) -> None:
         """Forget both observations and stability across connection lifecycles."""
         self._sources.clear()
+        self._source_expiry = None
         self._cooling_sources.clear()
         self._reset_stability()
         self._green_led = None
@@ -154,6 +168,9 @@ class BdeDisplay:
         if key is None:
             return False
         was_qualified = self._qualified
+        previous_context, previous_reason = self._evaluate_context(now)
+        previous_display = self._operating_state(previous_context, previous_reason)
+        previous_expiry = self._source_expiry
         previous_led = self._green_led[0] if self._green_led is not None else None
         previous_led_basis = self._green_led_basis
         previous_fan_level = self.fan_level(now)
@@ -164,7 +181,7 @@ class BdeDisplay:
             self._led_on_continuity = False
         # Check the old snapshot before replacing anything: a new valid batch
         # must never bridge a period during which any source had expired.
-        if self._valid_context(now) is None:
+        if previous_context is None:
             self._reset_stability()
         reading = next((item for item in readings if item.key == key), None)
         previous = self._sources.get(key)
@@ -184,7 +201,8 @@ class BdeDisplay:
             self._sources[key] = (reading, now)
             if self._p2_reference and key != "operating_mode":
                 self._cooling_sources.add(key)
-            context = self._valid_context(now)
+        context, reason = self._evaluate_context(now)
+        if reading is not None:
             if context is None:
                 self._reset_stability()
             elif context != self._context:
@@ -199,6 +217,14 @@ class BdeDisplay:
                 self._context = context
             elif self._since is not None and now - self._since >= STABILITY_SECONDS:
                 self._qualified = True
+        self._source_expiry = None
+        if len(self._sources) == len(SOURCE_KEYS):
+            deadline = (
+                min(stamp for _, stamp in self._sources.values())
+                + self._source_max_age()
+            )
+            if now <= deadline:
+                self._source_expiry = deadline
         if self._p2_reference and key in MODE_STATUS_SOURCE_KEYS:
             self._update_fan_level_context(key, previous, reading, now)
         if (
@@ -209,6 +235,8 @@ class BdeDisplay:
             self._update_green_led(key, previous, reading, now)
         return (
             self._qualified != was_qualified
+            or self._operating_state(context, reason) != previous_display
+            or (previous_expiry is not None and now > previous_expiry)
             or self.green_led(now) != previous_led
             or self._green_led_basis != previous_led_basis
             or self.fan_level(now) != previous_fan_level
@@ -263,26 +291,30 @@ class BdeDisplay:
         )
 
     def _valid_context(self, now: float) -> tuple[str, int, int] | None:
+        return self._evaluate_context(now)[0]
+
+    def _evaluate_context(
+        self, now: float
+    ) -> tuple[tuple[str, int, int] | None, str | None]:
+        """Return the admitted context or the reason an indication is pending."""
         if len(self._sources) != len(SOURCE_KEYS):
-            return None
+            return None, "waiting_for_sources"
         stamps = [stamp for _, stamp in self._sources.values()]
         max_age = self._source_max_age()
         if any(not 0 <= now - stamp <= max_age for stamp in stamps):
-            return None
-        if max(stamps) - min(stamps) > max_age:
-            return None
+            return None, "stale_sources"
         mode = self._sources["operating_mode"][0].value
         status = self._sources["raw_0208"][0].value
         valves = self._sources["raw_006c"][0].value
         rpm = self._sources["compressor_rpm"][0].value
         if not isinstance(mode, str) or type(rpm) not in (int, float):
-            return None
+            return None, "waiting_for_sources"
         if not 0 <= rpm <= 10000 or not math.isfinite(rpm):
-            return None
+            return None, "waiting_for_sources"
         if not isinstance(status, str) or not isinstance(valves, str):
-            return None
+            return None, "waiting_for_sources"
         if len(status) != 8 or len(valves) != 8:
-            return None
+            return None, "waiting_for_sources"
         try:
             context = (
                 mode,
@@ -290,36 +322,54 @@ class BdeDisplay:
                 int.from_bytes(bytes.fromhex(valves), "little"),
             )
         except ValueError:
-            return None
+            return None, "waiting_for_sources"
         if self._is_heating_context(context) and rpm > 0:
-            return context
-        if (
-            self._p2_reference
-            and context == COOLING_CONTEXT
-            and len(self._cooling_sources) == len(SOURCE_KEYS) - 1
-            and rpm > 0
-        ):
-            return context
-        return context if context == BLANK_CONTEXT and rpm == 0 else None
+            return context, None
+        if self._p2_reference and context == P2_RUNNING_BLANK_CONTEXT and rpm > 0:
+            return context, None
+        if self._p2_reference and context == COOLING_CONTEXT and rpm > 0:
+            if len(self._cooling_sources) == len(SOURCE_KEYS) - 1:
+                return context, None
+            return None, "waiting_for_sources"
+        if context == BLANK_CONTEXT and rpm == 0:
+            return context, None
+        return None, "unmapped"
 
     @property
     def expires_at(self) -> float | None:
-        """Earliest source deadline for an already qualified indication."""
-        if not self._qualified:
-            return None
-        return (
-            min(stamp for _, stamp in self._sources.values()) + self._source_max_age()
-        )
+        """Next source deadline, including contexts without a display label."""
+        return self._source_expiry
 
     def value(self, now: float) -> str | None:
         """Recheck availability between expiry callbacks without advancing state."""
-        if self._qualified and self._valid_context(now) == self._context:
-            if self._context == BLANK_CONTEXT:
-                return "blank"
-            if self._context == COOLING_CONTEXT:
-                return "cooling"
-            return "heating"
+        if (
+            self._qualified
+            and (context := self._valid_context(now)) is not None
+            and context == self._context
+        ):
+            return self._label(context)
         return None
+
+    def operating_state(self, now: float) -> str:
+        """Expose a qualified label or explain why the display is unknown."""
+        return self._operating_state(*self._evaluate_context(now))
+
+    def _operating_state(
+        self, context: tuple[str, int, int] | None, reason: str | None
+    ) -> str:
+        if context is None:
+            return reason or "waiting_for_sources"
+        if not self._qualified or context != self._context:
+            return "qualifying"
+        return self._label(context)
+
+    @staticmethod
+    def _label(context: tuple[str, int, int]) -> str:
+        if context in (BLANK_CONTEXT, P2_RUNNING_BLANK_CONTEXT):
+            return "blank"
+        if context == COOLING_CONTEXT:
+            return "cooling"
+        return "heating"
 
     def _update_green_led(
         self,
@@ -469,6 +519,9 @@ class BdeDisplay:
 
     def expire(self, now: float) -> bool:
         """Clear an expired candidate and report whether listeners need updating."""
+        sources_expired = self._source_expiry is not None and now > self._source_expiry
+        if sources_expired:
+            self._source_expiry = None
         display_expired = self._since is not None and self._valid_context(now) is None
         if display_expired:
             self._reset_stability()
@@ -482,4 +535,4 @@ class BdeDisplay:
         )
         if fan_expired:
             self._fan_level_status_confirmed = False
-        return display_expired or led_expired or fan_expired
+        return sources_expired or display_expired or led_expired or fan_expired

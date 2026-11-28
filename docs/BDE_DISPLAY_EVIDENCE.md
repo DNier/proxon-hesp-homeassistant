@@ -5,10 +5,11 @@ The optional diagnostic enum sensor **BDE operating display** reports `heating`
 0.16.21, two additional P2-only combinations. Version 0.16.23 adds a third
 P2-only combination. From 0.16.5, it reports `blank`
 (German: **Betriebsfeld leer**) for a separate exact
-source combination. The same entity reports `cooling` (German:
+source combination. From 0.16.26, the P2 reference also admits an exact
+blank context with the compressor running. The same entity reports `cooling` (German:
 **Kühlbetrieb**) for one confirmed Comfort combination. The entity is
-disabled by default. Each state describes the display label on the reference
-installation. Physical heat output, PTC activity and defrost require
+disabled by default. These three states describe the display label on the
+reference installation. Physical heat output, PTC activity and defrost require
 independent evidence.
 
 ## Admitted source combinations
@@ -24,6 +25,7 @@ promoted to a heating flag.
 | `heating` (from 0.16.21) | `2` / Eco Winter | `0x92009312` (`12930092`) | `0xA7` (`a7000000`) | Finite, validated speed above zero | Yes |
 | `heating` (from 0.16.23) | `2` / Eco Winter | `0x92009312` (`12930092`) | `0x27` (`27000000`) | Finite, validated speed above zero | Yes |
 | `blank` | `2` / Eco Winter | `0x8000100A` (`0a100080`) | `0x25` (`25000000`) | Finite, validated speed exactly zero | No |
+| `blank` (from 0.16.26) | `2` / Eco Winter | `0x8000931A` (`1a930080`) | `0x27` (`27000000`) | Finite, validated speed above zero | Yes |
 | `cooling` | `3` / Comfort | `0x80001522` (`22150080`) | `0x0227` (`27020000`) | Finite, validated speed above zero | Yes |
 
 For the Eco Winter operating display, each source must be fresh within seven
@@ -42,26 +44,40 @@ window. There is no grace period beyond the source deadline. The green LED,
 the mode-dependent fan-level indication and general telemetry retain their
 separate freshness limits.
 
-Other combinations are unavailable, including unassigned complete level-3 status
-words, uncorroborated startup/stop contexts and unassigned bit-28 combinations.
-Unavailable never means that the BDE display is
-blank, that the heat pump is off or that heating has stopped. There is no fallback
-to the last label, operating mode alone, a valve bit or warm supply air.
+## Reading the entity state
+
+The sensor explains why it is waiting for a display label or why it cannot
+assign one. Use the exact `heating`, `cooling`, or `blank` state in automations
+that depend on a confirmed label.
+
+| State | Meaning |
+| --- | --- |
+| `unmapped` | Fresh, valid source values are present. The current combination has no admitted label for the configured reference. |
+| `waiting_for_sources` | A required source is missing or invalid, or the sensor is waiting for new receipts after a mode change into the cooling context. |
+| `stale_sources` | A previously received source is beyond the freshness limit. |
+| `qualifying` | A known combination is present and awaiting the required continuous 15 seconds of receipts. |
+| `unavailable` | The receiver is disconnected. |
+
+For instance, Comfort with `0208=1a930080`, `006C=27000000`, and a valid
+positive compressor speed can report a confirmed green LED and an unmapped
+operating display at the same time. The LED, fan level, and operating label
+have independent evidence requirements.
 
 ## Evidence and time alignment
 
-A display reference is aligned using the full visible device-minute bracket.
-Received device-calendar messages bound that interval without assuming that
+A display reference uses a full visible device-minute bracket or an
+independent camera timestamp with an uncertainty interval. Received
+device-calendar messages can bound the visible minute without assuming that
 Home Assistant and the BDE share a synchronized clock. A qualified reference
-requires the exact mode, status and valve words and positive speed across the
-bracket for a heating or cooling label. The tracker starts labelling after
-15 seconds of coherent receipt.
+requires the exact mode, status and valve words and the applicable speed
+condition. The tracker starts labelling after 15 seconds of coherent receipt.
 
 | Status and valve word | Independent evidence and limit |
 | --- | --- |
 | `0x82001312 / 0x27` | Four BDE heating readings match qualified intervals. |
 | `0x8200131A / 0x27` | Two BDE heating readings match qualified intervals at level 3. A separate interval in the same recording overlaps `0x8200111A`, so it supplies no additional label. |
 | `0x8200931A / 0x27` | A separately timed main-page photograph shows Heizbetrieb, level 3 and the lit LED; the received context remains unchanged throughout the device minute. The label is P2-only. |
+| `0x8000931A / 0x27` | An independently timed clip and a later photo show Eco Winter, level 3, a blank operating field and the lit upper LED. The clip's raw capture confirms positive compressor speed and unchanged words throughout the camera-time bracket. Both indications require the P2 option. |
 | `0x92009312 / 0xA7` | A phone photo-information minute, user timing confirmation and independently received device clock agree. The whole minute has the same words and positive speed; the main page shows Heizbetrieb, level 2 and the lit LED. The label is P2-only. |
 | `0x92009312 / 0x27` | Two separate P2 episodes show Heizbetrieb, level 2 and the lit LED. An approximate-minute reference and later offset-bearing camera originals align with native status/valve receipts and positive reported speed. Original mode/RPM receipt timing is not retained, so historical 15-second qualification is not asserted. |
 | `0x9200131A / 0x27` or `/ 0xA7` | The reviewed intervals leave an unresolved word transition or have insufficient independent references. Both combinations remain unassigned. |
@@ -134,9 +150,24 @@ continue through changes between `12930092 / a7000000` and
 The retained history does not expose original mode/RPM receipt times at the
 photographs. Positive published RPM and status/valve receipt brackets do not
 constitute a complete wire replay or retroactive qualification. The runtime
-guards remain necessary. The `12930080 / 27000000`, `12930082 / 67000000` and
-`12930082 / 47000000` LED additions establish neither a heating label nor a
-new fan or PTC state.
+guards remain necessary. These original LED observations apply to
+`12930080 / 27000000`, `12930082 / 67000000` and `12930082 / 47000000`.
+
+## Controller fan level 2 in a native Eco Winter trial
+
+In a passive P2 Eco Winter trial, the operator confirmed fixed selections
+3 → 2 → 3 at the BDE. During the middle phase, 17 regular controller
+replies carried `12930080` with valve payload `27000000`. Both fan drive
+values fell from 52% to 40%, and both measured fan speeds fell. The return
+to stage 3 restored `1a930080`, both 52% drive values and the higher speeds.
+An earlier same-profile photo shows Eco Winter and level 2 in a matching
+status-and-valve interval. The following passive recording contains 35
+complete cycles with the same full context and 40% drive in both directions.
+
+This exact context reports controller fan level 2 with the P2 reference
+display option, a preceding fresh Eco Winter mode, valid positive compressor
+RPM, and all four sources within seven seconds. The operating field uses
+its own context list.
 
 ## Further green LED contexts (0.16.24)
 
@@ -271,12 +302,11 @@ runtime freshness requirements, without asserting a historical qualification
 replay or a general status-bit interpretation.
 
 The earlier retained interval brackets green-LED photos with status payload
-`12930080` (`0x80009312`) and valve payload `27000000` (`0x27`). That status
-word is now admitted only for the LED with this exact valve word, Eco Winter
-and fresh positive RPM. The retained status and valve receipts do not establish
-original mode/RPM freshness at the exposures. Its payloads are not assumed for
-the later photo sequence and add no operating-display or fan interpretation.
-See [LED availability and source limits](DATA_POINTS.md#upper-green-bde-led).
+`12930080` (`0x80009312`) and valve payload `27000000` (`0x27`). The retained
+status and valve receipts do not establish original mode/RPM freshness at
+the exposures. The native Eco Winter trial above supplies separate evidence
+for the controller fan level. See
+[LED availability and source limits](DATA_POINTS.md#upper-green-bde-led).
 
 ## Blank-field evidence
 
@@ -319,11 +349,9 @@ interpretation evaluated separately. [PTC evidence and limits](STATUS_EVIDENCE.m
 
 ## Integration and upgrade behaviour
 
-The existing entity keeps its stable unique ID, no unit and no statistics class.
-Version 0.16.5 adds only the `blank` enum option. Existing entity identities,
-enabled settings, recording formats and configuration entries are preserved.
-The display uses the data received on the existing passive connection. On other hardware or firmware the exact context may remain
-unavailable; this does not extend the documented compatibility claims.
+The diagnostic enum retains its unique ID, enabled setting and unitless
+state. It uses only data from the existing passive connection and evaluates
+labels against the documented reference combinations.
 
 See [data points](DATA_POINTS.md), [switching-state boundaries](STATUS_EVIDENCE.md)
 and [contributing requirements](../CONTRIBUTING.md).
