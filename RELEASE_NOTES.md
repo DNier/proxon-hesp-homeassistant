@@ -3,6 +3,22 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.16.28 – Optionale PROXON-Luftstromkarte
+
+- Die Integration liefert die Dashboard-Karte **PROXON – Luftstrom** mit.
+  Das Schema zeigt die vier Luftwege, vorhandene Temperaturen, Lüfter,
+  Verdichter und Bypass. Klickbare Messwerte öffnen die HA-Entitätsdetails.
+- Bei einer Anlage werden die Messwerte automatisch zugeordnet. Bei mehreren
+  Anlagen lässt sich das Zentralgerät im Karteneditor auswählen.
+- Die Karte passt sich an die Bildschirmbreite an. Die Bewegungsanzeige
+  folgt den verfügbaren Drehzahlen. Entitäts-IDs und Geräte-Einstellungen
+  bleiben erhalten.
+
+Nach dem HACS-Update Home Assistant neu starten. Anschließend steht die Karte
+im Dashboard-Editor zur Verfügung. Hinweise für den Wechsel von einer lokalen
+Kartenressource stehen in der
+[Anleitung zur Luftstromkarte](https://github.com/DNier/proxon-hesp-homeassistant#luftstromkarte-fürs-dashboard).
+
 ## 0.16.27 – Grüne BDE-LED bei weiteren Komfort- und Eco-Winter-Zuständen
 
 - Die optionale **Obere grüne BDE-LED** zeigt am ausgewählten

@@ -1,6 +1,10 @@
 {
   "domain": "proxon_hesp",
   "name": "PROXON HESP",
+  "after_dependencies": [
+    "frontend",
+    "http"
+  ],
   "codeowners": [
     "@DNier"
   ],
@@ -10,5 +14,5 @@
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/DNier/proxon-hesp-homeassistant/issues",
   "requirements": [],
-  "version": "0.16.27"
+  "version": "0.16.28"
 }

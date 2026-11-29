@@ -54,6 +54,25 @@ Keep the existing integration entry.
   correct the clock immediately when fresh device time shows a difference.
   An enabled switch checks again on daylight saving transitions.
 
+## Airflow dashboard card
+
+Edit a dashboard and select **Add card → PROXON Airflow**. The integration
+includes the card and detects the entities for a single system automatically.
+For multiple systems, select the device in the card editor.
+
+The diagram shows the four air paths and available measurements. Enable the
+speed sensors to see the fan and compressor animations. Select a measurement
+to open its entity details. Enable **Gateway connection** and
+**Last valid data received** on the PROXON device to show confirmed reception
+status. The card reads Home Assistant states and sends no commands to the system.
+
+With a single system, YAML only needs `type: custom:proxon-airflow-card`.
+Optional settings are `name`, `device_id`, `max_age_seconds` (1–30 seconds,
+default 30) and per-reading overrides under `entities`, such as
+`outside_temperature` for fresh air. If you previously added a local copy,
+check whether other cards still need its resource. When switching, remove
+the old dashboard resource and refresh the dashboard.
+
 ## Community discussion
 
 Use [GitHub Discussions](https://github.com/DNier/proxon-hesp-homeassistant/discussions)

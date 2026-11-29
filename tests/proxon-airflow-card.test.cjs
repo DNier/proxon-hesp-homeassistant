@@ -1,0 +1,471 @@
+const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+const vm = require("node:vm");
+
+const source = readFileSync(path.join(__dirname, "../custom_components/proxon_hesp/frontend/proxon-airflow-card.js"), "utf8");
+const initialTime = Date.parse("2026-11-28T15:42:39Z");
+const entities = {
+  connection: "binary_sensor.receiver",
+  last_update: "sensor.receiver_time",
+  outside_temperature: "sensor.outside",
+  supply_temperature: "sensor.supply",
+  extract_temperature: "sensor.extract",
+  exhaust_temperature: "sensor.exhaust",
+  supply_rpm: "sensor.supply_rpm",
+  extract_rpm: "sensor.extract_rpm",
+  compressor_rpm: "sensor.compressor_rpm",
+  supply_control_percent: "sensor.supply_control",
+  extract_control_percent: "sensor.extract_control",
+  compressor_command_percent: "sensor.compressor_command",
+  compressor_temperature: "sensor.compressor_temperature",
+  preheat_outlet_temperature: "sensor.preheat_outlet",
+  evaporator_temperature: "sensor.evaporator_temperature",
+  condenser_temperature: "sensor.condenser_temperature",
+  temperature_before_evaporator: "sensor.before_evaporator",
+  temperature_before_condenser: "sensor.before_condenser",
+  bypass_status: "binary_sensor.bypass",
+};
+const rawControls = {
+  supply_control_raw: "sensor.supply_control_raw",
+  extract_control_raw: "sensor.extract_control_raw",
+};
+function harness() {
+  let now = initialTime;
+  let nextTimer = 0;
+  const timers = new Map();
+  const registry = new Map();
+
+  class Element {
+    constructor() {
+      this.nodes = new Map();
+      this.events = new Map();
+      this.dataset = {};
+      this.textContent = "";
+      this.isConnected = true;
+    }
+    attachShadow() { this.shadowRoot = new Element(); return this.shadowRoot; }
+    querySelector(selector) {
+      if (!this.nodes.has(selector)) this.nodes.set(selector, new Element());
+      return this.nodes.get(selector);
+    }
+    querySelectorAll(selector) {
+      return [this.querySelector(`${selector}#0`), this.querySelector(`${selector}#1`)];
+    }
+    setAttribute(name, value) { this[name] = value; }
+    addEventListener(type, listener) { this.events.set(type, listener); }
+    dispatchEvent(event) { this.lastEvent = event; }
+    click() { if (!this.disabled) this.events.get("click")(); }
+  }
+
+  const context = vm.createContext({
+    window: {},
+    document: { documentElement: { lang: "de" } },
+    navigator: { language: "de-DE" },
+    HTMLElement: Element,
+    customElements: {
+      get: (name) => registry.get(name),
+      define: (name, value) => {
+        assert.ok(!registry.has(name), `Custom element already defined: ${name}`);
+        registry.set(name, value);
+      },
+    },
+    CustomEvent: class { constructor(type, options) { Object.assign(this, { type, ...options }); } },
+    Date: class extends Date { static now() { return now; } },
+    setTimeout(handler, delay) { const id = ++nextTimer; timers.set(id, { handler, delay }); return id; },
+    clearTimeout(id) { timers.delete(id); },
+    fetch() { assert.fail("An airflow card may not fetch or send data"); },
+  });
+
+  function loadCard() { vm.runInContext(source, context); }
+  loadCard();
+  const card = new (registry.get("proxon-airflow-card"))();
+  const defaults = {
+    connection: "on",
+    last_update: new Date(initialTime).toISOString(),
+    outside_temperature: "-1.5",
+    supply_temperature: "32",
+    extract_temperature: "20",
+    exhaust_temperature: "6",
+    supply_rpm: "1800",
+    extract_rpm: "0",
+    compressor_rpm: "unknown",
+    supply_control_percent: "48",
+    extract_control_percent: "0",
+    compressor_command_percent: "41",
+    compressor_temperature: "64.2",
+    preheat_outlet_temperature: "0",
+    evaporator_temperature: "-2.5",
+    condenser_temperature: "unknown",
+    temperature_before_evaporator: "7.4",
+    temperature_before_condenser: "24.6",
+    bypass_status: "on",
+  };
+  function setStates(overrides = {}, formatEntityState, hass = {}) {
+    const states = Object.fromEntries(Object.entries({ ...defaults, ...overrides })
+      .filter(([, state]) => state !== null)
+      .map(([key, state]) => {
+        const entityId = entities[key] ?? rawControls[key];
+        return [entityId, {
+          entity_id: entityId,
+          state,
+          attributes: {},
+          // An unchanged PROXON value can still be fresh on the receiver.
+          last_updated: new Date(initialTime - 3600000).toISOString(),
+        }];
+      }));
+    card.hass = { states, language: "de", formatEntityState, callService: () => assert.fail("No service call"), ...hass };
+  }
+  return { card, context, loadCard, timers, setStates, advance(ms) { now += ms; } };
+}
+
+const field = (card, name) => card.shadowRoot.querySelector(`[data-entity="${name}"]`);
+const status = (card, name) => field(card, name).querySelector(".metric-status").textContent;
+const value = (card, name) => field(card, name).querySelector(".metric-value").textContent;
+const detailName = (card, name) => field(card, name).querySelector(".detail-name").textContent;
+const pathStates = (card, channel) => card.shadowRoot.querySelectorAll(`.line--${channel}`).map(node => node.dataset.state);
+
+test("each reading has one control in the reading order of the mobile cutaway", () => {
+  const { card } = harness();
+  const markup = card.shadowRoot.innerHTML;
+  const diagramStart = markup.indexOf('<div class="diagram"');
+  assert.ok(diagramStart >= 0);
+  const diagram = markup.slice(diagramStart);
+  const bindings = [...diagram.matchAll(/<button[^>]+data-entity="([^"]+)"/g)]
+    .map(([, key]) => key);
+  assert.deepEqual(bindings, [
+    "preheat_outlet_temperature", "supply_rpm", "supply_control_percent", "bypass_status",
+    "extract_rpm", "extract_control_percent", "outside_temperature", "extract_temperature",
+    "exhaust_temperature", "supply_temperature",
+    "temperature_before_evaporator", "temperature_before_condenser",
+    "evaporator_temperature", "condenser_temperature",
+    "compressor_rpm", "compressor_command_percent", "compressor_temperature",
+  ]);
+  assert.equal((diagram.match(/<button\b/g) ?? []).length, bindings.length);
+  const arrows = [...diagram.matchAll(/class="terminal terminal--(\w+) line--\w+" transform="translate\([\d ]+\) scale\((-?1) 1\)"/g)]
+    .map(([, port, direction]) => [port, Number(direction)]);
+  assert.deepEqual(Object.fromEntries(arrows), { outside: 1, supply: 1, extract: -1, exhaust: -1 });
+  assert.equal((diagram.match(/<svg class="port-direction"/g) ?? []).length, 4);
+});
+
+test("internal temperature probes are optional, independently formatted and freshness-gated", () => {
+  const { card, setStates } = harness();
+  card.setConfig({ entities });
+  setStates();
+  assert.equal(card.shadowRoot.querySelector(".readout--preheat").hidden, false);
+  assert.equal(value(card, "preheat_outlet_temperature"), "0 °C");
+  assert.equal(value(card, "evaporator_temperature"), "-2,5 °C");
+  assert.equal(value(card, "temperature_before_evaporator"), "7,4 °C");
+  assert.equal(value(card, "temperature_before_condenser"), "24,6 °C");
+  assert.equal(value(card, "condenser_temperature"), "–");
+  assert.equal(status(card, "condenser_temperature"), "Keine Daten");
+  assert.equal(value(card, "compressor_temperature"), "64,2 °C");
+  assert.equal(card.shadowRoot.querySelector(".compressor-mark").dataset.state, "unknown");
+  field(card, "evaporator_temperature").click();
+  assert.equal(card.lastEvent.detail.entityId, entities.evaporator_temperature);
+  field(card, "temperature_before_condenser").click();
+  assert.equal(card.lastEvent.detail.entityId, entities.temperature_before_condenser);
+
+  setStates({ last_update: "2026-11-28T15:41:00Z" });
+  assert.equal(value(card, "evaporator_temperature"), "–");
+  assert.equal(value(card, "temperature_before_evaporator"), "–");
+  assert.equal(value(card, "compressor_temperature"), "–");
+  card.setConfig({ entities: {
+    ...entities, preheat_outlet_temperature: undefined, compressor_temperature: undefined,
+    temperature_before_evaporator: undefined,
+  } });
+  assert.equal(card.shadowRoot.querySelector(".readout--preheat").hidden, true);
+  assert.equal(card.shadowRoot.querySelector(".readout--before-evaporator").hidden, true);
+  assert.equal(field(card, "compressor_temperature").hidden, true);
+});
+
+test("optional drive commands and bypass status remain independent of airflow", () => {
+  const { card, setStates } = harness();
+  card.setConfig({ entities });
+  setStates({ supply_rpm: "0", supply_control_percent: "48", compressor_command_percent: "101" });
+  assert.equal(value(card, "supply_control_percent"), "48 %");
+  assert.equal(value(card, "extract_control_percent"), "0 %");
+  assert.equal(value(card, "compressor_command_percent"), "–");
+  assert.equal(value(card, "bypass_status"), "Ein");
+  assert.equal(card.shadowRoot.querySelector(".bypass-mark").dataset.state, "active");
+  assert.equal(card.shadowRoot.querySelector(".diagram").dataset.bypass, "active");
+  assert.deepEqual(pathStates(card, "supply"), ["stopped", "stopped"]);
+  field(card, "supply_control_percent").click();
+  assert.equal(card.lastEvent.detail.entityId, entities.supply_control_percent);
+  setStates({ bypass_status: "off" });
+  assert.equal(value(card, "bypass_status"), "Aus");
+  assert.equal(card.shadowRoot.querySelector(".diagram").dataset.bypass, "inactive");
+  setStates({ last_update: "unknown" });
+  assert.equal(value(card, "bypass_status"), "–");
+  assert.equal(card.shadowRoot.querySelector(".bypass-mark").dataset.state, "unknown");
+  assert.equal(card.shadowRoot.querySelector(".diagram").dataset.bypass, "unknown");
+  assert.equal(value(card, "supply_control_percent"), "–");
+  card.setConfig({ entities: { ...entities, supply_control_percent: undefined } });
+  setStates();
+  assert.equal(field(card, "supply_control_percent").hidden, true);
+});
+
+test("each fan shows a fresh unitless raw value only when its percentage is missing", () => {
+  const { card, setStates } = harness();
+  const supply = "supply_control_percent";
+  const extract = "extract_control_percent";
+  card.setConfig({ entities: { ...entities, ...rawControls } });
+  const unmatched = {
+    supply_control_percent: "unavailable", extract_control_percent: "unavailable",
+    supply_control_raw: "2000", extract_control_raw: "6000",
+    supply_rpm: "707", extract_rpm: "1963",
+  };
+  setStates(unmatched);
+  assert.equal(detailName(card, supply), "Stellwert (Rohwert)");
+  assert.equal(detailName(card, extract), "Stellwert (Rohwert)");
+  assert.equal(value(card, supply), "2.000");
+  assert.equal(value(card, extract), "6.000");
+  assert.deepEqual(pathStates(card, "supply"), ["running", "running"]);
+  assert.deepEqual(pathStates(card, "extract"), ["running", "running"]);
+  field(card, supply).click();
+  assert.equal(card.lastEvent.detail.entityId, rawControls.supply_control_raw);
+  field(card, extract).click();
+  assert.equal(card.lastEvent.detail.entityId, rawControls.extract_control_raw);
+
+  setStates({ ...unmatched, supply_control_percent: "0", supply_rpm: "0" });
+  assert.equal(detailName(card, supply), "Ansteuerung");
+  assert.equal(value(card, supply), "0 %");
+  assert.equal(value(card, extract), "6.000");
+  assert.deepEqual(pathStates(card, "supply"), ["stopped", "stopped"]);
+  field(card, supply).click();
+  assert.equal(card.lastEvent.detail.entityId, entities[supply]);
+  field(card, extract).click();
+  assert.equal(card.lastEvent.detail.entityId, rawControls.extract_control_raw);
+
+  setStates({ ...unmatched, last_update: "2026-11-28T15:41:00Z" });
+  assert.equal(value(card, supply), "–");
+  assert.equal(value(card, extract), "–");
+  assert.deepEqual(pathStates(card, "extract"), ["unknown", "unknown"]);
+});
+
+test("a raw-only assignment displays the value and rejects an invalid reading", () => {
+  const { card, setStates } = harness();
+  const supply = "supply_control_percent";
+  card.setConfig({ entities: { ...entities, [supply]: undefined, ...rawControls } });
+  setStates({ supply_control_raw: "0", extract_control_raw: "6000" });
+  assert.equal(field(card, supply).hidden, false);
+  assert.equal(value(card, supply), "0");
+  assert.equal(detailName(card, supply), "Stellwert (Rohwert)");
+  assert.equal(value(card, "extract_control_percent"), "0 %");
+  for (const state of ["-1", "10001", "unavailable"]) {
+    setStates({ supply_control_raw: state });
+    assert.equal(value(card, supply), "–");
+  }
+  setStates({ connection: "off", supply_control_raw: "2000" });
+  assert.equal(value(card, supply), "–");
+});
+
+test("flow, compressor and endpoint temperatures use independent verified readings", () => {
+  const { card, setStates } = harness();
+  card.setConfig({ entities });
+  setStates();
+  assert.deepEqual(pathStates(card, "supply"), ["running", "running"]);
+  assert.deepEqual(pathStates(card, "extract"), ["stopped", "stopped"]);
+  assert.equal(field(card, "compressor_rpm").dataset.state, "unknown");
+  assert.equal(status(card, "extract_rpm"), "Stillstand");
+  assert.equal(value(card, "extract_rpm"), "0 U/min");
+  assert.equal(value(card, "outside_temperature"), "-1,5 °C");
+  assert.equal(status(card, "supply_rpm"), "Läuft");
+  setStates({ compressor_rpm: "2016", supply_rpm: "unavailable", extract_rpm: "1570" });
+  assert.deepEqual(pathStates(card, "supply"), ["unknown", "unknown"]);
+  assert.deepEqual(pathStates(card, "extract"), ["running", "running"]);
+  assert.equal(field(card, "compressor_rpm").dataset.state, "running");
+});
+
+test("disconnect, missing receipt, stale readings and missing entities are distinct", () => {
+  const { card, setStates, timers, advance } = harness();
+  card.setConfig({ entities, max_age_seconds: 10 });
+  setStates({ connection: "off" });
+  assert.equal(status(card, "supply_rpm"), "Verbindung getrennt");
+  assert.deepEqual(pathStates(card, "supply"), ["unknown", "unknown"]);
+  assert.equal(timers.size, 0);
+  setStates({ connection: null });
+  assert.equal(status(card, "supply_rpm"), "Verbindung unbekannt");
+  setStates({ last_update: "unknown" });
+  assert.equal(status(card, "supply_rpm"), "Empfangszeit fehlt");
+  setStates({ supply_rpm: null });
+  assert.equal(status(card, "supply_rpm"), "Keine Daten");
+  assert.equal(field(card, "supply_rpm").disabled, true);
+  assert.equal(timers.size, 1);
+  const { handler, delay } = [...timers.values()][0];
+  assert.equal(delay, 10000);
+  advance(delay);
+  handler();
+  assert.equal(status(card, "extract_rpm"), "Daten veraltet");
+  assert.deepEqual(pathStates(card, "extract"), ["unknown", "unknown"]);
+  assert.equal(timers.size, 0);
+});
+
+test("card opens the native entity dialog and removes the receipt timer on detach", () => {
+  const { card, setStates, timers } = harness();
+  card.setConfig({ entities, name: "<b>Literal</b>" });
+  setStates();
+  assert.equal(card.shadowRoot.querySelector("h2").textContent, "<b>Literal</b>");
+  field(card, "supply_rpm").click();
+  assert.equal(card.lastEvent.type, "hass-more-info");
+  assert.equal(card.lastEvent.detail.entityId, entities.supply_rpm);
+  assert.equal(card.lastEvent.bubbles, true);
+  assert.equal(card.lastEvent.composed, true);
+  setStates({ supply_rpm: "-10" });
+  assert.equal(status(card, "supply_rpm"), "Keine Daten");
+  assert.equal(timers.size, 1);
+  card.isConnected = false;
+  card.disconnectedCallback();
+  assert.equal(timers.size, 0);
+  assert.match(card.shadowRoot.innerHTML, /prefers-reduced-motion: reduce[\s\S]*animation: none/);
+});
+
+test("the receiver button opens gateway details in every state with an entity", () => {
+  const { card, setStates } = harness();
+  card.setConfig({ entities });
+  const receiver = card.shadowRoot.querySelector(".receiver");
+  assert.match(card.shadowRoot.innerHTML, /<button type="button" class="receiver"/);
+  for (const [states, label] of [
+    [{}, "Empfang aktiv"],
+    [{ last_update: "2026-11-28T15:00:00Z" }, "Daten veraltet"],
+    [{ connection: "off" }, "Verbindung getrennt"],
+  ]) {
+    setStates(states);
+    assert.equal(receiver.textContent, label);
+    assert.equal(receiver.disabled, false);
+    receiver.click();
+    assert.equal(card.lastEvent.type, "hass-more-info");
+    assert.equal(card.lastEvent.detail.entityId, entities.connection);
+    assert.equal(card.lastEvent.bubbles, true);
+    assert.equal(card.lastEvent.composed, true);
+  }
+  card.lastEvent = null;
+  setStates({ connection: null });
+  assert.equal(receiver.disabled, true);
+  receiver.click();
+  assert.equal(card.lastEvent, null);
+});
+
+
+function registered(entityId, translationKey, deviceId = "central", platform = "proxon_hesp") {
+  return {
+    entity_id: entityId,
+    translation_key: translationKey,
+    device_id: deviceId,
+    platform,
+  };
+}
+
+test("the bundle appears once in the HA picker and offers the native PROXON device selector", () => {
+  const { card, context, loadCard } = harness();
+  loadCard();
+  assert.equal(context.window.customCards.length, 1);
+  assert.equal(context.window.customCards[0].type, "proxon-airflow-card");
+  assert.equal(context.window.customCards[0].preview, true);
+  const form = card.constructor.getConfigForm();
+  assert.equal(form.schema[0].name, "device_id");
+  const filters = Array.from(form.schema[0].selector.device.filter);
+  assert.ok(filters.every(({ integration }) => integration === "proxon_hesp"));
+  assert.deepEqual(filters.map(({ model }) => model), ["PROXON (HESP)", "PROXON P2 (HESP)"]);
+});
+
+test("a default installation shows its available measurements without optional diagnostics", () => {
+  const { card, setStates, timers } = harness();
+  card.setConfig({});
+  const registry = {
+    [entities.outside_temperature]: registered(entities.outside_temperature, "temperature_fresh"),
+    [entities.preheat_outlet_temperature]: registered(entities.preheat_outlet_temperature, "temperature_after_preheater"),
+    [entities.evaporator_temperature]: registered(entities.evaporator_temperature, "temperature_evaporator"),
+    [entities.extract_temperature]: registered(entities.extract_temperature, "temperature_extract", "other", "some_other_integration"),
+  };
+  setStates({}, undefined, { entities: registry });
+  assert.equal(card.receiver.textContent, "Messwerte verfügbar");
+  assert.equal(card.receiver.disabled, true);
+  assert.equal(value(card, "outside_temperature"), "-1,5 °C");
+  assert.equal(value(card, "preheat_outlet_temperature"), "0 °C");
+  assert.equal(value(card, "evaporator_temperature"), "-2,5 °C");
+  assert.equal(value(card, "extract_temperature"), "–");
+  assert.deepEqual(pathStates(card, "supply"), ["unknown", "unknown"]);
+  assert.equal(timers.size, 0);
+  field(card, "outside_temperature").click();
+  assert.equal(card.lastEvent.detail.entityId, entities.outside_temperature);
+  setStates({
+    outside_temperature: "unavailable", preheat_outlet_temperature: "unavailable", evaporator_temperature: null,
+  }, undefined, { entities: registry });
+  assert.equal(card.receiver.textContent, "Keine Daten");
+  assert.equal(value(card, "outside_temperature"), "–");
+});
+
+test("multiple installations stay distinct and renamed entities replace the previous binding", () => {
+  const { card, setStates } = harness();
+  const registry = {
+    [entities.outside_temperature]: registered(entities.outside_temperature, "temperature_fresh"),
+    [entities.supply_temperature]: registered(entities.supply_temperature, "temperature_supply", "other"),
+    [entities.supply_rpm]: registered(entities.supply_rpm, "fan_supply_rpm", "other"),
+  };
+  card.setConfig({});
+  setStates({}, undefined, { entities: registry });
+  assert.equal(card.receiver.textContent, "Bitte PROXON-Zentralgerät auswählen");
+  assert.equal(value(card, "outside_temperature"), "–");
+  card.setConfig({ device_id: "other" });
+  assert.equal(card.receiver.textContent, "Messwerte verfügbar");
+  assert.equal(value(card, "supply_temperature"), "32 °C");
+  assert.equal(value(card, "outside_temperature"), "–");
+  assert.deepEqual(pathStates(card, "supply"), ["running", "running"]);
+
+  const renamed = "sensor.renamed_supply";
+  card.hass = {
+    ...card.ha,
+    states: { ...card.ha.states, [renamed]: { state: "33.1" } },
+    entities: {
+      [renamed]: registered(renamed, "temperature_supply", "other"),
+      [entities.outside_temperature]: registry[entities.outside_temperature],
+    },
+  };
+  assert.equal(value(card, "supply_temperature"), "33,1 °C");
+  field(card, "supply_temperature").click();
+  assert.equal(card.lastEvent.detail.entityId, renamed);
+  assert.deepEqual(pathStates(card, "supply"), ["unknown", "unknown"]);
+});
+
+test("diagnostic bindings preserve disconnect and timeout gates, with optional entity overrides", () => {
+  const { card, setStates } = harness();
+  const registry = {
+    [entities.outside_temperature]: registered(entities.outside_temperature, "temperature_fresh"),
+    [entities.connection]: registered(entities.connection, "connection"),
+    [entities.last_update]: registered(entities.last_update, "last_valid_received"),
+    [entities.compressor_temperature]: registered(entities.compressor_temperature, "temperature_compressor"),
+    [entities.condenser_temperature]: registered(entities.condenser_temperature, "temperature_condenser"),
+  };
+  card.setConfig({ entities: {
+    outside_temperature: entities.exhaust_temperature,
+    condenser_temperature: null,
+  } });
+  setStates({ condenser_temperature: "30.8" }, undefined, { entities: registry });
+  assert.equal(card.receiver.textContent, "Empfang aktiv");
+  assert.equal(value(card, "outside_temperature"), "6 °C");
+  assert.equal(value(card, "compressor_temperature"), "64,2 °C");
+  assert.equal(card.shadowRoot.querySelector(".readout--condenser").hidden, true);
+  card.receiver.click();
+  assert.equal(card.lastEvent.detail.entityId, entities.connection);
+  setStates({ last_update: "unknown" }, undefined, { entities: registry });
+  assert.equal(card.receiver.textContent, "Empfangszeit fehlt");
+  assert.equal(value(card, "outside_temperature"), "–");
+  setStates({ connection: "off" }, undefined, { entities: registry });
+  assert.equal(card.receiver.textContent, "Verbindung getrennt");
+  assert.equal(value(card, "outside_temperature"), "–");
+});
+
+test("English presentation follows Home Assistant's language", () => {
+  const { card, setStates } = harness();
+  card.setConfig({ entities });
+  setStates({}, undefined, { language: "en-GB" });
+  assert.equal(card.heading.textContent, "Airflow in the central unit");
+  assert.equal(card.receiver.textContent, "Reception active");
+  assert.equal(status(card, "supply_rpm"), "Running");
+  assert.equal(detailName(card, "compressor_command_percent"), "Command");
+  assert.equal(detailName(card, "compressor_temperature"), "Temperature");
+  assert.equal(value(card, "bypass_status"), "On");
+  assert.equal(value(card, "outside_temperature"), "-1.5 °C");
+});
