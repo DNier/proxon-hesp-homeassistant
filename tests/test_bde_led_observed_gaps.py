@@ -44,6 +44,12 @@ STATUS_1A930082 = synthetic_payload(STATUS, bytes.fromhex("1a930082"))
 STATUS_1A930092 = synthetic_payload(STATUS, bytes.fromhex("1a930092"))
 STATUS_1A930080 = synthetic_payload(STATUS, bytes.fromhex("1a930080"))
 STATUS_1A930090 = synthetic_payload(STATUS, bytes.fromhex("1a930090"))
+STATUS_1A110080 = synthetic_payload(STATUS, bytes.fromhex("1a110080"))
+STATUS_1A110090 = synthetic_payload(STATUS, bytes.fromhex("1a110090"))
+STATUS_1AD30080 = synthetic_payload(STATUS, bytes.fromhex("1ad30080"))
+STATUS_1AD30090 = synthetic_payload(STATUS, bytes.fromhex("1ad30090"))
+STATUS_22930080 = synthetic_payload(STATUS, bytes.fromhex("22930080"))
+VALVES_2701 = synthetic_payload(VALVES, bytes.fromhex("27010000"))
 VALVES_67 = synthetic_payload(VALVES, bytes.fromhex("67000000"))
 VALVES_47 = synthetic_payload(VALVES, bytes.fromhex("47000000"))
 VALVES_A7 = synthetic_payload(VALVES, bytes.fromhex("a7000000"))
@@ -80,6 +86,15 @@ OBSERVED_CONTEXTS = (
     (COMFORT, STATUS_1A930090, VALVES_A7, RPM),
     (COMFORT, STATUS_1A930090, VALVES_C7, RPM),
     (COMFORT, STATUS_1A930090, VALVES_E7, RPM),
+    (COMFORT, STATUS_1A110080, VALVES, RPM),
+    (COMFORT, STATUS_1A110090, VALVES, RPM),
+    (COMFORT, STATUS_1A110090, VALVES_A7, RPM),
+    (COMFORT, STATUS_1AD30080, VALVES_2701, RPM),
+    (COMFORT, STATUS_1AD30090, VALVES, RPM),
+    (COMFORT, STATUS_1AD30090, VALVES_A7, RPM),
+    (MODE, STATUS_1A930090, VALVES, RPM),
+    (MODE, STATUS_1A930090, VALVES_A7, RPM),
+    (COMFORT, STATUS_22930080, VALVES, RPM),
     (STOVE, STATUS_1A930080, VALVES, RPM),
 )
 
@@ -111,6 +126,15 @@ OBSERVED_CONTEXTS = (
         "comfort-1a930090-a7",
         "comfort-1a930090-c7",
         "comfort-1a930090-e7",
+        "comfort-1a110080-27",
+        "comfort-1a110090-27",
+        "comfort-1a110090-a7",
+        "comfort-1ad30080-2701",
+        "comfort-1ad30090-27",
+        "comfort-1ad30090-a7",
+        "winter-1a930090-27",
+        "winter-1a930090-a7",
+        "comfort-22930080-27",
         "stove-1a930080-27",
     ),
 )
