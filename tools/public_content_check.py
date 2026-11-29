@@ -67,11 +67,16 @@ _PRIVATE_SUFFIXES = {
     ".webp",
     ".zip",
 }
-_BRAND_IMAGES = {
-    "custom_components/proxon_hesp/brand/icon.png",
-    "custom_components/proxon_hesp/brand/logo.png",
-}
 _BRAND_SHA256 = "65dafad8ec2e3e11343677fc640c10f067c86191bc46bb477717cd0c19a15f0b"
+_REVIEWED_IMAGES = {
+    "custom_components/proxon_hesp/brand/icon.png": (_BRAND_SHA256, "brand"),
+    "custom_components/proxon_hesp/brand/logo.png": (_BRAND_SHA256, "brand"),
+    # Screenshot of the card rendered with simulated readings.
+    "docs/images/proxon-airflow-card.png": (
+        "98b65a0f5e48659fa94d68b9a1b3ce0bdee2c62c8363d912e5689eab6eb7ff79",
+        "documentation",
+    ),
+}
 _MAX_BLOB_SIZE = 8 * 1024 * 1024
 _TEXT_PATTERNS = {
     "local absolute path": re.compile(
@@ -151,7 +156,7 @@ def _path_category(path):
     if filename == ".env" or filename.startswith(".env."):
         return "local environment file"
     if (
-        path not in _BRAND_IMAGES
+        path not in _REVIEWED_IMAGES
         and PurePosixPath(filename).suffix in _PRIVATE_SUFFIXES
     ):
         return "media, archive, database or capture file"
@@ -250,14 +255,11 @@ def _check_paths(diffs, findings):
         if mode == "160000":
             findings.add((path, "unreviewed submodule"))
             continue
-        if path in _BRAND_IMAGES:
+        if path in _REVIEWED_IMAGES:
+            digest, purpose = _REVIEWED_IMAGES[path]
             raw = _blob_data(oid)
-            if (
-                not raw
-                or mode != "100644"
-                or hashlib.sha256(raw).hexdigest() != _BRAND_SHA256
-            ):
-                findings.add((path, "unreviewed brand image"))
+            if not raw or mode != "100644" or hashlib.sha256(raw).hexdigest() != digest:
+                findings.add((path, f"unreviewed {purpose} image"))
             continue
         inspect_json = path.lower().endswith((".json", ".jsonl"))
         baseline = Counter()

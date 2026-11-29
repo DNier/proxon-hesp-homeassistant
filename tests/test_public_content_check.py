@@ -235,3 +235,23 @@ def test_release_words_and_reviewed_protocol_vectors_still_pass(repositories):
     result = checker(source, "--staged")
     assert result.returncode == 1
     assert "unreviewed brand image" in result.stderr
+
+
+def test_only_the_reviewed_dashboard_preview_can_be_published(repositories):
+    source, _, _ = repositories
+    image_path = "docs/images/proxon-airflow-card.png"
+    target = source / image_path
+    target.parent.mkdir(parents=True)
+    shutil.copyfile(ROOT / image_path, target)
+    git(source, "add", image_path)
+
+    result = checker(source, "--staged")
+    assert result.returncode == 0, result.stderr
+
+    # Renaming a different PNG to the approved path must not allow it through.
+    shutil.copyfile(ROOT / "custom_components/proxon_hesp/brand/logo.png", target)
+    git(source, "add", image_path)
+
+    result = checker(source, "--staged")
+    assert result.returncode == 1
+    assert "unreviewed documentation image" in result.stderr
