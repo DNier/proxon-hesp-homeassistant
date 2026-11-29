@@ -7,6 +7,10 @@ the system.
 
 This is an independent community project. [Deutsche Hauptdokumentation](README.md)
 
+![PROXON airflow card showing four colour-coded air paths, temperatures and fan speeds](docs/images/proxon-airflow-card.png)
+
+*Preview of the optional airflow card with simulated readings.*
+
 ## Manufacturer information
 
 The integration uses HESP directly and requires no Modbus module, MQTT broker or

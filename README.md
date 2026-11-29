@@ -7,6 +7,10 @@ weiter wie gewohnt.
 
 Das Projekt wird unabhängig von Zimmermann entwickelt. [English overview](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/README.en.md)
 
+![PROXON-Luftstromkarte mit vier farbigen Luftwegen, Temperaturen und Lüfterdrehzahlen](docs/images/proxon-airflow-card.png)
+
+*Vorschau der optionalen Luftstromkarte mit simulierten Messwerten.*
+
 ## Voraussetzungen
 
 - **Home Assistant ab 2026.9.**
