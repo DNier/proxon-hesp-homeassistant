@@ -52,6 +52,28 @@ Vor einem Update benötigte Mitschnitte herunterladen und die
 [Hinweise für bestehende Installationen](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/docs/GETTING_STARTED.md#updates-und-bestehende-installationen)
 lesen. Den bestehenden Integrationseintrag behalten.
 
+## Luftstromkarte fürs Dashboard
+
+Im Dashboard-Bearbeitungsmodus **Karte hinzufügen → PROXON – Luftstrom** wählen.
+Die Integration liefert die Karte mit. Bei einer Anlage werden die Entitäten
+automatisch erkannt. Bei mehreren Anlagen das gewünschte Gerät im Karteneditor
+auswählen.
+
+Das Schema zeigt die vier Luftwege und vorhandene Messwerte. Aktivierte
+Drehzahl-Entitäten liefern die Bewegungsanzeige für Lüfter und Verdichter. Ein
+Klick auf einen Messwert öffnet die Details der Entität. Für den Status
+**Empfang aktiv** die Diagnose-Entitäten **Gateway-Verbindung** und
+**Letzter gültiger Datenempfang** am PROXON-Gerät aktivieren. Die Karte liest
+Home-Assistant-Zustände und sendet keine Anlagenbefehle.
+
+In YAML genügt bei einer Anlage `type: custom:proxon-airflow-card`. Optional
+lassen sich `name`, `device_id`, `max_age_seconds` (1–30 Sekunden, Standard
+30) und einzelne Entitätszuordnungen unter `entities` angeben, etwa
+`outside_temperature` für Frischluft. Wer bereits eine lokale Version
+der Karte nutzt, entfernt beim Wechsel die alte Dashboard-Ressource und lädt
+das Dashboard neu. Vorher prüfen, ob noch weitere Karten die alte Ressource
+benötigen.
+
 ## Austausch und Mithilfe
 
 Fragen und Ideen gehören in die [GitHub-Discussions](https://github.com/DNier/proxon-hesp-homeassistant/discussions)

@@ -1,7 +1,10 @@
 """Local PROXON HESP reception and optional device time correction."""
 
+from pathlib import Path
 from types import MappingProxyType
 
+from homeassistant.components import frontend
+from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState, ConfigSubentry
 from homeassistant.const import CONF_HOST, CONF_PORT, Platform
 from homeassistant.core import HomeAssistant
@@ -30,6 +33,7 @@ from .telemetry_migration import async_retire_raw_sensors
 type ProxonConfigEntry = ConfigEntry[ProxonRuntime]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.BUTTON, Platform.SWITCH]
+AIRFLOW_CARD_URL = f"/{DOMAIN}/proxon-airflow-card.js"
 
 
 def _sync_main_device(hass: HomeAssistant, entry: ProxonConfigEntry) -> None:
@@ -56,8 +60,15 @@ def _apply_entry_options(hass: HomeAssistant, entry: ProxonConfigEntry) -> None:
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Keep diagnostic actions discoverable even while entries are unloaded."""
+    """Register diagnostic actions and the bundled dashboard card once."""
     async_register_services(hass)
+    if frontend.DOMAIN in hass.config.components:
+        card_path = Path(__file__).parent / "frontend" / "proxon-airflow-card.js"
+        await hass.http.async_register_static_paths(
+            [StaticPathConfig(AIRFLOW_CARD_URL, str(card_path), cache_headers=False)]
+        )
+        integration = await async_get_integration(hass, DOMAIN)
+        frontend.add_extra_js_url(hass, f"{AIRFLOW_CARD_URL}?v={integration.version}")
     return True
 
 
