@@ -3,6 +3,21 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.16.27 – Grüne BDE-LED bei weiteren Komfort- und Eco-Winter-Zuständen
+
+- Die optionale **Obere grüne BDE-LED** zeigt am ausgewählten
+  **P2-Referenzgerät** in neun weiteren beobachteten Kombinationen **Ein**.
+  Dazu zählen Komfort bei hoher Verdichterlast, einzelne Abtauphasen und
+  eine Kombination bei eingeschalteter Intensivlüftung.
+- Die Zuordnung verwendet vollständige Status- und Ventilwörter mit
+  frischer Betriebsart und positiver Verdichterdrehzahl. Jede dieser
+  Quellen muss innerhalb der letzten acht Sekunden empfangen worden sein.
+
+Die Ergänzungen gelten ab dem Laden der neuen Version. Bestehende
+Entitäts-IDs, Optionen und Aufzeichnungen im HA-Verlauf bleiben erhalten.
+Benötigte flüchtige Mitschnitte vor dem Neustart von Home Assistant sichern.
+[BDE-Belege (Englisch)](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/docs/BDE_DISPLAY_EVIDENCE.md#further-p2-led-references-in-comfort-and-eco-winter).
+
 ## 0.16.26 – Regler-Luftstufe 2 und Diagnose der BDE-Betriebsanzeige
 
 - Für das ausgewählte **P2-Referenzgerät** erkennt Home Assistant in

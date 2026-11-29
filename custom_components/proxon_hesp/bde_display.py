@@ -88,6 +88,16 @@ CONTEXT_GREEN_LED_CONTEXTS = frozenset(
         ("comfort", "1a930090", "a7000000"),
         ("comfort", "1a930090", "c7000000"),
         ("comfort", "1a930090", "e7000000"),
+        # Continuous P2 LED observation with complete paired receive frames.
+        ("eco_winter", "1a930090", "27000000"),
+        ("eco_winter", "1a930090", "a7000000"),
+        ("comfort", "1a110080", "27000000"),
+        ("comfort", "1a110090", "27000000"),
+        ("comfort", "1a110090", "a7000000"),
+        ("comfort", "1ad30080", "27010000"),
+        ("comfort", "1ad30090", "27000000"),
+        ("comfort", "1ad30090", "a7000000"),
+        ("comfort", "22930080", "27000000"),
         # Two separate optical Stove references with PTC displayed On/Off.
         ("stove", "1a930080", "27000000"),
     }

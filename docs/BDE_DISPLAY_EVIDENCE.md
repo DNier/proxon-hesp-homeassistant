@@ -247,6 +247,28 @@ observation does not make missing telemetry current. These additions establish
 neither a heating label nor new fan/PTC semantics. Existing independently
 confirmed fan-level rules remain unchanged.
 
+## Further P2 LED references in Comfort and Eco Winter
+
+The reference user reported the upper LED continuously lit over a subsequent
+24-hour interval. The Recorder retained no Off state for the LED in that
+interval. Checksum-validated receiver windows within it retained repeated
+complete pairs with positive compressor RPM, including sections where HA
+marked the LED unavailable. The supported P2 contexts are:
+
+| Mode | Complete `224000/0208/4` payload | Complete `224000/006C/4` payloads |
+| --- | --- | --- |
+| Eco Winter | `1a930090` | `27000000`, `a7000000` |
+| Comfort | `1a110080` | `27000000` |
+| Comfort | `1a110090` | `27000000`, `a7000000` |
+| Comfort | `1ad30080` | `27010000` |
+| Comfort | `1ad30090` | `27000000`, `a7000000` |
+| Comfort | `22930080` | `27000000` |
+
+The evidence combines the user observation and retained raw windows. Wire
+coverage spans selected windows within the day. Each reference still requires
+the current P2 selection, four fresh sources and positive RPM. The LED result
+provides no classification for the BDE operating text or displayed fan level.
+
 ## Additional Stove LED reference (0.16.25)
 
 Two separately recorded reference-P2 BDE episodes show the upper LED green
