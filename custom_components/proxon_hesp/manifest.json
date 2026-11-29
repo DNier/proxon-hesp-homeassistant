@@ -2,7 +2,8 @@
   "domain": "proxon_hesp",
   "name": "PROXON HESP",
   "after_dependencies": [
-    "frontend"
+    "frontend",
+    "http"
   ],
   "codeowners": [
     "@DNier"
