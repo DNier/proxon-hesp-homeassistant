@@ -37,7 +37,7 @@ little-endian order unless stated otherwise.
 | Compressor running | Derived from validated compressor speed | Boolean | On above 0 rpm, off at 0; same freshness as speed. Does not identify heating, cooling, defrost or PTC activity |
 | Bypass switching state | 0160 / C / 1 | Boolean, 00 or 01 | Reported switching state; not measured flap position |
 | Intensive ventilation active | 01F8 / P / 4 | Bit 6 of uint32 | Activation, automatic end and manual-level-4 counterexample checked; other bits ignored |
-| Controller fan level | 0208 / C / 4 | Allowlisted uint32 words | Fifteen exact words plus two P2-only fresh Eco Winter contexts; disabled by default |
+| Controller fan level | 0208 / C / 4 | Allowlisted uint32 words | Exact status words and P2-only fresh contexts; disabled by default |
 | Current supply/extract fan control | 00D7 / C / 8 plus fresh same-direction 00D2/00D3 stages | Matched configured stage / % | Raw control divided by 100 must match a fresh stage; each channel independent; no voltage, airflow or fan-level inference; disabled by default |
 | Configured fan stages | 00D2, 00D3 / C / 16 each | Four float32 / % each | Supply/extract stage 1–4; community app corroboration, finite 0–100; disabled by default |
 | Cooling threshold | 0110 / C / 4 | float32 / °C | Service-app and recorded-value corroboration; receive guard 0–100, not a manufacturer setting range; raw decoding retained internally |
@@ -271,6 +271,13 @@ receipt timing is not retained at the photographs; the runtime must still
 receive all four fresh sources. Other valve words, a different mode, expired
 sources or a stopped compressor do not admit this level. The general decoder
 and existing six-second P2 word-only rules are unchanged.
+
+The P2 reference also reports level 3 in the complete Comfort contexts
+`1a930090 / a7000000` and `1a130090 / a7000000` with positive compressor speed.
+A fresh Comfort mode
+receipt must precede the status, and all four sources must be fresh within
+seven seconds. See the
+[Comfort fan-level reference](BDE_DISPLAY_EVIDENCE.md#controller-fan-level-3-in-comfort-with-the-defrost-valve-on).
 
 This allowlist does not establish a general status-bit mapping. Current fan
 control percentages have separate validation based on fresh same-direction

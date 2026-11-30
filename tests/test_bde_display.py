@@ -84,6 +84,8 @@ COMFORT_UNMAPPED = (
 # is synthetic and is not an original transport recording.
 STATUS_8200931A = checked(STATUS[:8] + bytes.fromhex("1a930082"))
 STATUS_8000931A = checked(STATUS[:8] + bytes.fromhex("1a930080"))
+STATUS_9000131A = checked(STATUS[:8] + bytes.fromhex("1a130090"))
+STATUS_9000931A = checked(STATUS[:8] + bytes.fromhex("1a930090"))
 STATUS_92009312 = checked(STATUS[:8] + bytes.fromhex("12930092"))
 P2_HEATING_SOURCES = (
     (MODE, STATUS_8200931A, VALVES, RPM),
@@ -1424,8 +1426,17 @@ def test_led_eight_second_limit_covers_observed_unchanged_poll_intervals(
     assert display.green_led_basis(last_gap + 8.000001) is None
 
 
+@pytest.mark.parametrize(
+    ("mode", "status", "level", "closed_valve_level"),
+    (
+        (MODE, STATUS_92009312, "2", "2"),
+        (COMFORT_UNMAPPED[0], STATUS_9000931A, "3", "unavailable"),
+        (COMFORT_UNMAPPED[0], STATUS_9000131A, "3", "unavailable"),
+    ),
+    ids=("eco-winter-stage-2", "comfort-1a930090-stage-3", "comfort-1a130090-stage-3"),
+)
 async def test_p2_full_context_fan_updates_on_valve_rpm_expiry_and_option_changes(
-    hass, frames
+    hass, frames, mode, status, level, closed_valve_level
 ):
     loop = asyncio.get_running_loop()
     start = float(int(loop.time()))
@@ -1473,34 +1484,38 @@ async def test_p2_full_context_fan_updates_on_valve_rpm_expiry_and_option_change
         patch.object(loop, "time", lambda: clock.now),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
-        await receive_at(1, MODE + STATUS, "2")
+        await receive_at(1, mode + STATUS, "2")
         # Missing dependencies cannot retain the old generic fan value.
-        await receive_at(2, STATUS_92009312, "unavailable")
+        await receive_at(2, status, "unavailable")
         await receive_at(3, RPM, "unavailable")
-        await receive_at(4, A7, "2")
-        await receive_at(5, VALVES, "2")
+        await receive_at(4, A7, level)
+        await receive_at(5, VALVES, closed_valve_level)
         await receive_at(
             5.5, checked(VALVES[:8] + bytes.fromhex("67000000")), "unavailable"
         )
-        await receive_at(6, A7, "2")
+        await receive_at(6, A7, level)
         await receive_at(7, STOPPED, "unavailable")
-        await receive_at(8, RPM, "2")
+        # A scheduled sweep during the stop can clear the status confirmation.
+        await receive_at(8, status + RPM, level)
         await advance_to(8.002)
         assert hass.states.is_state(registered.entity_id, "unavailable")
-        await receive_at(9, MODE + STATUS_92009312 + A7 + RPM, "2")
-        await receive_at(15.5, MODE + STATUS_92009312 + A7, "2")
+        await receive_at(9, mode + status + A7 + RPM, level)
+        await receive_at(15.5, mode + status + A7, level)
         runtime = entry.runtime_data
         assert runtime.timer.when() == pytest.approx(start + 16.001, abs=0.00001)
         await advance_to(16.002)
         assert hass.states.is_state(registered.entity_id, "unavailable")
         await receive_at(17, RPM, "unavailable")
-        await receive_at(18, STATUS_92009312, "2")
-        comfort = bytes.fromhex("1180000a020000040300caef")
-        await receive_at(19, comfort, "unavailable")
-        await receive_at(20, MODE, "unavailable")
-        await receive_at(21, STATUS_92009312, "2")
+        await receive_at(18, status, level)
+        other_mode = COMFORT_UNMAPPED[0] if mode == MODE else MODE
+        await receive_at(19, other_mode + status + A7 + RPM, "unavailable")
+        await receive_at(20, mode, "unavailable")
+        await receive_at(21, status, level)
         runtime.capture.start()
         capture_state = runtime.capture.started, runtime.capture.size
+
+        # The earlier generic stage has expired when changing the option.
+        await advance_to(31.002)
 
         async def set_variant(enabled):
             form = await hass.config_entries.options.async_init(entry.entry_id)
@@ -1514,11 +1529,11 @@ async def test_p2_full_context_fan_updates_on_valve_rpm_expiry_and_option_change
             assert hass.states.is_state(registered.entity_id, "unavailable")
 
         await set_variant(False)
-        await receive_at(22, MODE + STATUS_92009312 + A7 + RPM, "unavailable")
+        await receive_at(32, mode + status + A7 + RPM, "unavailable")
         capture_state = runtime.capture.started, runtime.capture.size
         await set_variant(True)
-        await receive_at(23, STATUS_92009312 + A7 + RPM + MODE, "unavailable")
-        await receive_at(24, STATUS_92009312, "2")
+        await receive_at(33, status + A7 + RPM + mode, "unavailable")
+        await receive_at(34, status, level)
         assert runtime.diagnostics()["application_bytes_sent"] == 0
         assert await hass.config_entries.async_unload(entry.entry_id)
         assert runtime.timer is None
@@ -1629,18 +1644,50 @@ async def test_p2_fan_level_requires_fresh_preceding_eco_winter(hass, frames, st
         assert await hass.config_entries.async_unload(entry.entry_id)
 
 
-@pytest.mark.parametrize("status", (STATUS_9200131A, LED_BIT15_LEVEL3, STATUS_92009312))
-async def test_p2_fan_level_requires_the_observed_transport_profile(hass, status):
+@pytest.mark.parametrize(
+    ("mode", "status"),
+    (
+        (MODE, STATUS_9200131A),
+        (MODE, LED_BIT15_LEVEL3),
+        (MODE, STATUS_92009312),
+        (COMFORT_UNMAPPED[0], STATUS_9000931A),
+        (COMFORT_UNMAPPED[0], STATUS_9000131A),
+    ),
+)
+async def test_p2_fan_level_requires_the_observed_transport_profile(hass, mode, status):
     runtime = ProxonRuntime(
         hass, "gateway.test", 4196, profile="other", p2_reference_display=True
     )
     runtime.connected = True
-    readings = runtime.decoder.feed(MODE + status)
+    readings = runtime.decoder.feed(mode + status + A7 + RPM)
     assert all(reading.key != "controller_fan_level" for reading in readings)
     for reading in readings:
         runtime.values[reading.key] = (reading, asyncio.get_running_loop().time())
     assert runtime.bde_display.fan_level_expires_at is None
     assert runtime.get("controller_fan_level") is None
+
+
+@pytest.mark.parametrize("status", (STATUS_9000931A, STATUS_9000131A))
+async def test_comfort_defrost_word_preserves_generic_stage_without_p2(hass, status):
+    runtime = ProxonRuntime(hass, "gateway.test", 4196, profile=PROFILE)
+    runtime.connected = True
+    start = asyncio.get_running_loop().time()
+    for data, received in (
+        (STATUS_8000931A, start),
+        (COMFORT_UNMAPPED[0] + status + A7 + RPM, start + 5),
+    ):
+        for reading in runtime.decoder.feed(data):
+            runtime.values[reading.key] = reading, received
+    with patch(
+        "custom_components.proxon_hesp.coordinator.time.monotonic",
+        return_value=start + 10,
+    ):
+        assert runtime.get("controller_fan_level").value == 3
+    with patch(
+        "custom_components.proxon_hesp.coordinator.time.monotonic",
+        return_value=start + 31,
+    ):
+        assert runtime.get("controller_fan_level") is None
 
 
 async def test_upper_green_led_is_inactive_for_other_profiles(hass):

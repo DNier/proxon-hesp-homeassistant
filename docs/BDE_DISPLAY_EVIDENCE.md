@@ -169,6 +169,26 @@ display option, a preceding fresh Eco Winter mode, valid positive compressor
 RPM, and all four sources within seven seconds. The operating field uses
 its own context list.
 
+## Controller fan level 3 in Comfort with the defrost valve on
+
+A P2 BDE main-page photo shows Comfort and fan level 3. The received
+device clock bounds the displayed minute within a stable window of
+checksum-validated status `1a930090` and valve word `a7000000`. The
+controller reported positive compressor speed throughout the bracket.
+The supply and extract drives reported 20% and 60% in that window,
+so their momentary percentages are separate from the displayed level.
+
+A second BDE main-page comparison shows Comfort and fan level 3 during
+the stable `1a130090 / a7000000` context with positive compressor speed.
+The switching-state page also shows the defrost valve on.
+
+Both exact contexts report level 3 with the P2 reference display option.
+The status must follow a fresh Comfort mode receipt. Mode, status, valves
+and positive compressor speed must all be fresh within seven seconds.
+The same status words with valve word `27000000`, other modes and the distinct
+Comfort words `1ad30080` and `1ad30090` still require their own level
+references. The LED and operating field have separate rules.
+
 ## Further green LED contexts (0.16.24)
 
 A direct user observation establishes that the upper green LED remained lit

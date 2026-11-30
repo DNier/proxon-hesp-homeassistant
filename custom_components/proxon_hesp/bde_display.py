@@ -15,6 +15,7 @@ MAX_SOURCE_AGE = 6.0
 MAX_LED_SOURCE_AGE = 8.0
 # Bounded tolerance for observed Eco Winter poll intervals above six seconds.
 MAX_WINTER_SOURCE_AGE = 7.0
+MAX_COMPLETE_FAN_SOURCE_AGE = 7.0
 STABILITY_SECONDS = 15.0
 DISPLAY_STATES = (
     "heating",
@@ -114,9 +115,15 @@ P2_CONTEXT_CONTROLLER_FAN_LEVELS = {
     ("eco_winter", "12930080", "27000000"): 2,
     ("eco_winter", "12930092", "a7000000"): 2,
     ("eco_winter", "12930092", "27000000"): 2,
+    ("comfort", "1a130090", "a7000000"): 3,
+    ("comfort", "1a930090", "a7000000"): 3,
 }
 P2_CONTEXT_FAN_WORDS = frozenset(
     status for _, status, _ in P2_CONTEXT_CONTROLLER_FAN_LEVELS
+)
+P2_FAN_MODE_STATUS = frozenset(
+    {("eco_winter", status) for status in P2_CONTROLLER_FAN_LEVELS}
+    | {(mode, status) for mode, status, _ in P2_CONTEXT_CONTROLLER_FAN_LEVELS}
 )
 
 
@@ -263,18 +270,14 @@ class BdeDisplay:
             mode = self._sources.get("operating_mode")
             self._fan_level_status_confirmed = (
                 reading is not None
-                and (
-                    reading.value in P2_CONTROLLER_FAN_LEVELS
-                    or reading.value in P2_CONTEXT_FAN_WORDS
-                )
                 and mode is not None
-                and mode[0].value == "eco_winter"
+                and (mode[0].value, reading.value) in P2_FAN_MODE_STATUS
                 and 0 <= now - mode[1] <= self._fan_level_source_max_age()
             )
         elif key == "operating_mode" and (
             reading is None
-            or reading.value != "eco_winter"
             or previous is None
+            or reading.value != previous[0].value
             or not 0 <= now - previous[1] <= self._fan_level_source_max_age()
         ):
             self._fan_level_status_confirmed = False
@@ -282,7 +285,7 @@ class BdeDisplay:
     def _fan_level_source_max_age(self) -> float:
         status = self._sources.get("raw_0208")
         return (
-            MAX_WINTER_SOURCE_AGE
+            MAX_COMPLETE_FAN_SOURCE_AGE
             if status is not None and status[0].value in P2_CONTEXT_FAN_WORDS
             else MAX_SOURCE_AGE
         )
@@ -490,7 +493,7 @@ class BdeDisplay:
                 return None
             return (
                 min(stamp for _, stamp in self._sources.values())
-                + MAX_WINTER_SOURCE_AGE
+                + MAX_COMPLETE_FAN_SOURCE_AGE
             )
         return (
             min(self._sources[key][1] for key in MODE_STATUS_SOURCE_KEYS)
@@ -498,7 +501,7 @@ class BdeDisplay:
         )
 
     def fan_level_confirmed(self, now: float) -> bool:
-        """Require a status received in a continuous, fresh Eco Winter context."""
+        """Require a status received in its fresh, uninterrupted reference mode."""
         deadline = self.fan_level_expires_at
         return (
             deadline is not None
@@ -512,6 +515,12 @@ class BdeDisplay:
             )
             <= now
             <= deadline
+        )
+
+    def uses_fan_level_context(self, status: str) -> bool:
+        """Keep the established Eco Winter path and scope Comfort to P2."""
+        return ("eco_winter", status) in P2_FAN_MODE_STATUS or (
+            self._p2_reference and status in P2_CONTEXT_FAN_WORDS
         )
 
     def fan_level(self, now: float) -> int | None:
