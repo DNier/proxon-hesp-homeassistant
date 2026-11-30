@@ -54,6 +54,8 @@ UPPER_GREEN_LED_CONTEXTS = {
     ("eco_winter", "1a130082"): True,
     ("comfort", "1a130080"): True,
 }
+# This complete optical reference requires a stopped compressor.
+COMFORT_STOPPED_GREEN_LED_CONTEXT = ("comfort", "1a100080", "25000000")
 # These additional optical references include valves and positive compressor
 # speed. Keep their complete contexts instead of generalizing a status bit.
 CONTEXT_GREEN_LED_CONTEXTS = frozenset(
@@ -414,32 +416,40 @@ class BdeDisplay:
         context = mode[0].value, status[0].value
         state = UPPER_GREEN_LED_CONTEXTS.get(context)
         rpm = self._sources.get("compressor_rpm")
-        positive_rpm = (
+        fresh_rpm = (
             rpm is not None
             and isinstance(rpm[0].value, (int, float))
             and not isinstance(rpm[0].value, bool)
             and math.isfinite(rpm[0].value)
-            and 0 < rpm[0].value <= 10000
+            and 0 <= rpm[0].value <= 10000
             and 0 <= now - rpm[1] <= MAX_LED_SOURCE_AGE
         )
+        positive_rpm = fresh_rpm and rpm[0].value > 0
         latest = max(mode[1], status[1])
         deadline = min(mode[1], status[1]) + MAX_LED_SOURCE_AGE
         basis = "display_reference"
         valves = self._sources.get("raw_006c")
         if (
             state is None
-            and positive_rpm
+            and fresh_rpm
             and valves is not None
             and 0 <= now - valves[1] <= MAX_LED_SOURCE_AGE
-            and (*context, valves[0].value) in CONTEXT_GREEN_LED_CONTEXTS
         ):
-            state = True
-            latest = max(latest, rpm[1], valves[1])
-            deadline = min(
-                deadline,
-                rpm[1] + MAX_LED_SOURCE_AGE,
-                valves[1] + MAX_LED_SOURCE_AGE,
-            )
+            complete_context = (*context, valves[0].value)
+            if positive_rpm and complete_context in CONTEXT_GREEN_LED_CONTEXTS:
+                state = True
+            elif (
+                rpm[0].value == 0
+                and complete_context == COMFORT_STOPPED_GREEN_LED_CONTEXT
+            ):
+                state = False
+            if state is not None:
+                latest = max(latest, rpm[1], valves[1])
+                deadline = min(
+                    deadline,
+                    rpm[1] + MAX_LED_SOURCE_AGE,
+                    valves[1] + MAX_LED_SOURCE_AGE,
+                )
         if state is None and context in INFERRED_GREEN_LED_CONTEXTS:
             if self._led_on_continuity and positive_rpm:
                 latest = max(latest, rpm[1])

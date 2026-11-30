@@ -604,6 +604,11 @@ not identify the panel or establish the meaning of the LED.
 | Eco Winter | `0x8200131A` (since 0.16.14) | Lit |
 | Comfort | `0x8000131A` | Lit |
 
+The P2 reference also reports **Off** in Comfort with the complete words
+`1a100080 / 25000000` and exactly 0 rpm. The mode, both words and speed
+must all be fresh within eight seconds. See the
+[standstill reference](BDE_DISPLAY_EVIDENCE.md#upper-green-led-off-in-comfort-at-compressor-standstill).
+
 **From 0.16.19:** Two additional Eco Winter references admit the complete status words
 `0x82009312` (`12930082`) and `0x82001112` (`12110082`) only with the complete
 valve word `0x27` (`27000000`) and finite positive compressor RPM. Mode,

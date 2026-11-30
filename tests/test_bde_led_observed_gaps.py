@@ -40,6 +40,7 @@ STATUS_12930082 = synthetic_payload(STATUS, bytes.fromhex("12930082"))
 STATUS_12930080 = synthetic_payload(STATUS, bytes.fromhex("12930080"))
 STATUS_12930092 = synthetic_payload(STATUS, bytes.fromhex("12930092"))
 STATUS_12930090 = synthetic_payload(STATUS, bytes.fromhex("12930090"))
+STATUS_1A100080 = synthetic_payload(STATUS, bytes.fromhex("1a100080"))
 STATUS_1A930082 = synthetic_payload(STATUS, bytes.fromhex("1a930082"))
 STATUS_1A930092 = synthetic_payload(STATUS, bytes.fromhex("1a930092"))
 STATUS_1A930080 = synthetic_payload(STATUS, bytes.fromhex("1a930080"))
@@ -55,11 +56,13 @@ VALVES_47 = synthetic_payload(VALVES, bytes.fromhex("47000000"))
 VALVES_A7 = synthetic_payload(VALVES, bytes.fromhex("a7000000"))
 VALVES_C7 = synthetic_payload(VALVES, bytes.fromhex("c7000000"))
 VALVES_E7 = synthetic_payload(VALVES, bytes.fromhex("e7000000"))
-UNOBSERVED_VALVES = synthetic_payload(VALVES, bytes.fromhex("25000000"))
+VALVES_25 = synthetic_payload(VALVES, bytes.fromhex("25000000"))
 COMFORT = synthetic_payload(MODE, bytes.fromhex("0300"))
 STOVE = synthetic_payload(MODE, bytes.fromhex("0400"))
 ECO_SUMMER = synthetic_payload(MODE, bytes.fromhex("0100"))
 DARK_STATUS = synthetic_payload(STATUS, bytes.fromhex("0a100080"))
+STOPPED = synthetic_payload(RPM, struct.pack("<f", 0))
+COMFORT_STOPPED = (COMFORT, STATUS_1A100080, VALVES_25, STOPPED)
 WINTER_RUNNING_BLANK = (MODE, STATUS_1A930080, VALVES, RPM)
 OBSERVED_CONTEXTS = (
     (MODE, STATUS_12930080, VALVES, RPM),
@@ -171,6 +174,48 @@ def test_observed_unavailable_sequences_keep_the_led_on(stream):
         assert display.green_led(at) is True
         assert display.green_led_basis(at) == "display_reference"
     assert display.green_led_expires_at == 8
+
+
+@pytest.mark.parametrize(
+    "source_index", range(4), ids=("mode", "status", "valves", "rpm")
+)
+def test_comfort_led_off_requires_each_fresh_source(stream, source_index):
+    display, feed = stream
+    other_sources = b"".join(
+        frame for index, frame in enumerate(COMFORT_STOPPED) if index != source_index
+    )
+    feed(other_sources, 0)
+    assert display.green_led(0) is None
+    feed(b"".join(COMFORT_STOPPED), 1)
+    assert display.green_led(1) is False
+    assert display.green_led_basis(1) == "display_reference"
+    feed(other_sources, 8)
+    assert display.green_led(9) is False
+    assert display.green_led(9.001) is None
+
+
+def test_comfort_led_off_needs_the_exact_pair_and_a_stopped_compressor(stream):
+    display, feed = stream
+    feed(b"".join(COMFORT_STOPPED), 0)
+    assert display.green_led(0) is False
+    for at, replacement, original in (
+        (1, RPM, STOPPED),
+        (2, VALVES, VALVES_25),
+        (3, STATUS_1A930080, STATUS_1A100080),
+    ):
+        feed(replacement, at)
+        assert display.green_led(at) is None
+        feed(original, at + 0.1)
+        assert display.green_led(at + 0.1) is False
+    feed(ECO_SUMMER + STATUS_1A100080, 4)
+    assert display.green_led(4) is None
+    feed(COMFORT, 5)
+    assert display.green_led(5) is None
+    feed(STATUS_1A100080, 6)
+    assert display.green_led(6) is False
+    display.configure_p2_reference(False)
+    feed(b"".join(COMFORT_STOPPED), 7)
+    assert display.green_led(7) is None
 
 
 def test_morning_valve_transition_and_long_fresh_phase_keep_the_led_on(stream):
@@ -297,7 +342,7 @@ def test_neighboring_status_and_unobserved_valves_are_not_admitted(stream, conte
     assert display.green_led(1) is None
     feed(context[1], 2)
     assert display.green_led(2) is True
-    feed(UNOBSERVED_VALVES, 3)
+    feed(VALVES_25, 3)
     assert display.green_led(3) is None
     feed(context[2], 4)
     assert display.green_led(4) is True
@@ -446,7 +491,7 @@ async def test_ha_receiver_publishes_the_references_and_invalidates_on_disconnec
             state = hass.states.get(registered.entity_id)
             assert state.attributes["state_basis"] == "display_reference"
             assert not state.attributes.get("assumed_state", False)
-        await receive_at(5, UNOBSERVED_VALVES, "unavailable")
+        await receive_at(5, VALVES_25, "unavailable")
         await receive_at(6, b"".join(OBSERVED_CONTEXTS[0]), "on")
         fan_id = sensor_entities["controller_fan_level"].entity_id
         assert hass.states.is_state(fan_id, "2")
@@ -501,6 +546,13 @@ async def test_ha_receiver_publishes_the_references_and_invalidates_on_disconnec
                 sensor_entities["bde_operating_display"].entity_id,
                 "blank" if delta == 16 else "qualifying",
             )
+        await receive_at(at + 17, b"".join(COMFORT_STOPPED), "off")
+        assert hass.states.get(registered.entity_id).attributes["state_basis"] == (
+            "display_reference"
+        )
+        assert hass.states.is_state(
+            sensor_entities["controller_fan_level"].entity_id, "3"
+        )
         runtime = entry.runtime_data
         reader.feed_eof()
         await hass.async_block_till_done()
