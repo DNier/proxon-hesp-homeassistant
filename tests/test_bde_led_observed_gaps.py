@@ -359,7 +359,12 @@ def test_led_heating_and_fan_have_independently_confirmed_contexts(stream, conte
     display, feed = stream
     morning = context[1] == STATUS_12930092 and context[2] == VALVES
     stage_two = morning or (context[1] == STATUS_12930080 and context[2] == VALVES)
-    fan = 3 if context[1] == STATUS_1A930082 else 2 if stage_two else None
+    comfort_defrost = context[:3] == (COMFORT, STATUS_1A930090, VALVES_A7)
+    fan = None
+    if stage_two:
+        fan = 2
+    elif context[1] == STATUS_1A930082 or comfort_defrost:
+        fan = 3
     operating_field = "heating" if morning else None
     if context[:3] == (MODE, STATUS_1A930080, VALVES):
         operating_field = "blank"
@@ -371,8 +376,8 @@ def test_led_heating_and_fan_have_independently_confirmed_contexts(stream, conte
     if morning:
         assert display.value(22) == "heating"
         assert display.value(22.000001) is None
-    if stage_two:
-        assert display.fan_level(22) == 2
+    if stage_two or comfort_defrost:
+        assert display.fan_level(22) == fan
         assert display.fan_level(22.000001) is None
         assert display.green_led(23) is True
         assert display.green_led(23.000001) is None

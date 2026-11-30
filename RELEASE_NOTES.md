@@ -3,6 +3,20 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.16.29 – Regler-Luftstufe 3 in Komfort
+
+- **Luftstufe laut Steuerung** zeigt am ausgewählten **P2-Referenzgerät**
+  in **Komfort** die Stufe **3** bei zwei belegten Kombinationen.
+  Das Statuswort ist `1a130090` oder `1a930090` und das Ventilwort
+  lautet `a7000000`.
+- Die Anzeige setzt eine frische Betriebsart, frische Status- und
+  Ventilwerte und eine positive Verdichterdrehzahl voraus. Nach einem
+  Moduswechsel ist ein neuer Empfang des Statusworts erforderlich.
+
+Nach dem HACS-Update Home Assistant neu starten. Benötigte flüchtige
+Mitschnitte vorher über die Integrationsdiagnose sichern.
+[Technische Belege (Englisch)](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/docs/BDE_DISPLAY_EVIDENCE.md#controller-fan-level-3-in-comfort-with-the-defrost-valve-on).
+
 ## 0.16.28 – Optionale PROXON-Luftstromkarte
 
 - Die Integration liefert die Dashboard-Karte **PROXON – Luftstrom** mit.

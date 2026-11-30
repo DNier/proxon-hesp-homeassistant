@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 
-from .bde_display import P2_CONTEXT_FAN_WORDS, P2_CONTROLLER_FAN_LEVELS, BdeDisplay
+from .bde_display import BdeDisplay
 from .capture import DURATION, Capture
 from .const import PROFILE, STALE_SECONDS
 from .event_capture import EventCapture
@@ -371,9 +371,8 @@ class ProxonRuntime:
         now = time.monotonic()
         if key == "controller_fan_level" and self.profile == PROFILE:
             status = self.values.get("raw_0208")
-            if status is not None and (
-                status[0].value in P2_CONTROLLER_FAN_LEVELS
-                or status[0].value in P2_CONTEXT_FAN_WORDS
+            if status is not None and self.bde_display.uses_fan_level_context(
+                status[0].value
             ):
                 level = self.bde_display.fan_level(now)
                 return Reading(key, level) if level is not None else None
