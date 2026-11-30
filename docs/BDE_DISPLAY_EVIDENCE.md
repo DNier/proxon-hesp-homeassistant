@@ -350,6 +350,18 @@ the exposures. The native Eco Winter trial above supplies separate evidence
 for the controller fan level. See
 [LED availability and source limits](DATA_POINTS.md#upper-green-bde-led).
 
+## Upper green LED off in Comfort at compressor standstill
+
+A P2 BDE main-page and switching-state photo pair shows the upper green LED
+dark in Comfort. The passive capture covers the entire minute on the main
+page and shows an unchanged status word `1a100080`, valve word `25000000`
+and reported compressor speed of exactly 0 rpm. The display shows fan level 3.
+
+The LED reference requires Comfort, both complete words and a fresh
+zero-speed reading. A status receipt after a mode change is required.
+All four sources expire individually after eight seconds. Other standstill
+contexts need their own optical evidence.
+
 ## Blank-field evidence
 
 Two independent BDE readings at Eco Winter and level 1 show an empty operating

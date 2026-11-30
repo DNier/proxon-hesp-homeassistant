@@ -3,6 +3,19 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.16.30 – Grüne BDE-LED aus bei Verdichterstillstand in Komfort
+
+- **Obere grüne BDE-LED** zeigt am ausgewählten **P2-Referenzgerät**
+  in **Komfort** bei der belegten Kombination `1a100080 / 25000000`
+  mit **0 U/min** den Zustand **Aus**.
+- Betriebsart, Statuswort, Ventilwort und Drehzahl müssen jeweils frisch
+  sein. Nach einem Moduswechsel ist ein neuer Status-Empfang erforderlich.
+
+Vor dem Update benötigte flüchtige Mitschnitte über die
+Integrationsdiagnose sichern. Nach dem HACS-Update Home Assistant neu
+starten.
+[Technische Belege (Englisch)](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/docs/BDE_DISPLAY_EVIDENCE.md#upper-green-led-off-in-comfort-at-compressor-standstill).
+
 ## 0.16.29 – Regler-Luftstufe 3 in Komfort
 
 - **Luftstufe laut Steuerung** zeigt am ausgewählten **P2-Referenzgerät**
