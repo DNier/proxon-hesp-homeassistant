@@ -66,6 +66,7 @@ class ProxonRuntime:
             supports_green_led=profile == PROFILE,
             p2_reference=p2_reference_display and profile == PROFILE,
         )
+        self._bde_changed = False
         self.decoder = Decoder(self._observe_bde_display)
         self.previous_stats = Statistics()
         self.task: asyncio.Task | None = None
@@ -122,10 +123,22 @@ class ProxonRuntime:
                     self._notify()
                     self._notify_diagnostics()
                     async for readings in receive(
-                        reader, self.decoder, on_data=self._capture_data
+                        reader,
+                        self.decoder,
+                        on_data=self._capture_data,
+                        include_rejected=True,
                     ):
+                        bde_changed = self._bde_changed
+                        self._bde_changed = False
+                        if not readings:
+                            if bde_changed:
+                                self._notify()
+                            continue
                         now = time.monotonic()
                         self.last_valid_received = datetime.now(UTC)
+                        self.values.update(
+                            (reading.key, (reading, now)) for reading in readings
+                        )
                         for reading in readings:
                             if reading.key == "compressor_rpm":
                                 self.event_capture.observe_rpm(reading.value)
@@ -135,7 +148,6 @@ class ProxonRuntime:
                                 self.event_capture.observe_raw_bit(
                                     reading.key, reading.value
                                 )
-                            self.values[reading.key] = (reading, now)
                         pending = self._clock_pending
                         if pending is not None and not pending.done():
                             latest_calendar = next(
@@ -185,7 +197,10 @@ class ProxonRuntime:
             self.bde_display.green_led_expires_at,
             self.bde_display.fan_level_expires_at,
         )
-        changed = self.bde_display.observe(source, readings, time.monotonic())
+        # Publish only after the receive loop has cached this batch's readings.
+        self._bde_changed |= self.bde_display.observe(
+            source, readings, time.monotonic()
+        )
         deadlines = (
             self.bde_display.expires_at,
             self.bde_display.green_led_expires_at,
@@ -193,8 +208,6 @@ class ProxonRuntime:
         )
         if self.timer is not None and previous_deadlines != deadlines:
             self._schedule_expiry()
-        if changed:
-            self._notify()
 
     def get_bde_operating_display(self) -> str | None:
         if not self.connected:

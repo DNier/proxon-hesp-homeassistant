@@ -3,6 +3,19 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.16.33 – Luftstufe ohne kurze Anzeigelücke beim Rückwechsel
+
+- **Luftstufe laut Steuerung** bleibt in **Komfort** auf **Stufe 3**, wenn
+  das P2-Referenzgerät zwischen zwei bekannten Stufe-3-Zuständen wechselt.
+  Home Assistant erhält den neuen Status erst, nachdem die Messwerte
+  desselben Empfangsblocks übernommen wurden.
+- Fehlende oder abgelaufene Eingangsdaten werden weiterhin als solche
+  erkannt. Die Fristen und Rohwertzuordnungen bleiben wie bisher.
+
+Vor dem Update benötigte flüchtige Mitschnitte über die
+Integrationsdiagnose sichern. Nach dem HACS-Update Home Assistant neu
+starten.
+
 ## 0.16.32 – Luftstufe 3 in weiteren Komfort-Zuständen
 
 - **Luftstufe laut Steuerung** zeigt am ausgewählten **P2-Referenzgerät**
