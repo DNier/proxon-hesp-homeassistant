@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from homeassistant.const import EVENT_STATE_CHANGED
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import (
@@ -1873,6 +1874,72 @@ async def test_p2_comfort_startup_stage_requires_the_observed_transport_profile(
         runtime.values[reading.key] = (reading, asyncio.get_running_loop().time())
     assert runtime.bde_display.fan_level_expires_at is None
     assert runtime.get("controller_fan_level") is None
+
+
+async def test_comfort_stage_three_has_no_transient_ha_state_on_status_change(
+    hass, frames
+):
+    reader = asyncio.StreamReader()
+    reader.feed_data(frames["0xe1"])
+    normal = checked(STATUS[:8] + bytes.fromhex("1a130080"))
+
+    @asynccontextmanager
+    async def receiver(*args):
+        yield reader
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="PROXON",
+        unique_id="comfort-transition",
+        data={"host": "gateway.test", "port": 4196, "profile": PROFILE},
+        options={CONF_P2_REFERENCE_DISPLAY: True},
+    )
+    entry.add_to_hass(hass)
+    fan = er.async_get(hass).async_get_or_create(
+        "sensor",
+        DOMAIN,
+        "comfort-transition_controller_fan_level",
+        config_entry=entry,
+        disabled_by=None,
+    )
+    states = []
+
+    async def record(event):
+        if event.data["entity_id"] == fan.entity_id:
+            states.append(event.data["new_state"].state)
+
+    async def feed(data):
+        reader.feed_data(data)
+        await hass.async_block_till_done()
+
+    with patch("custom_components.proxon_hesp.coordinator.open_receiver", receiver):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        unsubscribe = hass.bus.async_listen(EVENT_STATE_CHANGED, record)
+        runtime = entry.runtime_data
+        await feed(COMFORT_UNMAPPED[0] + STATUS_9000131A + VALVES + RPM)
+        assert hass.states.is_state(fan.entity_id, "3")
+        states.clear()
+
+        # A partial status may arrive alone. The remainder can arrive with
+        # other supporting frames in the same TCP read.
+        await feed(normal[:9])
+        await feed(normal[9:] + VALVES + RPM)
+        assert runtime.get("raw_0208").value == "1a130080"
+        assert hass.states.is_state(fan.entity_id, "3")
+        await feed(STATUS_9000131A)
+        assert runtime.get("raw_0208").value == "1a130090"
+        assert hass.states.is_state(fan.entity_id, "3")
+        assert all(state == "3" for state in states), states
+
+        # A checksum-valid but invalid mode has no typed readings. Its
+        # invalidation must still reach Home Assistant without another frame.
+        last_valid_received = runtime.last_valid_received
+        await feed(checked(MODE[:8] + b"\xff\xff"))
+        assert states[-1] == "unavailable"
+        assert runtime.last_valid_received == last_valid_received
+        assert runtime.diagnostics()["application_bytes_sent"] == 0
+        unsubscribe()
+        assert await hass.config_entries.async_unload(entry.entry_id)
 
 
 @pytest.mark.parametrize("status", (STATUS_9000931A, STATUS_9000131A))

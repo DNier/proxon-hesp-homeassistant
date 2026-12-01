@@ -34,8 +34,10 @@ async def receive(
     decoder: Decoder,
     timeout: float = 30,
     on_data: Callable[[bytes], None] | None = None,
+    *,
+    include_rejected: bool = False,
 ) -> AsyncIterator[list[Reading]]:
-    """Require supported data periodically, not merely an open socket."""
+    """Require supported readings and optionally yield rejected-only batches."""
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
     while True:
@@ -51,9 +53,12 @@ async def receive(
             raise ConnectionError("Gateway closed the connection")
         if on_data is not None:
             on_data(data)
+        rejected_before = decoder.stats.value_rejected
         readings = decoder.feed(data)
         if readings:
             deadline = loop.time() + timeout
+            yield readings
+        elif include_rejected and decoder.stats.value_rejected > rejected_before:
             yield readings
 
 
