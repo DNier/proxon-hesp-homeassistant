@@ -415,10 +415,14 @@ def test_led_heating_and_fan_have_independently_confirmed_contexts(stream, conte
         (COMFORT, STATUS_1A930090, VALVES_A7),
         (COMFORT, STATUS_1A130090, VALVES_A7),
     )
+    comfort_stage_three = comfort_defrost or context[:3] in (
+        (COMFORT, STATUS_1A110080, VALVES),
+        (COMFORT, STATUS_1A130090, VALVES),
+    )
     fan = None
     if stage_two:
         fan = 2
-    elif context[1] == STATUS_1A930082 or comfort_defrost:
+    elif context[1] == STATUS_1A930082 or comfort_stage_three:
         fan = 3
     operating_field = "heating" if morning else None
     if context in (WINTER_RUNNING_BLANK, COMFORT_RUNNING_BLANK):
@@ -431,7 +435,7 @@ def test_led_heating_and_fan_have_independently_confirmed_contexts(stream, conte
     if morning:
         assert display.value(22) == "heating"
         assert display.value(22.000001) is None
-    if stage_two or comfort_defrost:
+    if stage_two or comfort_stage_three:
         assert display.fan_level(22) == fan
         assert display.fan_level(22.000001) is None
         assert display.green_led(23) is True
@@ -567,7 +571,7 @@ async def test_ha_receiver_publishes_the_references_and_invalidates_on_disconnec
         )
         await receive_at(at + 18, STATUS_1A130080 + VALVES + RPM, "on")
         await receive_at(at + 19, STATUS_1A130090, "on")
-        assert hass.states.is_state(fan_id, "unavailable")
+        assert hass.states.is_state(fan_id, "3")
         await receive_at(at + 20, b"".join(COMFORT_RUNNING_BLANK), "on")
         assert hass.states.is_state(fan_id, "3")
         display_id = sensor_entities["bde_operating_display"].entity_id
@@ -578,7 +582,7 @@ async def test_ha_receiver_publishes_the_references_and_invalidates_on_disconnec
                 display_id, "blank" if delta == 35 else "qualifying"
             )
         await receive_at(at + 36, VALVES, "on")
-        assert hass.states.is_state(fan_id, "unavailable")
+        assert hass.states.is_state(fan_id, "3")
         assert hass.states.is_state(display_id, "unmapped")
         await receive_at(at + 37, VALVES_C7, "unavailable")
         await receive_at(at + 38, VALVES, "on")

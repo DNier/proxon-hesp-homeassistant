@@ -3,6 +3,20 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.16.32 – Luftstufe 3 in weiteren Komfort-Zuständen
+
+- **Luftstufe laut Steuerung** zeigt am ausgewählten **P2-Referenzgerät**
+  in **Komfort** bei acht weiteren belegten Rohwertpaaren **Stufe 3**.
+  Sie decken Phasen vor, während und nach dem Abtauen sowie den Anlauf
+  bei 0 U/min ab.
+- Die Zuordnung setzt die vollständigen Status- und Ventilwörter, die
+  passende Verdichterdrehzahl und frische Daten aller vier Quellen voraus.
+
+Vor dem Update benötigte flüchtige Mitschnitte über die
+Integrationsdiagnose sichern. Nach dem HACS-Update Home Assistant neu
+starten.
+[Technische Belege (Englisch)](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/docs/BDE_DISPLAY_EVIDENCE.md#controller-fan-level-3-across-comfort-transitions).
+
 ## 0.16.31 – BDE-LED und leeres Betriebsfeld beim Abtauen in Komfort
 
 - **Obere grüne BDE-LED** zeigt am ausgewählten **P2-Referenzgerät**

@@ -279,6 +279,11 @@ receipt must precede the status, and all four sources must be fresh within
 seven seconds. See the
 [Comfort fan-level reference](BDE_DISPLAY_EVIDENCE.md#controller-fan-level-3-in-comfort-with-the-defrost-valve-on).
 
+The P2 reference also admits the exact Comfort stage-3 pairs documented in
+[the continuity comparison](BDE_DISPLAY_EVIDENCE.md#controller-fan-level-3-across-comfort-transitions).
+The table there specifies whether the compressor must be running or reporting
+zero. The same seven-second checks apply to the four received sources.
+
 This allowlist does not establish a general status-bit mapping. Current fan
 control percentages have separate validation based on fresh same-direction
 configured stages, as described below. Their availability does not depend on
