@@ -6,7 +6,8 @@ The optional diagnostic enum sensor **BDE operating display** reports `heating`
 P2-only combination. From 0.16.5, it reports `blank`
 (German: **Betriebsfeld leer**) for a separate exact
 source combination. From 0.16.26, the P2 reference also admits an exact
-blank context with the compressor running. The same entity reports `cooling` (German:
+blank context in Eco Winter with the compressor running. Version 0.16.31
+adds one exact running Comfort context. The same entity reports `cooling` (German:
 **Kühlbetrieb**) for one confirmed Comfort combination. The entity is
 disabled by default. These three states describe the display label on the
 reference installation. Physical heat output, PTC activity and defrost require
@@ -26,11 +27,13 @@ promoted to a heating flag.
 | `heating` (from 0.16.23) | `2` / Eco Winter | `0x92009312` (`12930092`) | `0x27` (`27000000`) | Finite, validated speed above zero | Yes |
 | `blank` | `2` / Eco Winter | `0x8000100A` (`0a100080`) | `0x25` (`25000000`) | Finite, validated speed exactly zero | No |
 | `blank` (from 0.16.26) | `2` / Eco Winter | `0x8000931A` (`1a930080`) | `0x27` (`27000000`) | Finite, validated speed above zero | Yes |
+| `blank` (from 0.16.31) | `3` / Comfort | `0x9000131A` (`1a130090`) | `0xA7` (`a7000000`) | Finite, validated speed above zero | Yes |
 | `cooling` | `3` / Comfort | `0x80001522` (`22150080`) | `0x0227` (`27020000`) | Finite, validated speed above zero | Yes |
 
 For the Eco Winter operating display, each source must be fresh within seven
-seconds and receipts must form a coherent context. The Comfort cooling display
-keeps its six-second source limit. Initial qualification still requires at least
+seconds and receipts must form a coherent context. The Comfort blank and
+cooling contexts use a six-second source limit and require new status, valve
+and speed receipts after a mode change. Initial qualification still requires at least
 15 seconds of actual received source observations. Reading an unchanged cached
 property cannot create new proof.
 
@@ -53,7 +56,7 @@ that depend on a confirmed label.
 | State | Meaning |
 | --- | --- |
 | `unmapped` | Fresh, valid source values are present. The current combination has no admitted label for the configured reference. |
-| `waiting_for_sources` | A required source is missing or invalid, or the sensor is waiting for new receipts after a mode change into the cooling context. |
+| `waiting_for_sources` | A required source is missing or invalid, or the sensor is waiting for new receipts after a mode change into a supported Comfort context. |
 | `stale_sources` | A previously received source is beyond the freshness limit. |
 | `qualifying` | A known combination is present and awaiting the required continuous 15 seconds of receipts. |
 | `unavailable` | The receiver is disconnected. |
@@ -361,6 +364,25 @@ The LED reference requires Comfort, both complete words and a fresh
 zero-speed reading. A status receipt after a mode change is required.
 All four sources expire individually after eight seconds. Other standstill
 contexts need their own optical evidence.
+
+## Upper green LED and empty operating field in Comfort
+
+The P2 owner directly observed the upper LED stay lit as the status changed
+to `1a130090` with valve word `27000000`, then as the valve word changed to
+`a7000000`. The two changes were about 15 seconds apart in the Home Assistant
+Recorder, with Comfort and positive published compressor speed throughout.
+Two separate BDE photo episodes show a lit upper LED, an empty operating
+field, fan level 3 and MV-Abtau On in the `1a130090 / a7000000` context.
+The photo minutes are bracketed by matching status and valve receipts.
+The earlier `27000000` interval has a direct LED observation from the owner.
+The Recorder does not retain original mode and speed receipt times.
+
+Both exact pairs report LED On with the P2 option when all four sources are
+fresh within eight seconds and compressor speed is finite and positive.
+The operating display reports `blank` for `1a130090 / a7000000` after 15 seconds
+of coherent receipts within the six-second limit per source. Only this pair
+has the visual operating-field reference. The existing independent
+controller fan-level rule also reports level 3 for this pair.
 
 ## Blank-field evidence
 

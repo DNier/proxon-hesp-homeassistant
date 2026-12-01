@@ -45,6 +45,8 @@ STATUS_1A930082 = synthetic_payload(STATUS, bytes.fromhex("1a930082"))
 STATUS_1A930092 = synthetic_payload(STATUS, bytes.fromhex("1a930092"))
 STATUS_1A930080 = synthetic_payload(STATUS, bytes.fromhex("1a930080"))
 STATUS_1A930090 = synthetic_payload(STATUS, bytes.fromhex("1a930090"))
+STATUS_1A130080 = synthetic_payload(STATUS, bytes.fromhex("1a130080"))
+STATUS_1A130090 = synthetic_payload(STATUS, bytes.fromhex("1a130090"))
 STATUS_1A110080 = synthetic_payload(STATUS, bytes.fromhex("1a110080"))
 STATUS_1A110090 = synthetic_payload(STATUS, bytes.fromhex("1a110090"))
 STATUS_1AD30080 = synthetic_payload(STATUS, bytes.fromhex("1ad30080"))
@@ -64,6 +66,7 @@ DARK_STATUS = synthetic_payload(STATUS, bytes.fromhex("0a100080"))
 STOPPED = synthetic_payload(RPM, struct.pack("<f", 0))
 COMFORT_STOPPED = (COMFORT, STATUS_1A100080, VALVES_25, STOPPED)
 WINTER_RUNNING_BLANK = (MODE, STATUS_1A930080, VALVES, RPM)
+COMFORT_RUNNING_BLANK = (COMFORT, STATUS_1A130090, VALVES_A7, RPM)
 OBSERVED_CONTEXTS = (
     (MODE, STATUS_12930080, VALVES, RPM),
     (MODE, STATUS_12930082, VALVES_67, RPM),
@@ -98,6 +101,8 @@ OBSERVED_CONTEXTS = (
     (MODE, STATUS_1A930090, VALVES, RPM),
     (MODE, STATUS_1A930090, VALVES_A7, RPM),
     (COMFORT, STATUS_22930080, VALVES, RPM),
+    (COMFORT, STATUS_1A130090, VALVES, RPM),
+    COMFORT_RUNNING_BLANK,
     (STOVE, STATUS_1A930080, VALVES, RPM),
 )
 
@@ -138,6 +143,8 @@ OBSERVED_CONTEXTS = (
         "winter-1a930090-27",
         "winter-1a930090-a7",
         "comfort-22930080-27",
+        "comfort-1a130090-27",
+        "comfort-1a130090-a7",
         "stove-1a930080-27",
     ),
 )
@@ -404,14 +411,17 @@ def test_led_heating_and_fan_have_independently_confirmed_contexts(stream, conte
     display, feed = stream
     morning = context[1] == STATUS_12930092 and context[2] == VALVES
     stage_two = morning or (context[1] == STATUS_12930080 and context[2] == VALVES)
-    comfort_defrost = context[:3] == (COMFORT, STATUS_1A930090, VALVES_A7)
+    comfort_defrost = context[:3] in (
+        (COMFORT, STATUS_1A930090, VALVES_A7),
+        (COMFORT, STATUS_1A130090, VALVES_A7),
+    )
     fan = None
     if stage_two:
         fan = 2
     elif context[1] == STATUS_1A930082 or comfort_defrost:
         fan = 3
     operating_field = "heating" if morning else None
-    if context[:3] == (MODE, STATUS_1A930080, VALVES):
+    if context in (WINTER_RUNNING_BLANK, COMFORT_RUNNING_BLANK):
         operating_field = "blank"
     for at in (0, 5, 10, 15):
         feed(b"".join(context), at)
@@ -538,7 +548,9 @@ async def test_ha_receiver_publishes_the_references_and_invalidates_on_disconnec
             assert not state.attributes.get("assumed_state", False)
             assert hass.states.is_state(
                 sensor_entities["bde_operating_display"].entity_id,
-                "qualifying" if context == WINTER_RUNNING_BLANK else "unmapped",
+                "qualifying"
+                if context in (WINTER_RUNNING_BLANK, COMFORT_RUNNING_BLANK)
+                else "unmapped",
             )
         for delta in (1, 6, 11, 16):
             await receive_at(at + delta, b"".join(WINTER_RUNNING_BLANK), "on")
@@ -553,6 +565,23 @@ async def test_ha_receiver_publishes_the_references_and_invalidates_on_disconnec
         assert hass.states.is_state(
             sensor_entities["controller_fan_level"].entity_id, "3"
         )
+        await receive_at(at + 18, STATUS_1A130080 + VALVES + RPM, "on")
+        await receive_at(at + 19, STATUS_1A130090, "on")
+        assert hass.states.is_state(fan_id, "unavailable")
+        await receive_at(at + 20, b"".join(COMFORT_RUNNING_BLANK), "on")
+        assert hass.states.is_state(fan_id, "3")
+        display_id = sensor_entities["bde_operating_display"].entity_id
+        assert hass.states.is_state(display_id, "qualifying")
+        for delta in (25, 30, 35):
+            await receive_at(at + delta, b"".join(COMFORT_RUNNING_BLANK), "on")
+            assert hass.states.is_state(
+                display_id, "blank" if delta == 35 else "qualifying"
+            )
+        await receive_at(at + 36, VALVES, "on")
+        assert hass.states.is_state(fan_id, "unavailable")
+        assert hass.states.is_state(display_id, "unmapped")
+        await receive_at(at + 37, VALVES_C7, "unavailable")
+        await receive_at(at + 38, VALVES, "on")
         runtime = entry.runtime_data
         reader.feed_eof()
         await hass.async_block_till_done()
