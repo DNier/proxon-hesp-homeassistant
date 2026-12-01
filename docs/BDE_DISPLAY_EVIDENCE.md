@@ -384,6 +384,25 @@ of coherent receipts within the six-second limit per source. Only this pair
 has the visual operating-field reference. The existing independent
 controller fan-level rule also reports level 3 for this pair.
 
+## Controller fan level 3 across Comfort transitions
+
+The P2 owner reported that the displayed fan level stayed at 3 over a
+24-hour interval. Recorder data shows frequent interruptions of the HA
+entity within that interval. At the transitions below, the original status
+and valve receipt timestamps support the complete P2 Comfort pairs.
+
+| Status payload | Valve payload | Required compressor speed |
+| --- | --- | --- |
+| `1a130090` | `27000000`, `47000000`, `67000000`, `c7000000`, `e7000000` | Positive |
+| `1a110080` | `27000000` | Positive |
+| `1a120080` | `a7000000`, `e7000000` | Exactly zero |
+
+These eight exact pairs report level 3 with the P2 option. The status has
+to arrive after a fresh Comfort mode receipt. The mode, status, valve and
+valid compressor speed each have a seven-second freshness limit. The
+Recorder retains published RPM but lacks its original receipt timestamp
+and the original mode receipt timestamp. The runtime verifies both.
+
 ## Blank-field evidence
 
 Two independent BDE readings at Eco Winter and level 1 show an empty operating

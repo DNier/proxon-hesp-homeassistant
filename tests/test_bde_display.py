@@ -83,11 +83,14 @@ COMFORT_UNMAPPED = (
 # Synthetic frames for complete display-backed payload contexts; replay timing
 # is synthetic and is not an original transport recording.
 STATUS_8200931A = checked(STATUS[:8] + bytes.fromhex("1a930082"))
+STATUS_8000111A = checked(STATUS[:8] + bytes.fromhex("1a110080"))
+STATUS_8000121A = checked(STATUS[:8] + bytes.fromhex("1a120080"))
 STATUS_8000931A = checked(STATUS[:8] + bytes.fromhex("1a930080"))
 STATUS_9000131A = checked(STATUS[:8] + bytes.fromhex("1a130090"))
 STATUS_9000931A = checked(STATUS[:8] + bytes.fromhex("1a930090"))
 STATUS_92009312 = checked(STATUS[:8] + bytes.fromhex("12930092"))
 COMFORT_BLANK_SOURCES = (COMFORT_UNMAPPED[0], STATUS_9000131A, A7, RPM)
+COMFORT_STARTUP_FAN_SOURCES = (COMFORT_UNMAPPED[0], STATUS_8000121A, A7, STOPPED)
 P2_HEATING_SOURCES = (
     (MODE, STATUS_8200931A, VALVES, RPM),
     (MODE, STATUS_92009312, A7, RPM),
@@ -431,7 +434,7 @@ def test_p2_comfort_blank_qualifies_independently_of_led_and_fan(led_stream):
     assert display.operating_state(16) == "unmapped"
     assert display.value(16) is None
     assert display.green_led(16) is True
-    assert display.fan_level(16) is None
+    assert display.fan_level(16) == 3
     for now in (17, 22, 27, 31.999):
         feed(b"".join(COMFORT_BLANK_SOURCES), now)
         assert display.operating_state(now) == "qualifying"
@@ -1531,11 +1534,98 @@ def test_led_eight_second_limit_covers_observed_unchanged_poll_intervals(
 
 
 @pytest.mark.parametrize(
+    ("status", "valve_word", "rpm", "other_rpm", "green_led"),
+    (
+        (STATUS_9000131A, 0x27, RPM, STOPPED, True),
+        (STATUS_9000131A, 0x47, RPM, STOPPED, None),
+        (STATUS_9000131A, 0x67, RPM, STOPPED, None),
+        (STATUS_9000131A, 0xC7, RPM, STOPPED, None),
+        (STATUS_9000131A, 0xE7, RPM, STOPPED, None),
+        (STATUS_8000111A, 0x27, RPM, STOPPED, True),
+        (STATUS_8000121A, 0xA7, STOPPED, RPM, None),
+        (STATUS_8000121A, 0xE7, STOPPED, RPM, None),
+    ),
+    ids=(
+        "running-27",
+        "running-47",
+        "running-67",
+        "running-c7",
+        "running-e7",
+        "runout-27",
+        "stopped-a7",
+        "stopped-e7",
+    ),
+)
+def test_p2_comfort_stage_three_uses_exact_words_and_compressor_phase(
+    led_stream, status, valve_word, rpm, other_rpm, green_led
+):
+    display, feed = led_stream
+    valves = checked(VALVES[:8] + valve_word.to_bytes(4, "little"))
+    mode = COMFORT_UNMAPPED[0]
+    feed(mode + status + valves + rpm, 0)
+    assert display.fan_level(0) == 3
+    assert display.green_led(0) is green_led
+    assert display.operating_state(0) == "unmapped"
+
+    feed(other_rpm, 1)
+    assert display.fan_level(1) is None
+    feed(status + rpm, 2)
+    assert display.fan_level(2) == 3
+    feed(checked(RPM[:8] + struct.pack("<f", float("nan"))), 3)
+    assert display.fan_level(3) is None
+
+    feed(status + rpm, 4)
+    assert display.fan_level(4) == 3
+    unobserved_valves = checked(
+        VALVES[:8] + (valve_word | 0x10000).to_bytes(4, "little")
+    )
+    feed(unobserved_valves, 5)
+    assert display.fan_level(5) is None
+
+
+@pytest.mark.parametrize(
+    "source_index", range(4), ids=("mode", "status", "valves", "rpm")
+)
+def test_p2_comfort_startup_fan_requires_fresh_sources(led_stream, source_index):
+    display, feed = led_stream
+    feed(b"".join(COMFORT_STARTUP_FAN_SOURCES), 0)
+    independent_sources = [
+        frame
+        for index, frame in enumerate(COMFORT_STARTUP_FAN_SOURCES)
+        if index != source_index
+    ]
+    feed(b"".join(independent_sources), 5)
+    assert display.fan_level(7) == 3
+    assert display.fan_level(7.001) is None
+
+
+def test_p2_comfort_startup_fan_needs_a_status_received_in_comfort(led_stream):
+    display, feed = led_stream
+    comfort, status, valves, rpm = COMFORT_STARTUP_FAN_SOURCES
+    feed(MODE + status + valves + rpm, 0)
+    assert display.fan_level(0) is None
+    feed(comfort, 1)
+    assert display.fan_level(1) is None
+    feed(status, 2)
+    assert display.fan_level(2) == 3
+
+    feed(MODE, 3)
+    assert display.fan_level(3) is None
+    feed(comfort, 4)
+    assert display.fan_level(4) is None
+    feed(status, 5)
+    assert display.fan_level(5) == 3
+    display.configure_p2_reference(False)
+    feed(b"".join(COMFORT_STARTUP_FAN_SOURCES), 6)
+    assert display.fan_level(6) is None
+
+
+@pytest.mark.parametrize(
     ("mode", "status", "level", "closed_valve_level"),
     (
         (MODE, STATUS_92009312, "2", "2"),
         (COMFORT_UNMAPPED[0], STATUS_9000931A, "3", "unavailable"),
-        (COMFORT_UNMAPPED[0], STATUS_9000131A, "3", "unavailable"),
+        (COMFORT_UNMAPPED[0], STATUS_9000131A, "3", "3"),
     ),
     ids=("eco-winter-stage-2", "comfort-1a930090-stage-3", "comfort-1a130090-stage-3"),
 )
@@ -1595,7 +1685,9 @@ async def test_p2_full_context_fan_updates_on_valve_rpm_expiry_and_option_change
         await receive_at(4, A7, level)
         await receive_at(5, VALVES, closed_valve_level)
         await receive_at(
-            5.5, checked(VALVES[:8] + bytes.fromhex("67000000")), "unavailable"
+            5.5,
+            checked(VALVES[:8] + bytes.fromhex("67000000")),
+            "3" if status == STATUS_9000131A else "unavailable",
         )
         await receive_at(6, A7, level)
         await receive_at(7, STOPPED, "unavailable")
@@ -1765,6 +1857,18 @@ async def test_p2_fan_level_requires_the_observed_transport_profile(hass, mode, 
     runtime.connected = True
     readings = runtime.decoder.feed(mode + status + A7 + RPM)
     assert all(reading.key != "controller_fan_level" for reading in readings)
+    for reading in readings:
+        runtime.values[reading.key] = (reading, asyncio.get_running_loop().time())
+    assert runtime.bde_display.fan_level_expires_at is None
+    assert runtime.get("controller_fan_level") is None
+
+
+async def test_p2_comfort_startup_stage_requires_the_observed_transport_profile(hass):
+    runtime = ProxonRuntime(
+        hass, "gateway.test", 4196, profile="other", p2_reference_display=True
+    )
+    runtime.connected = True
+    readings = runtime.decoder.feed(b"".join(COMFORT_STARTUP_FAN_SOURCES))
     for reading in readings:
         runtime.values[reading.key] = (reading, asyncio.get_running_loop().time())
     assert runtime.bde_display.fan_level_expires_at is None

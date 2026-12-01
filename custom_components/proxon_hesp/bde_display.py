@@ -115,20 +115,28 @@ INFERRED_GREEN_LED_CONTEXTS = frozenset(
 MODE_STATUS_SOURCE_KEYS = ("operating_mode", "raw_0208")
 # Exact P2 references requiring a fresh preceding Eco Winter mode receipt.
 P2_CONTROLLER_FAN_LEVELS = {"1a130092": 3, "1a930082": 3}
-# These references also depend on the complete valve word and positive RPM.
+# Complete references include the valve word and whether the compressor is running.
 P2_CONTEXT_CONTROLLER_FAN_LEVELS = {
-    ("eco_winter", "12930080", "27000000"): 2,
-    ("eco_winter", "12930092", "a7000000"): 2,
-    ("eco_winter", "12930092", "27000000"): 2,
-    ("comfort", "1a130090", "a7000000"): 3,
-    ("comfort", "1a930090", "a7000000"): 3,
+    ("eco_winter", "12930080", "27000000", True): 2,
+    ("eco_winter", "12930092", "a7000000", True): 2,
+    ("eco_winter", "12930092", "27000000", True): 2,
+    ("comfort", "1a130090", "a7000000", True): 3,
+    ("comfort", "1a930090", "a7000000", True): 3,
+    ("comfort", "1a130090", "27000000", True): 3,
+    ("comfort", "1a130090", "47000000", True): 3,
+    ("comfort", "1a130090", "67000000", True): 3,
+    ("comfort", "1a130090", "c7000000", True): 3,
+    ("comfort", "1a130090", "e7000000", True): 3,
+    ("comfort", "1a110080", "27000000", True): 3,
+    ("comfort", "1a120080", "a7000000", False): 3,
+    ("comfort", "1a120080", "e7000000", False): 3,
 }
 P2_CONTEXT_FAN_WORDS = frozenset(
-    status for _, status, _ in P2_CONTEXT_CONTROLLER_FAN_LEVELS
+    status for _, status, _, _ in P2_CONTEXT_CONTROLLER_FAN_LEVELS
 )
 P2_FAN_MODE_STATUS = frozenset(
     {("eco_winter", status) for status in P2_CONTROLLER_FAN_LEVELS}
-    | {(mode, status) for mode, status, _ in P2_CONTEXT_CONTROLLER_FAN_LEVELS}
+    | {(mode, status) for mode, status, _, _ in P2_CONTEXT_CONTROLLER_FAN_LEVELS}
 )
 
 
@@ -500,17 +508,7 @@ class BdeDisplay:
         if status is not None and status[0].value in P2_CONTEXT_FAN_WORDS:
             if len(self._sources) != len(SOURCE_KEYS):
                 return None
-            context = tuple(
-                self._sources[key][0].value
-                for key in ("operating_mode", "raw_0208", "raw_006c")
-            )
-            rpm = self._sources["compressor_rpm"][0].value
-            if (
-                context not in P2_CONTEXT_CONTROLLER_FAN_LEVELS
-                or type(rpm) not in (int, float)
-                or not math.isfinite(rpm)
-                or not 0 < rpm <= 10000
-            ):
+            if self._complete_fan_level() is None:
                 return None
             return (
                 min(stamp for _, stamp in self._sources.values())
@@ -544,17 +542,30 @@ class BdeDisplay:
             self._p2_reference and status in P2_CONTEXT_FAN_WORDS
         )
 
+    def _complete_fan_level(self) -> int | None:
+        rpm = self._sources["compressor_rpm"][0].value
+        if (
+            type(rpm) not in (int, float)
+            or not math.isfinite(rpm)
+            or not 0 <= rpm <= 10000
+        ):
+            return None
+        return P2_CONTEXT_CONTROLLER_FAN_LEVELS.get(
+            (
+                self._sources["operating_mode"][0].value,
+                self._sources["raw_0208"][0].value,
+                self._sources["raw_006c"][0].value,
+                rpm > 0,
+            )
+        )
+
     def fan_level(self, now: float) -> int | None:
         """Return only the P2 word or complete context whose sources are fresh."""
         if not self.fan_level_confirmed(now):
             return None
         status = self._sources["raw_0208"][0].value
         if status in P2_CONTEXT_FAN_WORDS:
-            context = tuple(
-                self._sources[key][0].value
-                for key in ("operating_mode", "raw_0208", "raw_006c")
-            )
-            return P2_CONTEXT_CONTROLLER_FAN_LEVELS.get(context)
+            return self._complete_fan_level()
         return P2_CONTROLLER_FAN_LEVELS.get(status)
 
     def expire(self, now: float) -> bool:
