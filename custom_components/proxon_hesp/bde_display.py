@@ -45,6 +45,7 @@ P2_HEATING_CONTEXTS = frozenset(
 
 BLANK_CONTEXT = ("eco_winter", 0x8000100A, 0x25)
 P2_RUNNING_BLANK_CONTEXT = ("eco_winter", 0x8000931A, 0x27)
+P2_COMFORT_BLANK_CONTEXT = ("comfort", 0x9000131A, 0xA7)
 COOLING_CONTEXT = ("comfort", 0x80001522, 0x0227)
 
 
@@ -91,6 +92,8 @@ CONTEXT_GREEN_LED_CONTEXTS = frozenset(
         ("comfort", "1a930090", "a7000000"),
         ("comfort", "1a930090", "c7000000"),
         ("comfort", "1a930090", "e7000000"),
+        ("comfort", "1a130090", "27000000"),
+        ("comfort", "1a130090", "a7000000"),
         # Continuous P2 LED observation with complete paired receive frames.
         ("eco_winter", "1a930090", "27000000"),
         ("eco_winter", "1a930090", "a7000000"),
@@ -143,7 +146,7 @@ class BdeDisplay:
         p2_reference: bool = False,
     ) -> None:
         self._p2_reference = p2_reference
-        self._cooling_sources: set[str] = set()
+        self._sources_since_mode_change: set[str] = set()
         self._supports_green_led = supports_green_led
         self._sources: dict[str, tuple[Reading, float]] = {}
         self._source_expiry: float | None = None
@@ -168,7 +171,7 @@ class BdeDisplay:
         """Forget both observations and stability across connection lifecycles."""
         self._sources.clear()
         self._source_expiry = None
-        self._cooling_sources.clear()
+        self._sources_since_mode_change.clear()
         self._reset_stability()
         self._green_led = None
         self._green_led_basis = None
@@ -207,7 +210,7 @@ class BdeDisplay:
         if key == "operating_mode" and (
             reading is None or previous is None or previous[0].value != reading.value
         ):
-            self._cooling_sources.clear()
+            self._sources_since_mode_change.clear()
         if reading is None:
             # A valid frame with a rejected mode/RPM invalidates the old value.
             self._sources.pop(key, None)
@@ -219,7 +222,7 @@ class BdeDisplay:
         else:
             self._sources[key] = (reading, now)
             if self._p2_reference and key != "operating_mode":
-                self._cooling_sources.add(key)
+                self._sources_since_mode_change.add(key)
         context, reason = self._evaluate_context(now)
         if reading is not None:
             if context is None:
@@ -342,8 +345,12 @@ class BdeDisplay:
             return context, None
         if self._p2_reference and context == P2_RUNNING_BLANK_CONTEXT and rpm > 0:
             return context, None
-        if self._p2_reference and context == COOLING_CONTEXT and rpm > 0:
-            if len(self._cooling_sources) == len(SOURCE_KEYS) - 1:
+        if (
+            self._p2_reference
+            and context in (COOLING_CONTEXT, P2_COMFORT_BLANK_CONTEXT)
+            and rpm > 0
+        ):
+            if len(self._sources_since_mode_change) == len(SOURCE_KEYS) - 1:
                 return context, None
             return None, "waiting_for_sources"
         if context == BLANK_CONTEXT and rpm == 0:
@@ -380,7 +387,11 @@ class BdeDisplay:
 
     @staticmethod
     def _label(context: tuple[str, int, int]) -> str:
-        if context in (BLANK_CONTEXT, P2_RUNNING_BLANK_CONTEXT):
+        if context in (
+            BLANK_CONTEXT,
+            P2_RUNNING_BLANK_CONTEXT,
+            P2_COMFORT_BLANK_CONTEXT,
+        ):
             return "blank"
         if context == COOLING_CONTEXT:
             return "cooling"

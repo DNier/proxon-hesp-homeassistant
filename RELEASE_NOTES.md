@@ -3,6 +3,19 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.16.31 – BDE-LED und leeres Betriebsfeld beim Abtauen in Komfort
+
+- **Obere grüne BDE-LED** zeigt am ausgewählten **P2-Referenzgerät**
+  in **Komfort** bei laufendem Verdichter für `1a130090 / 27000000`
+  und `1a130090 / a7000000` den Zustand **Ein**.
+- Für `1a130090 / a7000000` meldet die BDE-Betriebsanzeige nach
+  15 Sekunden stabiler, frischer Daten **Betriebsfeld leer**.
+
+Vor dem Update benötigte flüchtige Mitschnitte über die
+Integrationsdiagnose sichern. Nach dem HACS-Update Home Assistant neu
+starten.
+[Technische Belege (Englisch)](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/docs/BDE_DISPLAY_EVIDENCE.md#upper-green-led-and-empty-operating-field-in-comfort).
+
 ## 0.16.30 – Grüne BDE-LED aus bei Verdichterstillstand in Komfort
 
 - **Obere grüne BDE-LED** zeigt am ausgewählten **P2-Referenzgerät**

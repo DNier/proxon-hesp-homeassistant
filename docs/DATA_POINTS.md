@@ -609,6 +609,11 @@ The P2 reference also reports **Off** in Comfort with the complete words
 must all be fresh within eight seconds. See the
 [standstill reference](BDE_DISPLAY_EVIDENCE.md#upper-green-led-off-in-comfort-at-compressor-standstill).
 
+**From 0.16.31:** Comfort with `1a130090 / 27000000` or
+`1a130090 / a7000000` and fresh positive compressor speed reports LED On
+for the selected P2 reference. See the
+[Comfort reference](BDE_DISPLAY_EVIDENCE.md#upper-green-led-and-empty-operating-field-in-comfort).
+
 **From 0.16.19:** Two additional Eco Winter references admit the complete status words
 `0x82009312` (`12930082`) and `0x82001112` (`12110082`) only with the complete
 valve word `0x27` (`27000000`) and finite positive compressor RPM. Mode,
@@ -766,7 +771,10 @@ full `0208=0x8000100A`, full `006C=0x25` and finite compressor speed exactly zer
 Two independent device-minute-backed references support this blank-label
 context. From 0.16.26 the P2 reference option also admits Eco Winter with
 `0208=0x8000931A`, `006C=0x27` and fresh positive compressor speed.
-Both contexts describe the visible operating field on the BDE.
+From 0.16.31 the P2 option also admits Comfort with `0208=0x9000131A`,
+`006C=0xA7` and fresh positive compressor speed. The Comfort context
+requires new status, valve and speed receipts after the initial or changed
+mode receipt. These contexts describe the visible operating field on the BDE.
 
 With **P2 reference BDE display** enabled, the same entity reports `cooling`
 for Comfort with full
@@ -776,7 +784,7 @@ support this exact combination. All three sources must arrive after the
 current Comfort mode's first or changed receipt.
 
 All four Eco Winter sources must meet the seven-second freshness/coherency
-bound; Comfort cooling retains its six-second bound. Initial qualification
+bound. The Comfort contexts use a six-second bound. Initial qualification
 requires 15 seconds of actual valid receptions. Already qualified heating
 continues between admitted heating contexts for the active display profile
 while every source remains fresh and valid. Changes to blank or cooling,

@@ -87,6 +87,7 @@ STATUS_8000931A = checked(STATUS[:8] + bytes.fromhex("1a930080"))
 STATUS_9000131A = checked(STATUS[:8] + bytes.fromhex("1a130090"))
 STATUS_9000931A = checked(STATUS[:8] + bytes.fromhex("1a930090"))
 STATUS_92009312 = checked(STATUS[:8] + bytes.fromhex("12930092"))
+COMFORT_BLANK_SOURCES = (COMFORT_UNMAPPED[0], STATUS_9000131A, A7, RPM)
 P2_HEATING_SOURCES = (
     (MODE, STATUS_8200931A, VALVES, RPM),
     (MODE, STATUS_92009312, A7, RPM),
@@ -412,6 +413,109 @@ def test_running_blank_does_not_expand_to_unobserved_contexts(
     assert display.value(clock.now) is None
     assert display.operating_state(clock.now) == "unmapped"
     assert display.green_led(clock.now) is led
+
+
+def test_p2_comfort_blank_qualifies_independently_of_led_and_fan(led_stream):
+    display, feed = led_stream
+    for now in (0, 5, 10, 14.999):
+        feed(b"".join(COMFORT_BLANK_SOURCES), now)
+        assert display.operating_state(now) == "qualifying"
+        assert display.value(now) is None
+        assert display.green_led(now) is True
+        assert display.fan_level(now) == 3
+    assert display.value(15) is None
+    feed(RPM, 15)
+    assert display.value(15) == display.operating_state(15) == "blank"
+
+    feed(VALVES, 16)
+    assert display.operating_state(16) == "unmapped"
+    assert display.value(16) is None
+    assert display.green_led(16) is True
+    assert display.fan_level(16) is None
+    for now in (17, 22, 27, 31.999):
+        feed(b"".join(COMFORT_BLANK_SOURCES), now)
+        assert display.operating_state(now) == "qualifying"
+    feed(RPM, 32)
+    assert display.value(32) == "blank"
+
+
+@pytest.mark.parametrize(
+    "source_index", range(4), ids=("mode", "status", "valves", "rpm")
+)
+def test_p2_comfort_blank_expires_when_any_source_is_more_than_six_seconds_old(
+    led_stream, source_index
+):
+    display, feed = led_stream
+    stabilize(feed, sources=COMFORT_BLANK_SOURCES)
+    other_sources = [
+        frame
+        for index, frame in enumerate(COMFORT_BLANK_SOURCES)
+        if index != source_index
+    ]
+    feed(b"".join(other_sources), 20)
+    assert display.value(21) == "blank"
+    assert display.operating_state(21.001) == "stale_sources"
+    assert display.value(21.001) is None
+    assert display.fan_level(21.001) == 3
+    assert display.green_led(21.001) is True
+
+
+@pytest.mark.parametrize(
+    ("p2_reference", "sources", "state"),
+    (
+        (False, COMFORT_BLANK_SOURCES, "unmapped"),
+        (True, (MODE, STATUS_9000131A, A7, RPM), "unmapped"),
+        (True, (COMFORT_UNMAPPED[0], STATUS_9000931A, A7, RPM), "unmapped"),
+        (True, (COMFORT_UNMAPPED[0], STATUS_9000131A, VALVES, RPM), "unmapped"),
+        (True, (*COMFORT_BLANK_SOURCES[:-1], STOPPED), "unmapped"),
+        (
+            True,
+            (
+                *COMFORT_BLANK_SOURCES[:-1],
+                checked(RPM[:8] + struct.pack("<f", float("nan"))),
+            ),
+            "waiting_for_sources",
+        ),
+    ),
+    ids=(
+        "disabled-p2",
+        "wrong-mode",
+        "nearby-status",
+        "valve-off",
+        "stopped",
+        "invalid-rpm",
+    ),
+)
+def test_p2_comfort_blank_rejects_unconfirmed_contexts(p2_reference, sources, state):
+    display = BdeDisplay(p2_reference=p2_reference)
+    clock = SimpleNamespace(now=0.0)
+    decoder = Decoder(
+        lambda source, readings: display.observe(source, readings, clock.now)
+    )
+    for clock.now in (0, 5, 10, 15, 20):
+        decoder.feed(b"".join(sources))
+        assert display.value(clock.now) is None
+        assert display.operating_state(clock.now) == state
+
+
+def test_p2_comfort_blank_needs_new_sources_after_entering_comfort(led_stream):
+    display, feed = led_stream
+    comfort, status, valves, rpm = COMFORT_BLANK_SOURCES
+    feed(MODE + status + valves + rpm, 0)
+    assert display.operating_state(0) == "unmapped"
+    feed(comfort, 1)
+    assert display.operating_state(1) == "waiting_for_sources"
+    assert display.value(1) is None
+
+    feed(status + valves, 2)
+    assert display.operating_state(2) == "waiting_for_sources"
+    feed(rpm, 3)
+    assert display.operating_state(3) == "qualifying"
+    for now in (6, 11, 16, 17.999):
+        feed(b"".join(COMFORT_BLANK_SOURCES), now)
+        assert display.value(now) is None
+    feed(rpm, 18)
+    assert display.value(18) == "blank"
 
 
 @pytest.mark.parametrize("sources", P2_HEATING_SOURCES)
