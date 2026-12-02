@@ -3,6 +3,23 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.16.35 – Luftstromkarte für helle und dunkle Dashboards
+
+- Die Luftstromkarte nutzt für Hell und Dunkel eigene Gehäusefarben und ordnet
+  die Messwerte auf dem Handy kompakt um das Schema an. Zusätzliche Messwerte
+  lassen sich aufklappen.
+- Die Farben an Zuluft und Fortluft beziehen sich auf die gemessene Abluft.
+  Die Messwerte an den Auslässen nennen den Temperaturvergleich.
+- Die Animation berücksichtigt die gemeldete Luftstufe und läuft je Luftweg
+  nur bei gemeldeter Lüfterdrehzahl. Die Rotoren drehen sich im Schaubild
+  entsprechend ihrer jeweiligen Drehzahl.
+- Die Karte beschriftet die Register nach ihrer Lage und zeigt den gemeldeten
+  Bypass-Zustand getrennt von der Bewegung der Luftwege.
+
+Vor dem Update benötigte flüchtige Mitschnitte über die
+Integrationsdiagnose sichern. Nach dem regulären HACS-Update Home Assistant neu
+starten und das Dashboard neu laden.
+
 ## 0.16.33 – Luftstufe ohne kurze Anzeigelücke beim Rückwechsel
 
 - **Luftstufe laut Steuerung** bleibt in **Komfort** auf **Stufe 3**, wenn

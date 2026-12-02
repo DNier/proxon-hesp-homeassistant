@@ -7,7 +7,8 @@ the system.
 
 This is an independent community project. [Deutsche Hauptdokumentation](README.md)
 
-![PROXON airflow card showing four colour-coded air paths, temperatures and fan speeds](docs/images/proxon-airflow-card.png)
+![PROXON airflow card showing four colour-coded air paths, temperatures and fan speeds](docs/images/proxon-airflow-card.png#gh-dark-mode-only)
+![PROXON airflow card showing four colour-coded air paths, temperatures and fan speeds](docs/images/proxon-airflow-card-light.png#gh-light-mode-only)
 
 *Preview of the optional airflow card with simulated readings.*
 
