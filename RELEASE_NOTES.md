@@ -3,6 +3,22 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.16.36 – Bauteilzustände in der Luftstromkarte
+
+- Verdampfer und Verflüssiger tragen die Bezeichnungen aus dem PROXON-Schema.
+  Ihre Farben zeigen bei laufendem Verdichter und zugehörigem Lüfter, ob das
+  Register wärmer oder kühler ist als die Luft davor. Die beiden vorgelagerten
+  Messpunkte übernehmen die Farbe ihres Luftwegs.
+- Der laufende Verdichter ist im Schema und am Messwert rot hervorgehoben.
+  Die Vorwärme hat rote Leitungen im Schema. Der Bypass zeigt bei gültigen
+  Daten **Ein** oder **Aus**.
+- Bei 0 Tagen gemeinsamer Filterrestlaufzeit sind beide Filter markiert.
+  **Filterwechsel fällig** öffnet die Details der Restlaufzeit in Home Assistant.
+
+Vor dem Update benötigte flüchtige Mitschnitte über die Integrationsdiagnose
+sichern. Nach dem regulären HACS-Update Home Assistant neu starten und das
+Dashboard neu laden.
+
 ## 0.16.35 – Luftstromkarte für helle und dunkle Dashboards
 
 - Die Luftstromkarte nutzt für Hell und Dunkel eigene Gehäusefarben und ordnet

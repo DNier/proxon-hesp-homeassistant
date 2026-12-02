@@ -65,16 +65,33 @@ Edit a dashboard and select **Add card → PROXON Airflow**. The integration
 includes the card and detects the entities for a single system automatically.
 For multiple systems, select the device in the card editor.
 
-The diagram shows the four air paths and available measurements. Enable the
-speed sensors to see the fan and compressor animations. Select a measurement
-to open its entity details. Enable **Gateway connection** and
-**Last valid data received** on the PROXON device to show confirmed reception
+The diagram shows the four air paths and available measurements. Reported speed
+drives the fan animation and highlights the compressor while it runs. The
+compressor appears neutral at 0 rpm.
+
+The card uses Zimmermann's heating diagram labels. The evaporator (T6) sits
+on the exhaust side and the condenser (T10) on the supply side. The two
+coils swap thermal roles during active cooling on units with this option.
+
+While the compressor and corresponding fan are running, the card compares
+each coil temperature with the air immediately upstream (T5 and T12,
+respectively). Red indicates a warmer coil and blue a cooler coil. The coil
+stays neutral when the difference is 1 °C or less or when a reading is missing
+or stale.
+
+When the shared filter timer reaches 0 days, the card marks both filters and
+shows **Filter replacement due**. The filters stay neutral if the timer is
+unavailable. These indicators use the existing PROXON entities.
+
+Select a measurement to open its entity details. Enable **Gateway connection**
+and **Last valid data received** on the PROXON device to show confirmed reception
 status. The card reads Home Assistant states and sends no commands to the system.
 
 With a single system, YAML only needs `type: custom:proxon-airflow-card`.
 Optional settings are `name`, `device_id`, `max_age_seconds` (1–30 seconds,
 default 30) and per-reading overrides under `entities`, such as
-`outside_temperature` for fresh air. If you previously added a local copy,
+`outside_temperature` for fresh air or `filter_days` for the shared filter
+timer. If you previously added a local copy,
 check whether other cards still need its resource. When switching, remove
 the old dashboard resource and refresh the dashboard.
 

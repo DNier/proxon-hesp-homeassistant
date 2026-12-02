@@ -64,9 +64,27 @@ Die Integration liefert die Karte mit. Bei einer Anlage werden die Entitäten
 automatisch erkannt. Bei mehreren Anlagen das gewünschte Gerät im Karteneditor
 auswählen.
 
-Das Schema zeigt die vier Luftwege und vorhandene Messwerte. Aktivierte
-Drehzahl-Entitäten liefern die Bewegungsanzeige für Lüfter und Verdichter. Ein
-Klick auf einen Messwert öffnet die Details der Entität. Für den Status
+Das Schema zeigt die vier Luftwege und vorhandene Messwerte. Die gemeldete
+Drehzahl steuert die Lüfteranimation und hebt den Verdichter hervor, wenn er
+läuft. Bei 0 U/min erscheint der Verdichter neutral.
+
+Die Karte verwendet Zimmermanns Bezeichnungen aus dem Schema für den
+Heizbetrieb. Der Verdampfer (T6) liegt auf der Fortluftseite, der Verflüssiger
+(T10, am BDE „Kondensator“) auf der Zuluftseite. Bei Geräten mit Kühloption
+tauschen die beiden Register im aktiven Kühlbetrieb ihre thermische Funktion.
+
+Bei laufendem Verdichter und zugehörigem Lüfter vergleicht die Karte die
+Registertemperatur mit der Luft davor (T5 bzw. T12). Rot steht für ein
+wärmeres Register, Blau für ein kühleres.
+Bei höchstens 1 °C Unterschied sowie bei fehlenden oder veralteten Messwerten
+bleibt das Register neutral.
+
+Bei 0 Tagen gemeinsamer Filterrestlaufzeit markiert die Karte beide Filter mit
+**Filterwechsel fällig**. Die Anzeige nutzt die vorhandene Restlaufzeit der
+Anlage. Bei fehlendem Messwert bleiben die Filter neutral. Für diese Anzeigen
+genügen die bestehenden PROXON-Entitäten.
+
+Ein Klick auf einen Messwert öffnet die Details der Entität. Für den Status
 **Empfang aktiv** die Diagnose-Entitäten **Gateway-Verbindung** und
 **Letzter gültiger Datenempfang** am PROXON-Gerät aktivieren. Die Karte liest
 Home-Assistant-Zustände und sendet keine Anlagenbefehle.
@@ -74,10 +92,10 @@ Home-Assistant-Zustände und sendet keine Anlagenbefehle.
 In YAML genügt bei einer Anlage `type: custom:proxon-airflow-card`. Optional
 lassen sich `name`, `device_id`, `max_age_seconds` (1–30 Sekunden, Standard
 30) und einzelne Entitätszuordnungen unter `entities` angeben, etwa
-`outside_temperature` für Frischluft. Wer bereits eine lokale Version
-der Karte nutzt, entfernt beim Wechsel die alte Dashboard-Ressource und lädt
-das Dashboard neu. Vorher prüfen, ob noch weitere Karten die alte Ressource
-benötigen.
+`outside_temperature` für Frischluft oder `filter_days` für die gemeinsame
+Filterrestlaufzeit. Wer bereits eine lokale Version der Karte nutzt, entfernt
+beim Wechsel die alte Dashboard-Ressource und lädt das Dashboard neu. Vorher
+prüfen, ob noch weitere Karten die alte Ressource benötigen.
 
 ## Austausch und Mithilfe
 

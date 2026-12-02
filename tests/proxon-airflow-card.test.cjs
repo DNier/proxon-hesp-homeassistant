@@ -27,6 +27,7 @@ const entities = {
   temperature_before_evaporator: "sensor.before_evaporator",
   temperature_before_condenser: "sensor.before_condenser",
   bypass_status: "binary_sensor.bypass",
+  filter_days: "sensor.filter_days",
 };
 const rawControls = {
   supply_control_raw: "sensor.supply_control_raw",
@@ -110,6 +111,7 @@ function harness() {
     temperature_before_evaporator: "7.4",
     temperature_before_condenser: "24.6",
     bypass_status: "on",
+    filter_days: "34",
   };
   function setStates(overrides = {}, formatEntityState, hass = {}, units = {}) {
     const states = Object.fromEntries(Object.entries({ ...defaults, ...overrides })
@@ -149,7 +151,7 @@ test("each reading has one control in the reading order of the mobile cutaway", 
     "exhaust_temperature", "supply_temperature", "compressor_rpm", "preheat_outlet_temperature",
     "temperature_before_evaporator", "temperature_before_condenser",
     "evaporator_temperature", "condenser_temperature",
-    "compressor_command_percent", "compressor_temperature",
+    "compressor_command_percent", "compressor_temperature", "filter_days",
   ]);
   assert.equal((diagram.match(/<button\b/g) ?? []).length, bindings.length);
   const arrows = [...diagram.matchAll(/class="terminal terminal--(\w+) line--\w+" transform="translate\((\d+) (\d+)\) scale\((-?1) 1\)"/g)]
@@ -226,14 +228,16 @@ test("optional drive commands and bypass status remain independent of airflow", 
   assert.equal(value(card, "compressor_command_percent"), "–");
   assert.equal(value(card, "bypass_status"), "Ein");
   assert.equal(card.shadowRoot.querySelector(".bypass-mark").dataset.state, "active");
-  assert.equal(status(card, "bypass_status"), "Gemeldet");
+  assert.equal(status(card, "bypass_status"), "");
+  assert.equal(field(card, "bypass_status").querySelector(".metric-status").hidden, true);
   assert.deepEqual(pathStates(card, "supply"), ["stopped", "stopped"]);
   field(card, "supply_control_percent").click();
   assert.equal(card.lastEvent.detail.entityId, entities.supply_control_percent);
   setStates({ bypass_status: "off" });
   assert.equal(value(card, "bypass_status"), "Aus");
   assert.equal(card.shadowRoot.querySelector(".bypass-mark").dataset.state, "inactive");
-  assert.equal(status(card, "bypass_status"), "Gemeldet");
+  assert.equal(status(card, "bypass_status"), "");
+  assert.equal(field(card, "bypass_status").querySelector(".metric-status").hidden, true);
   assert.deepEqual(pathStates(card, "supply"), ["running", "running"]);
 
   setStates({ bypass_status: "on", extract_rpm: "1800" });
@@ -337,6 +341,82 @@ test("the machine palette follows live Home Assistant theme changes", () => {
   assert.deepEqual(pathStates(card, "supply"), ["running", "running"]);
   setStates({}, undefined, { themes: { darkMode: true } });
   assert.equal(card.diagram.dataset.theme, "dark");
+});
+
+test("coil colors reflect local temperature differences with fresh compressor and fan speeds", () => {
+  const { card, setStates } = harness();
+  card.setConfig({ entities });
+  const heating = {
+    compressor_rpm: "2250", extract_rpm: "1550",
+    evaporator_temperature: "-2.5", temperature_before_evaporator: "7.4",
+    condenser_temperature: "38", temperature_before_condenser: "24.6",
+  };
+  const tones = () => [card.diagram.dataset.evaporatorTone, card.diagram.dataset.condenserTone];
+  const compressor = card.shadowRoot.querySelector(".compressor-mark");
+  setStates(heating);
+  assert.deepEqual(tones(), ["cool", "warm"]);
+  assert.equal(compressor.dataset.state, "running");
+  assert.equal(status(card, "compressor_rpm"), "Läuft");
+  assert.equal(status(card, "evaporator_temperature"), "Kühler als Luft davor");
+  assert.equal(status(card, "condenser_temperature"), "Wärmer als Luft davor");
+
+  setStates({ ...heating, evaporator_temperature: "37", condenser_temperature: "15" });
+  assert.deepEqual(tones(), ["warm", "cool"]);
+  setStates({ ...heating, extract_rpm: "0" });
+  assert.deepEqual(tones(), ["unknown", "warm"]);
+  setStates({ ...heating, temperature_before_condenser: "unavailable" });
+  assert.deepEqual(tones(), ["cool", "unknown"]);
+
+  setStates({ ...heating, evaporator_temperature: "46.4", condenser_temperature: "296.75" },
+    undefined, {}, { evaporator_temperature: "°F", condenser_temperature: "K" });
+  assert.deepEqual(tones(), ["balanced", "balanced"]);
+  assert.equal(status(card, "evaporator_temperature"), "");
+  assert.equal(status(card, "condenser_temperature"), "");
+
+  setStates({ ...heating, compressor_rpm: "0", compressor_command_percent: "30" });
+  assert.deepEqual(tones(), ["unknown", "unknown"]);
+  assert.equal(compressor.dataset.state, "stopped");
+  assert.equal(status(card, "compressor_rpm"), "Stillstand");
+  for (const overrides of [{ compressor_rpm: "unavailable" }, { connection: "off" },
+    { last_update: "2026-11-28T15:41:00Z" }]) {
+    setStates({ ...heating, ...overrides });
+    assert.deepEqual(tones(), ["unknown", "unknown"]);
+    assert.equal(compressor.dataset.state, "unknown");
+  }
+});
+
+test("the automatically matched filter timer shows a shared, read-only alert at zero days", () => {
+  const { card, setStates, timers, advance } = harness();
+  card.setConfig({});
+  const registry = {
+    [entities.outside_temperature]: registered(entities.outside_temperature, "temperature_fresh"),
+    [entities.connection]: registered(entities.connection, "connection"),
+    [entities.last_update]: registered(entities.last_update, "last_valid_received"),
+    [entities.filter_days]: registered(entities.filter_days, "filter_days"),
+    "sensor.other_filter": registered("sensor.other_filter", "filter_days", "other"),
+  };
+  const update = (overrides = {}) => setStates(overrides, undefined, { entities: registry });
+  const notice = card.filterNotice;
+  assert.match(card.shadowRoot.innerHTML, /class="filter-notice"[^>]+ hidden>/);
+  assert.equal((card.shadowRoot.innerHTML.match(/class="filter-alert"/g) ?? []).length, 2);
+  for (const filterDays of ["1", "34", "-1", "0.5", "unavailable", null]) {
+    update({ filter_days: filterDays });
+    assert.equal(card.diagram.dataset.filterState, "neutral");
+    assert.equal(notice.hidden, true);
+  }
+  update({ filter_days: "0", connection: "off" });
+  assert.equal(notice.hidden, true);
+  update({ filter_days: "0", compressor_rpm: "0" });
+  assert.equal(card.diagram.dataset.filterState, "due");
+  assert.equal(notice.hidden, false);
+  notice.click();
+  assert.equal(card.lastEvent.detail.entityId, entities.filter_days);
+  assert.equal(card.lastEvent.type, "hass-more-info");
+
+  advance(30000);
+  [...timers.values()][0].handler();
+  assert.equal(card.diagram.dataset.filterState, "neutral");
+  assert.equal(notice.hidden, true);
 });
 
 test("outlet colors follow measured temperatures relative to room extract air", () => {
@@ -622,7 +702,7 @@ test("English presentation follows Home Assistant's language", () => {
   assert.equal(detailName(card, "compressor_command_percent"), "Command");
   assert.equal(detailName(card, "compressor_temperature"), "Temperature");
   assert.equal(value(card, "bypass_status"), "On");
-  assert.equal(status(card, "bypass_status"), "Reported");
+  assert.equal(status(card, "bypass_status"), "");
   assert.equal(status(card, "supply_temperature"), "Warmer than extract air");
   assert.equal(value(card, "outside_temperature"), "-1.5 °C");
 });
