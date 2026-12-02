@@ -19,14 +19,19 @@
         { key: "compressor_temperature", name: "Temperatur" },
       ] },
   ];
+  const COILS = [
+    { key: "evaporator_temperature", name: "Verdampfer", position: "evaporator",
+      inlet: "temperature_before_evaporator", fan: "extract_rpm" },
+    { key: "condenser_temperature", name: "Verflüssiger", position: "condenser",
+      inlet: "temperature_before_condenser", fan: "supply_rpm" },
+  ];
   const COMPONENTS = [
     { key: "preheat_outlet_temperature", name: "Nach Vorwärme", position: "preheat" },
-    { key: "evaporator_temperature", name: "Fortluftregister", position: "evaporator" },
-    { key: "condenser_temperature", name: "Zuluftregister", position: "condenser" },
+    ...COILS,
   ];
   const AIR_PROBES = [
-    { key: "temperature_before_evaporator", name: "Vor Fortluftregister", position: "before-evaporator", x: 341 },
-    { key: "temperature_before_condenser", name: "Vor Zuluftregister", position: "before-condenser", x: 739 },
+    { key: "temperature_before_evaporator", name: "Vor Verdampfer", position: "before-evaporator", x: 341 },
+    { key: "temperature_before_condenser", name: "Vor Verflüssiger", position: "before-condenser", x: 739 },
   ];
   const BYPASS = { key: "bypass_status", name: "Bypass", position: "bypass" };
   const PRIMARY = [...TEMPERATURES, ...DRIVES, BYPASS];
@@ -35,7 +40,7 @@
   const WIDE_DIAGRAM_MIN = 730;
   const FIELDS = [...PRIMARY, ...OPTIONAL_READINGS, ...DRIVES.flatMap(({ details }) => details)];
   const KEYS = [
-    "connection", "last_update", "controller_fan_level",
+    "connection", "last_update", "controller_fan_level", "filter_days",
     ...FIELDS.flatMap(({ key, rawKey }) => rawKey ? [key, rawKey] : [key]),
   ];
   const ROLES = new Map([
@@ -59,6 +64,7 @@
     ["compressor_rpm", "compressor_rpm"],
     ["compressor_command_percent", "compressor_command_percent"],
     ["bypass_status", "bypass_status"],
+    ["filter_days", "filter_days"],
   ]);
   const GATEWAY_ROLES = [...TEMPERATURES.map(({ key }) => key), "connection", "last_update"];
   const ENGLISH = {
@@ -82,12 +88,13 @@
     "Temperatur": "Temperature",
     "Weitere Messwerte": "More readings",
     "Nach Vorwärme": "After preheater",
-    "Vor Fortluftregister": "Before exhaust-air coil",
-    "Vor Zuluftregister": "Before supply-air coil",
-    "Fortluftregister": "Exhaust-air coil",
-    "Zuluftregister": "Supply-air coil",
+    "Vor Verdampfer": "Before evaporator",
+    "Vor Verflüssiger": "Before condenser",
+    "Verdampfer": "Evaporator",
+    "Verflüssiger": "Condenser",
     "Frischluftfilter": "Fresh air filter",
     "Abluftfilter": "Extract air filter",
+    "Filterwechsel fällig": "Filter replacement due",
     "Vorwärmung": "Preheater",
     "Wärmetauscher": "Heat exchanger",
     "Frischluft zur Zuluft, Abluft zur Fortluft": "Fresh air to supply air, extract air to exhaust air",
@@ -105,7 +112,8 @@
     "Kühler als Abluft": "Cooler than extract air",
     "Ähnlich wie Abluft": "Close to extract air",
     "Vergleich fehlt": "No comparison",
-    "Gemeldet": "Reported",
+    "Wärmer als Luft davor": "Warmer than entering air",
+    "Kühler als Luft davor": "Cooler than entering air",
     "Läuft": "Running",
     "Stillstand": "Stopped",
     "U/min": "rpm",
@@ -119,12 +127,16 @@
 
   const SECOND = 1000;
   const PROXON_MAX_AGE_SECONDS = 30;
-  const OUTLET_NEUTRAL_BAND_C = 1;
+  const TEMPERATURE_NEUTRAL_BAND_C = 1;
   const OUTLET_STATUS = {
     warm: "Wärmer als Abluft",
     cool: "Kühler als Abluft",
     balanced: "Ähnlich wie Abluft",
     unknown: "Vergleich fehlt",
+  };
+  const COIL_STATUS = {
+    warm: "Wärmer als Luft davor",
+    cool: "Kühler als Luft davor",
   };
 
   const detailControls = (details) => details.map(({ key }) =>
@@ -193,15 +205,19 @@
       <circle class="fastener" r="2"/>
     </g>`;
 
-  const filter = (x) => `
-    <g transform="translate(${x} 150)">
+  const filter = (x, badgeX) => `
+    <g class="filter-mark" transform="translate(${x} 150)">
       <rect class="filter-frame" width="20" height="68" rx="3"/>
       <path class="filter-pleats" d="M4 4L16 10 4 16 16 22 4 28 16 34 4 40 16 46 4 52 16 58 4 64"/>
       <path class="rail" d="M2 3V65M18 3V65"/>
+      <g class="filter-alert" transform="translate(${badgeX} 7)">
+        <circle r="13"/>
+        <path d="M0-6V1m0 4v.5"/>
+      </g>
     </g>`;
 
-  const coil = (x, y) => `
-    <g class="coil" transform="translate(${x} ${y})">
+  const coil = (x, y, role) => `
+    <g class="coil${role ? ` coil--${role}` : ""}" transform="translate(${x} ${y})">
       <rect class="coil-frame" x="-11" y="-28" width="22" height="56" rx="4"/>
       <path class="coil-fins" d="M-6-23V23M0-23V23M6-23V23"/>
       <path class="coil-tube" d="M-8-16H8V-6H-8V4H8V14H-8"/>
@@ -219,6 +235,7 @@
         --cool-outlet-air: #55b6ff;
         --balanced-air: #a7bbc4;
         --unknown-air: #748895;
+        --filter-accent: #ebb658;
         --surface: var(--ha-card-background, var(--card-background-color, var(--card-background, #fff)));
         --ink: var(--primary-text-color, #16242d);
         --muted: var(--secondary-text-color, #4d5e6c);
@@ -255,6 +272,8 @@
       .diagram {
         --supply-outlet: var(--unknown-air);
         --exhaust-outlet: var(--unknown-air);
+        --supply-probe-air: var(--supply-outlet);
+        --exhaust-probe-air: var(--exhaust-outlet);
         --top-space: 12px;
         --bottom-space: 14px;
         --plot-height: calc(100% - var(--top-space) - var(--bottom-space));
@@ -264,6 +283,11 @@
         --probe-top: .581;
         --lower-readout-top: .757;
         --upper-readout-bottom: .783;
+        --coil-warm: #ff8587;
+        --coil-cool: #68bfff;
+        --preheat-wiring: #ee947f;
+        --filter-due: var(--filter-accent);
+        --filter-alert-ink: #321e09;
         position: relative; isolation: isolate; aspect-ratio: 1080 / 416;
         box-sizing: content-box; padding-block: var(--top-space) var(--bottom-space);
         border: 1px solid var(--line); border-radius: var(--ha-card-border-radius, 12px);
@@ -294,7 +318,11 @@
         --outside-tail: #188a62;
         --extract-tail: #c28a1c;
         --coil-tube: #526977;
-        --compressor-running: #344f5b;
+        --coil-warm: #be393e;
+        --coil-cool: #146ba5;
+        --preheat-wiring: #ab4133;
+        --filter-due: #965312;
+        --filter-alert-ink: #fff;
       }
       .diagram[data-supply-tone="warm"] { --supply-outlet: var(--warm-outlet-air); }
       .diagram[data-supply-tone="cool"] { --supply-outlet: var(--cool-outlet-air); }
@@ -302,6 +330,14 @@
       .diagram[data-exhaust-tone="warm"] { --exhaust-outlet: var(--warm-outlet-air); }
       .diagram[data-exhaust-tone="cool"] { --exhaust-outlet: var(--cool-outlet-air); }
       .diagram[data-exhaust-tone="balanced"] { --exhaust-outlet: var(--balanced-air); }
+      .diagram:has(.duct.line--supply[data-state="stopped"]) {
+        --supply-probe-air: color-mix(in srgb, var(--supply-outlet) 44%, var(--duct-edge-color, #22303a));
+      }
+      .diagram:has(.duct.line--extract[data-state="stopped"]) {
+        --exhaust-probe-air: color-mix(in srgb, var(--exhaust-outlet) 44%, var(--duct-edge-color, #22303a));
+      }
+      .diagram:has(.duct.line--supply[data-state="unknown"]) { --supply-probe-air: var(--duct-unknown, #526571); }
+      .diagram:has(.duct.line--extract[data-state="unknown"]) { --exhaust-probe-air: var(--duct-unknown, #526571); }
       /* The viewport is inset by 10% on each side. Readout positions follow its SVG anchors. */
       .core { position: absolute; inset: calc(var(--top-space) + var(--core-top) * var(--plot-height)) 10% auto; line-height: 0; }
       .machine { display: block; width: 100%; height: auto; }
@@ -351,11 +387,14 @@
       .readout--bypass { left: 50%; }
       .readout--bypass .reading[data-state="on"] { --accent: var(--outside-air); }
       .readout--compressor { left: 58.7%; }
+      .readout--compressor .reading[data-state="running"] { --accent: var(--coil-warm); }
       .readout--preheat { --accent: var(--outside-air); left: 22.9%; }
       .readout--evaporator { left: 28.4%; }
       .readout--condenser { left: 71.6%; }
       .readout--before-evaporator { left: 35.26%; }
       .readout--before-condenser { left: 64.74%; }
+      :is(.readout--before-evaporator, .probe--before-evaporator) { --probe-air: var(--exhaust-probe-air); }
+      :is(.readout--before-condenser, .probe--before-condenser) { --probe-air: var(--supply-probe-air); }
       :is(.readout--supply-fan, .readout--extract-fan, .readout--bypass, .readout--preheat) {
         bottom: calc(var(--bottom-space) + var(--upper-readout-bottom) * var(--plot-height));
       }
@@ -371,6 +410,7 @@
       }
       .readout:not(:is(${PORTS})) .reading { border-radius: inherit; }
       :is(${INLINE_PROBES}) {
+        --accent: var(--probe-air);
         translate: -50% -100%;
         top: calc(var(--top-space) + var(--probe-top) * var(--plot-height));
       }
@@ -386,7 +426,6 @@
         position: absolute; clip-path: inset(50%);
         width: 1px; height: 1px; overflow: hidden;
       }
-      :is(${INLINE_PROBES}):has(.reading[data-state="unknown"]) { --accent: var(--muted); }
       .metric-name {
         display: flex; align-items: center; gap: 6px; color: var(--muted); white-space: nowrap;
         font-size: .75rem; font-weight: 620; line-height: 1.15;
@@ -406,7 +445,18 @@
       .metric-status, .detail-name { color: var(--muted); font-size: .68rem; line-height: 1.1; }
       .detail .metric-value { font-size: .72rem; font-weight: 640; }
       .reading[data-state="running"] .metric-status { display: none; }
+      .readout--compressor .reading[data-state="running"] .metric-status { display: initial; }
       .diagram[data-receipt="unavailable"] .metric-status { display: none; }
+      .filter-notice {
+        display: flex; align-items: center; gap: 7px; width: fit-content; min-height: 44px;
+        margin-top: 8px; padding: 5px 10px; border-radius: 8px;
+        border: 1px solid color-mix(in srgb, var(--filter-accent) 48%, var(--line));
+        background: color-mix(in srgb, var(--filter-accent) 13%, var(--surface));
+        color: var(--ink); font: inherit; font-size: .82rem; font-weight: 620; cursor: pointer;
+      }
+      .filter-notice:hover { background: color-mix(in srgb, var(--filter-accent) 25%, var(--surface)); }
+      .filter-notice:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+      .filter-notice svg { width: 18px; height: 18px; flex: none; }
       .diagnostics { grid-area: diagnostics; min-width: 0; }
       .diagnostics[data-layout="wide"], .diagnostics[data-layout="wide"] .diagnostic-readings { display: contents; }
       .diagnostics[data-layout="wide"] > summary { display: none; }
@@ -433,6 +483,15 @@
       .fastener { fill: var(--machine-detail, #9babb7); }
       .filter-frame { fill: var(--machine-metal, #314551); stroke: var(--machine-detail, #92a7b3); stroke-width: 1.25; }
       .filter-pleats { fill: none; stroke: var(--machine-detail, #c6d5dd); stroke-width: 1.55; opacity: .86; }
+      .filter-alert { display: none; }
+      .diagram[data-filter-state="due"] .filter-alert { display: initial; }
+      .diagram[data-filter-state="due"] .filter-frame {
+        fill: color-mix(in srgb, var(--filter-due) 22%, var(--machine-metal, #314551));
+        stroke: var(--filter-due); stroke-width: 2.4;
+      }
+      .diagram[data-filter-state="due"] .filter-pleats { stroke: var(--filter-due); opacity: 1; }
+      .filter-alert circle { fill: var(--filter-due); }
+      .filter-alert path { stroke: var(--filter-alert-ink); stroke-width: 3; stroke-linecap: round; }
       .heat-frame { fill: var(--machine-inset, #22323d); stroke: var(--machine-edge, #8b9fab); stroke-width: 1.25; }
       .heat-box { fill: var(--machine-metal, #3e5260); stroke: var(--machine-line, #657f8e); stroke-width: 1; }
       .heat-detail { fill: url(#fins); opacity: .45; }
@@ -476,12 +535,28 @@
       .machine-fan.line--supply[data-state="running"] .fan-ring { stroke: var(--outside-air); }
       .machine-fan.line--extract[data-state="running"] .fan-ring { stroke: var(--extract-air); }
       .refrigerant-line { fill: none; stroke: var(--machine-detail, #91a7b3); stroke-width: 2.1; opacity: .68; }
-      .coil-frame { fill: var(--machine-metal, #364852); stroke: var(--machine-detail, #90a5b1); stroke-width: 1.15; }
+      .diagram[data-evaporator-tone="warm"] :is(.coil--evaporator, .readout--evaporator, .probe--evaporator),
+      .diagram[data-condenser-tone="warm"] :is(.coil--condenser, .readout--condenser, .probe--condenser) {
+        --coil-accent: var(--coil-warm);
+      }
+      .diagram[data-evaporator-tone="cool"] :is(.coil--evaporator, .readout--evaporator, .probe--evaporator),
+      .diagram[data-condenser-tone="cool"] :is(.coil--condenser, .readout--condenser, .probe--condenser) {
+        --coil-accent: var(--coil-cool);
+      }
+      :is(.readout--evaporator, .readout--condenser) { --accent: var(--coil-accent, var(--muted)); }
+      .coil-frame {
+        fill: var(--machine-metal, #364852);
+        stroke: var(--coil-accent, var(--machine-detail, #90a5b1)); stroke-width: 1.15;
+      }
       .coil-fins { stroke: var(--machine-detail, #90a5b1); stroke-width: 1.35; }
-      .coil-tube { fill: none; stroke: var(--coil-tube, #c0cdd4); stroke-width: 1.5; }
-      .pump-case { fill: var(--machine-metal, #374c58); stroke: var(--machine-edge, #91a7b4); stroke-width: 1.3; }
-      .pump-head { fill: var(--machine-detail, #8dabc0); }
-      .compressor-mark[data-state="running"] .pump-head { fill: var(--compressor-running, #c6d4da); }
+      .coil-tube { fill: none; stroke: var(--coil-accent, var(--coil-tube, #c0cdd4)); stroke-width: 1.5; }
+      :is(.coil--evaporator, .coil--condenser) .coil-tube { stroke-width: 2.4; }
+      .coil--preheater .coil-tube { stroke: var(--preheat-wiring); stroke-width: 2.2; }
+      .pump-case { fill: var(--machine-metal, #374c58); stroke: var(--machine-edge, #91a7b4); stroke-width: 1.4; }
+      .pump-head { fill: var(--machine-inset, #263846); stroke: var(--machine-detail, #8dabc0); stroke-width: 1.15; }
+      .pump-mount { fill: none; stroke: var(--machine-detail, #8dabc0); stroke-width: 1.25; stroke-linecap: round; }
+      .compressor-mark[data-state="running"] .pump-head { fill: var(--coil-warm); }
+      .compressor-mark[data-state="unknown"] .pump-head { opacity: .4; }
       .bypass-frame { fill: var(--machine-inset, #172a39); stroke: var(--machine-detail, #7c93aa); stroke-width: 1.2; }
       .bypass-indicator { fill: var(--machine-detail, #9bb1c5); }
       .bypass-mark[data-state="active"] .bypass-indicator { fill: var(--outside-air); }
@@ -494,7 +569,11 @@
       .component-probe path { fill: none; stroke: var(--muted); stroke-width: 1.2; opacity: .72; }
       .component-probe .probe-medium { display: none; }
       .component-probe circle { fill: var(--probe); stroke: #132031; stroke-width: 1.3; }
+      :is(.probe--evaporator, .probe--condenser) {
+        --probe: var(--coil-accent, var(--machine-detail, #9aadb8));
+      }
       .probe--preheat { --probe: var(--outside-air); }
+      .air-probe { --probe: var(--probe-air); }
       .air-probe path { stroke: var(--probe); opacity: .9; }
       .diagram:has(.readout--before-evaporator:not([hidden])) .probe--before-evaporator,
       .diagram:has(.readout--before-condenser:not([hidden])) .probe--before-condenser { display: initial; }
@@ -508,9 +587,10 @@
       .diagram:has(.readout--condenser:not([hidden])) .label--condenser { display: none; }
       @keyframes cross-flow { to { stroke-dashoffset: -52; } }
       @keyframes fan-turn { to { transform: rotate(360deg); } }
-      @container schematic (${WIDE_DIAGRAM_MIN}px < width <= 980px) {
+      @container schematic (${WIDE_DIAGRAM_MIN}px < width <= 1150px) {
         /* Give the detail rows more room below the unchanged SVG viewport. */
         .diagram {
+          --bottom-space: 22px;
           --core-top: .04653;
           --inlet-top: .3758;
           --outlet-top: .5834;
@@ -525,6 +605,7 @@
         .metric-value { font-size: .95rem; }
         :is(${PORTS}) .metric-value { font-size: 1.13rem; }
         .detail-name, .detail .metric-value { font-size: .61rem; }
+        :is(.readout--evaporator, .readout--condenser) .metric-status { max-inline-size: 13cqw; }
         :is(.readout--supply-fan, .readout--extract-fan) .reading { min-height: 38px; }
         .readout--preheat { left: 19.7%; }
         .readout--condenser { left: 76%; }
@@ -603,6 +684,7 @@
           vector-effect: non-scaling-stroke;
         }
         .air-probe circle { r: 6px; vector-effect: non-scaling-stroke; }
+        :is(.probe--evaporator, .probe--condenser) circle { r: 6px; }
       }
       @container schematic (max-width: 500px) {
         .diagram { --diagram-gap: 6px; column-gap: 4px; }
@@ -630,7 +712,7 @@
       }
       @container schematic (max-width: 332px) {
         .metric-name::before { display: none; }
-        .diagnostic-readings .metric-name::before { display: initial; }
+        :is(.diagnostic-readings, .readout--compressor) .metric-name::before { display: initial; }
         .metric-value { font-size: .8rem; }
         :is(${PORTS}) .metric-value { font-size: 1.05rem; }
         .detail { flex-wrap: wrap; }
@@ -697,18 +779,18 @@
               `<rect class="port-collar" x="${x - 5}" y="${y - 15}" width="10" height="30" rx="2"/>`
             )).join("")}
             ${terminals}
-            ${filter(191)}${filter(869)}
-            ${coil(252, 184)}
+            ${filter(191, -34)}${filter(869, 54)}
+            ${coil(252, 184, "preheater")}
             ${fan(355, "supply")}${fan(725, "extract")}
-            ${coil(248, 300)}${coil(832, 300)}
+            ${coil(248, 300, "evaporator")}${coil(832, 300, "condenser")}
             <g class="bypass-mark" transform="translate(540 132)">
               <rect class="bypass-frame" x="-26" y="-10" width="52" height="20" rx="5"/>
               <circle class="bypass-indicator" r="3.5"/>
             </g>
             <g class="compressor-mark" transform="translate(658 324)">
-              <path class="pump-case" d="M-18 8V-9Q-18-15 0-15Q18-15 18-9V8Q18 14 0 14Q-18 14-18 8Z"/>
-              <ellipse class="pump-head" cy="-8" rx="14" ry="5"/>
-              <path class="rail" d="M-11 6H11M-2-15V-21H17"/>
+              <path class="pump-mount" d="M-12 11V16M12 11V16M-16 16H16"/>
+              <path class="pump-case" d="M-17-6H17V7C17 11 9 14 0 14S-17 11-17 7Z"/>
+              <ellipse class="pump-head" cy="-6" rx="17" ry="6"/>
             </g>
             <path class="label-leader" d="M201 144V149M879 144V149"/>
             <path class="label-leader label--preheat" d="M252 215V220"/>
@@ -717,10 +799,10 @@
             <text class="component-label component-label--secondary" x="201" y="140" text-anchor="middle" data-label="Frischluftfilter"></text>
             <text class="component-label component-label--secondary" x="879" y="140" text-anchor="middle" data-label="Abluftfilter"></text>
             <text class="component-label component-label--secondary label--preheat" x="252" y="233" text-anchor="middle" data-label="Vorwärmung"></text>
-            <text class="component-label component-label--secondary label--evaporator" x="248" y="266" text-anchor="middle" data-label="Fortluftregister"></text>
-            <text class="component-label component-label--secondary label--condenser" x="832" y="266" text-anchor="middle" data-label="Zuluftregister"></text>
+            <text class="component-label component-label--secondary label--evaporator" x="248" y="266" text-anchor="middle" data-label="Verdampfer"></text>
+            <text class="component-label component-label--secondary label--condenser" x="832" y="266" text-anchor="middle" data-label="Verflüssiger"></text>
             <text class="component-label heat-stamp" x="540" y="305" text-anchor="middle" data-label="Wärmetauscher"></text>
-            <path class="reading-leader" d="M355 87V144M725 87V144M540 87V120M658 349V365"/>
+            <path class="reading-leader" d="M355 87V144M725 87V144M540 87V120M658 342V365"/>
             <circle class="leader-end" cx="355" cy="144" r="2.2"/>
             <circle class="leader-end" cx="725" cy="144" r="2.2"/>
             <circle class="leader-end" cx="540" cy="120" r="2.2"/>
@@ -731,12 +813,12 @@
             </g>
             <g class="component-probe probe--evaporator">
               <path d="M248 321V365"/>
-              <circle cx="248" cy="321" r="4"/>
+              <circle cx="248" cy="321" r="5"/>
             </g>
             <g class="component-probe probe--condenser">
               <path class="probe-wide" d="M832 321V365"/>
               <path class="probe-medium" d="M832 321V346L852 365H891"/>
-              <circle cx="832" cy="321" r="4"/>
+              <circle cx="832" cy="321" r="5"/>
             </g>
             ${AIR_PROBES.map(({ position, x }) => `
               <g class="component-probe air-probe probe--${position}">
@@ -757,6 +839,12 @@
         </details>
       </div>
       </div>
+      <button type="button" class="filter-notice" data-entity="filter_days" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 3 2 20h20ZM12 9v4m0 3v.5"/>
+        </svg>
+        <span data-label="Filterwechsel fällig"></span>
+      </button>
     </ha-card>`;
 
   function resolveBindings(registry, { deviceId, overrides }) {
@@ -829,12 +917,12 @@
     }
   }
 
-  function outletTone(temperature, extract) {
-    if (temperature === null || extract === null) return "unknown";
+  function temperatureTone(temperature, reference) {
+    if (temperature === null || reference === null) return "unknown";
     // Keep unit conversion noise from changing the color at the ±1 °C boundary.
-    const difference = Math.round((temperature - extract) * 1000) / 1000;
-    if (difference > OUTLET_NEUTRAL_BAND_C) return "warm";
-    if (difference < -OUTLET_NEUTRAL_BAND_C) return "cool";
+    const difference = Math.round((temperature - reference) * 1000) / 1000;
+    if (difference > TEMPERATURE_NEUTRAL_BAND_C) return "warm";
+    if (difference < -TEMPERATURE_NEUTRAL_BAND_C) return "cool";
     return "balanced";
   }
 
@@ -854,6 +942,8 @@
       this.heading = this.shadowRoot.querySelector("h2");
       this.receiver = this.shadowRoot.querySelector(".receiver");
       this.receiver.addEventListener("click", () => this.openDetails("connection"));
+      this.filterNotice = this.shadowRoot.querySelector(".filter-notice");
+      this.filterNotice.addEventListener("click", () => this.openDetails("filter_days"));
       this.schematic = this.shadowRoot.querySelector(".schematic");
       this.diagram = this.shadowRoot.querySelector(".diagram");
       this.diagnostics = this.shadowRoot.querySelector(".diagnostics");
@@ -1043,11 +1133,25 @@
       // The room's extract air is the shared reference for both outlets.
       const extract = fresh ? celsiusState(states[entities.extract_temperature]) : null;
       const outletTones = {
-        supply_temperature: outletTone(celsiusState(states[entities.supply_temperature]), extract),
-        exhaust_temperature: outletTone(celsiusState(states[entities.exhaust_temperature]), extract),
+        supply_temperature: temperatureTone(celsiusState(states[entities.supply_temperature]), extract),
+        exhaust_temperature: temperatureTone(celsiusState(states[entities.exhaust_temperature]), extract),
       };
       this.diagram.dataset.supplyTone = outletTones.supply_temperature;
       this.diagram.dataset.exhaustTone = outletTones.exhaust_temperature;
+      const compressorRunning = fresh && numericState(states[entities.compressor_rpm]) > 0;
+      const coilTones = {};
+      for (const { key, position, inlet, fan } of COILS) {
+        // Compare with the local inlet air. Mode selection and valve indications describe different signals.
+        const tone = compressorRunning && numericState(states[entities[fan]]) > 0
+          ? temperatureTone(celsiusState(states[entities[key]]), celsiusState(states[entities[inlet]]))
+          : "unknown";
+        coilTones[key] = tone;
+        this.diagram.dataset[`${position}Tone`] = tone;
+      }
+      const remainingDays = fresh ? numericState(states[entities.filter_days]) : null;
+      const filterDue = remainingDays === 0;
+      this.diagram.dataset.filterState = filterDue ? "due" : "neutral";
+      this.filterNotice.hidden = !filterDue;
       for (const [key, field] of this.fields) {
         const { button, value, status, optionalControl, name, rawKey, detailName } = field;
         const entityId = entities[key];
@@ -1077,7 +1181,7 @@
         }
         if (status) {
           const description = isDrive ? (state === "running" ? "Läuft" : "Stillstand")
-            : bypassKnown ? "Gemeldet" : OUTLET_STATUS[outletTones[key]] ?? "";
+            : OUTLET_STATUS[outletTones[key]] ?? COIL_STATUS[coilTones[key]] ?? "";
           status.textContent = this.text(known || bypassKnown ? description : fresh ? "Keine Daten" : receiver.status);
           status.hidden = !status.textContent;
         }
