@@ -13,7 +13,7 @@ from homeassistant.helpers.entity import DeviceInfo, EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import ProxonConfigEntry
-from .const import DOMAIN, PROFILE
+from .const import DEFROST_VALVE_BIT, DEFROST_VALVE_WORDS, DOMAIN, PROFILE
 from .rooms import async_setup_rooms
 
 DESCRIPTIONS = (
@@ -290,18 +290,5 @@ class ProxonDefrostValve(ProxonBdeValve):
     """Reported MV-Abtau valve; does not identify an active defrost process."""
 
     _key = "defrost_valve"
-    _bit = 7
-    # Startup words were independently visible with MV-Abtau Ein.
-    # They do not extend the separately validated heating/cooling valve scope.
-    _observed_payloads = frozenset(
-        (
-            "25000000",
-            "27000000",
-            "a7000000",
-            "25020000",
-            "27020000",
-            "a7020000",
-            "e7000000",
-            "c7000000",
-        )
-    )
+    _bit = DEFROST_VALVE_BIT
+    _observed_payloads = DEFROST_VALVE_WORDS

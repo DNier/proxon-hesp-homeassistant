@@ -17,6 +17,7 @@ from .bde_display import BdeDisplay
 from .capture import DURATION, Capture
 from .const import FAN_CURVE_TOLERANCE, PROFILE, STALE_SECONDS
 from .event_capture import EventCapture
+from .heat_recovery import HeatRecoveryEstimate
 from .hesp.calendar import calendar_frame, calendar_payload
 from .hesp.decoder import Decoder, Reading, Statistics
 from .hesp.transport import NoSupportedData, open_receiver, receive
@@ -66,8 +67,11 @@ class ProxonRuntime:
             supports_green_led=profile == PROFILE,
             p2_reference=p2_reference_display and profile == PROFILE,
         )
-        self._bde_changed = False
-        self.decoder = Decoder(self._observe_bde_display)
+        self.heat_recovery = HeatRecoveryEstimate(
+            enabled=p2_reference_display and profile == PROFILE
+        )
+        self._observation_changed = False
+        self.decoder = Decoder(self._observe_validated_frame)
         self.previous_stats = Statistics()
         self.task: asyncio.Task | None = None
         self.timer: asyncio.TimerHandle | None = None
@@ -108,6 +112,7 @@ class ProxonRuntime:
             self.task = None
         self.connected = False
         self.bde_display.reset()
+        self.heat_recovery.reset()
         self.values.clear()
         self.listeners.clear()
         self.diagnostic_listeners.clear()
@@ -128,10 +133,10 @@ class ProxonRuntime:
                         on_data=self._capture_data,
                         include_rejected=True,
                     ):
-                        bde_changed = self._bde_changed
-                        self._bde_changed = False
+                        observation_changed = self._observation_changed
+                        self._observation_changed = False
                         if not readings:
-                            if bde_changed:
+                            if observation_changed:
                                 self._notify()
                             continue
                         now = time.monotonic()
@@ -175,6 +180,7 @@ class ProxonRuntime:
                 self._set_writer(None)
                 self.connected = False
                 self.bde_display.reset()
+                self.heat_recovery.reset()
                 self.values.clear()
                 self.event_capture.disconnect()
                 self.capture.stop("disconnected")
@@ -186,27 +192,29 @@ class ProxonRuntime:
                     name,
                     getattr(self.previous_stats, name) + value,
                 )
-            self.decoder = Decoder(self._observe_bde_display)
+            self.decoder = Decoder(self._observe_validated_frame)
             self.reconnects += 1
             await asyncio.sleep(delay)
             delay = min(delay * 2, 60)
 
-    def _observe_bde_display(self, source: str, readings: list[Reading]) -> None:
+    def _observe_validated_frame(self, source: str, readings: list[Reading]) -> None:
         previous_deadlines = (
             self.bde_display.expires_at,
             self.bde_display.green_led_expires_at,
             self.bde_display.fan_level_expires_at,
             self.bde_display.post_defrost_fan_expires_at,
+            self.heat_recovery.expires_at,
         )
         # Publish only after the receive loop has cached this batch's readings.
-        self._bde_changed |= self.bde_display.observe(
-            source, readings, time.monotonic()
-        )
+        now = time.monotonic()
+        self._observation_changed |= self.bde_display.observe(source, readings, now)
+        self._observation_changed |= self.heat_recovery.observe(source, readings, now)
         deadlines = (
             self.bde_display.expires_at,
             self.bde_display.green_led_expires_at,
             self.bde_display.fan_level_expires_at,
             self.bde_display.post_defrost_fan_expires_at,
+            self.heat_recovery.expires_at,
         )
         if self.timer is not None and previous_deadlines != deadlines:
             self._schedule_expiry()
@@ -229,7 +237,10 @@ class ProxonRuntime:
     @callback
     def configure_p2_reference_display(self, enabled: bool) -> None:
         """Apply the confirmed BDE selection without replacing the receiver."""
-        if self.bde_display.configure_p2_reference(enabled and self.profile == PROFILE):
+        enabled = enabled and self.profile == PROFILE
+        if self.bde_display.configure_p2_reference(enabled):
+            self.heat_recovery.enabled = enabled
+            self.heat_recovery.reset()
             if self.timer is not None:
                 self._schedule_expiry()
             self._notify()
@@ -346,6 +357,7 @@ class ProxonRuntime:
             self.bde_display.green_led_expires_at,
             self.bde_display.fan_level_expires_at,
             self.bde_display.post_defrost_fan_expires_at,
+            self.heat_recovery.expires_at,
         ):
             if expiry is not None:
                 deadline = min(deadline, expiry + _BDE_EXPIRY_MARGIN)
@@ -375,7 +387,8 @@ class ProxonRuntime:
                 del self.values[key]
             self._next_general_expiry = now + 5
         display_expired = self.bde_display.expire(now)
-        if expired or display_expired:
+        heat_recovery_expired = self.heat_recovery.expire(now)
+        if expired or display_expired or heat_recovery_expired:
             self._notify()
         if general_due:
             self._notify_diagnostics()
@@ -384,11 +397,20 @@ class ProxonRuntime:
     def get(self, key: str) -> Reading | None:
         if not self.connected:
             return None
+        if key == "heat_recovery_estimate":
+            estimate = self.get_heat_recovery_estimate()
+            return Reading(key, estimate) if estimate is not None else None
         now = time.monotonic()
         if key == "controller_fan_level" and self.profile == PROFILE:
             level, _ = self.controller_fan_level(now)
             return Reading(key, level) if level is not None else None
         return self._reading_at(key, now)
+
+    def get_heat_recovery_estimate(self) -> int | None:
+        """Read the passive estimate within the currently connected session."""
+        if not self.connected:
+            return None
+        return self.heat_recovery.value(time.monotonic())
 
     def _reading_at(self, key: str, now: float) -> Reading | None:
         item = self.values.get(key)

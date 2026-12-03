@@ -15,3 +15,18 @@ CONF_CAPTURE_DURATION = "capture_duration"
 CONF_EVENT_CAPTURE = "event_capture_enabled"
 CONF_AUTO_CLOCK_SYNC = "auto_clock_sync"
 CONF_P2_REFERENCE_DISPLAY = "p2_reference_display"
+
+# Full payloads with independently observed MV-Abtau indications.
+DEFROST_VALVE_BIT = 7
+DEFROST_VALVE_WORDS = frozenset(
+    {
+        "25000000",
+        "27000000",
+        "a7000000",
+        "25020000",
+        "27020000",
+        "a7020000",
+        "e7000000",
+        "c7000000",
+    }
+)

@@ -3,6 +3,21 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.16.38 – Rückwärmzahl als optionale Schätzung
+
+- **Rückwärmzahl (Schätzung)** ist eine optionale Prozent-Messreihe für
+  das ausgewählte **P2-Referenzgerät**. Den standardmäßig deaktivierten
+  Sensor bei Bedarf in der Entitätenliste einschalten.
+- Die Schätzung verwendet Abluft, die Temperatur vor dem Verdampfer und
+  die Frischluft **nach Vorwärme**. Sie beschreibt ein Temperaturverhältnis.
+  Bei offenem Bypass, Abtau- oder Vorwärmehinweisen, stark unterschiedlichen
+  Lüfterdrehzahlen oder fehlenden passenden Messwerten bleibt der Sensor
+  unverfügbar. Die Integration berechnet den Wert aus empfangenen Daten.
+
+Vor dem Update benötigte flüchtige Mitschnitte über die Integrationsdiagnose
+sichern. Nach dem HACS-Update Home Assistant neu starten.
+[Technische Belege (Englisch)](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/docs/DATA_POINTS.md#heat-recovery-estimate)
+
 ## 0.16.37 – Luftstufe nach dem Abtauen in Komfort
 
 - Am ausgewählten **P2-Referenzgerät** kann Home Assistant nach dem Abtauen
