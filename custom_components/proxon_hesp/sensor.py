@@ -354,6 +354,9 @@ class ProxonSensor(SensorEntity):
 
     @property
     def extra_state_attributes(self):
+        if self.source_key == "controller_fan_level":
+            _, basis = self.runtime.controller_fan_level(time.monotonic())
+            return {"state_basis": basis} if basis is not None else None
         source = RAW_OBSERVATION_SOURCES.get(self.source_key)
         if source is None:
             return None

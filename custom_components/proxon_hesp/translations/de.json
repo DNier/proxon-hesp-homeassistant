@@ -216,7 +216,16 @@
         "name": "Verdichter-Stellgröße"
       },
       "controller_fan_level": {
-        "name": "Luftstufe laut Steuerung"
+        "name": "Luftstufe laut Steuerung",
+        "state_attributes": {
+          "state_basis": {
+            "name": "Quelle",
+            "state": {
+              "reported_status_word": "bestätigt",
+              "derived_status_word": "aus Statuswort"
+            }
+          }
+        }
       },
       "capture_status": {
         "name": "Aufnahmestatus",

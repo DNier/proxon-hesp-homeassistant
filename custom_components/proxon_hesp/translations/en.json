@@ -216,7 +216,16 @@
         "name": "Compressor control output"
       },
       "controller_fan_level": {
-        "name": "Controller fan level"
+        "name": "Controller fan level",
+        "state_attributes": {
+          "state_basis": {
+            "name": "Source",
+            "state": {
+              "reported_status_word": "confirmed",
+              "derived_status_word": "from status word"
+            }
+          }
+        }
       },
       "capture_status": {
         "name": "Capture status",

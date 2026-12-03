@@ -15,7 +15,7 @@ from homeassistant.exceptions import HomeAssistantError
 
 from .bde_display import BdeDisplay
 from .capture import DURATION, Capture
-from .const import PROFILE, STALE_SECONDS
+from .const import FAN_CURVE_TOLERANCE, PROFILE, STALE_SECONDS
 from .event_capture import EventCapture
 from .hesp.calendar import calendar_frame, calendar_payload
 from .hesp.decoder import Decoder, Reading, Statistics
@@ -196,6 +196,7 @@ class ProxonRuntime:
             self.bde_display.expires_at,
             self.bde_display.green_led_expires_at,
             self.bde_display.fan_level_expires_at,
+            self.bde_display.post_defrost_fan_expires_at,
         )
         # Publish only after the receive loop has cached this batch's readings.
         self._bde_changed |= self.bde_display.observe(
@@ -205,6 +206,7 @@ class ProxonRuntime:
             self.bde_display.expires_at,
             self.bde_display.green_led_expires_at,
             self.bde_display.fan_level_expires_at,
+            self.bde_display.post_defrost_fan_expires_at,
         )
         if self.timer is not None and previous_deadlines != deadlines:
             self._schedule_expiry()
@@ -343,6 +345,7 @@ class ProxonRuntime:
             self.bde_display.expires_at,
             self.bde_display.green_led_expires_at,
             self.bde_display.fan_level_expires_at,
+            self.bde_display.post_defrost_fan_expires_at,
         ):
             if expiry is not None:
                 deadline = min(deadline, expiry + _BDE_EXPIRY_MARGIN)
@@ -383,14 +386,33 @@ class ProxonRuntime:
             return None
         now = time.monotonic()
         if key == "controller_fan_level" and self.profile == PROFILE:
-            status = self.values.get("raw_0208")
-            if status is not None and self.bde_display.uses_fan_level_context(
-                status[0].value
-            ):
-                level = self.bde_display.fan_level(now)
-                return Reading(key, level) if level is not None else None
+            level, _ = self.controller_fan_level(now)
+            return Reading(key, level) if level is not None else None
+        return self._reading_at(key, now)
+
+    def _reading_at(self, key: str, now: float) -> Reading | None:
         item = self.values.get(key)
         return item[0] if item is not None and now - item[1] < STALE_SECONDS else None
+
+    def controller_fan_level(self, now: float) -> tuple[int | None, str | None]:
+        """Report the stage and distinguish the post-defrost inference."""
+        if not self.connected:
+            return None, None
+        status = self.values.get("raw_0208")
+        if (
+            self.profile == PROFILE
+            and status is not None
+            and self.bde_display.uses_fan_level_context(status[0].value)
+        ):
+            level = self.bde_display.fan_level(now)
+            if level is not None:
+                return level, "reported_status_word"
+            level = self.bde_display.post_defrost_fan_level(now)
+            return (level, "derived_status_word") if level is not None else (None, None)
+        reading = self._reading_at("controller_fan_level", now)
+        if reading is not None:
+            return reading.value, "reported_status_word"
+        return None, None
 
     def fan_control(self, direction: str) -> dict:
         """Describe a received control and how it matches its curve."""
@@ -409,7 +431,9 @@ class ProxonRuntime:
                     value
                     for value in stages
                     if value is not None
-                    and isclose(raw / 100, value, rel_tol=0, abs_tol=0.0001)
+                    and isclose(
+                        raw / 100, value, rel_tol=0, abs_tol=FAN_CURVE_TOLERANCE
+                    )
                 ),
                 None,
             )
