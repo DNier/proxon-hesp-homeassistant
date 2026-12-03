@@ -8,6 +8,7 @@ PROFILE = "lt_zim_16_observed"
 CONF_PROFILE = "profile"
 PROBE_TIMEOUT = 20.0
 STALE_SECONDS = 30.0
+FAN_CURVE_TOLERANCE = 0.0001
 
 CONF_CAPTURE_DURATION = "capture_duration"
 

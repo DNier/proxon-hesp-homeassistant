@@ -284,10 +284,32 @@ The P2 reference also admits the exact Comfort stage-3 pairs documented in
 The table there specifies whether the compressor must be running or reporting
 zero. The same seven-second checks apply to the four received sources.
 
-This allowlist does not establish a general status-bit mapping. Current fan
-control percentages have separate validation based on fresh same-direction
-configured stages, as described below. Their availability does not depend on
-this controller-level allowlist and they have no statistics class.
+### P2 Comfort fan stage after defrost
+
+From 0.16.37, with **P2 reference BDE display** enabled, the integration can
+report stage 3 for `0208=1a930090` after the observed `006C` transition from
+`a7000000` to `27000000` in Comfort. The current mode, status, valve, positive
+compressor speed and the two drives in `00D7` must all be fresh within seven
+seconds. The status and drive responses must follow the transition. The two
+drives must each uniquely match stage 3 on their own fresh `00D2` or `00D3`
+curve. The next different status, valve change or mode change ends this
+recovery context.
+
+Two complete recovery windows contain 20 matching drive responses each,
+at 52% in both directions. The normal stage-3 word returned about 98 seconds
+after the drives matched. The same `1a930090/27000000` pair also occurs before
+defrost with split drives of 2000 and 6000. This counterexample is why the
+integration also requires the observed valve transition and current drives.
+
+The integer state stays available to automations. `state_basis` indicates
+`reported_status_word` for the established status mappings and
+`derived_status_word` for the recovery inference. A native Home Assistant
+tile can use `state_content: [state, state_basis]` to display the value and
+localized source together, for example `3 · aus Statuswort` in German.
+
+The stage becomes unavailable when recovery evidence expires. Current fan
+control percentages and measured RPM retain independent availability, as
+described below.
 
 Optional controller raw sensors retain payload byte order and leading zeros.
 

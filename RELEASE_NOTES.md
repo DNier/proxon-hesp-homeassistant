@@ -3,6 +3,21 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.16.37 – Luftstufe nach dem Abtauen in Komfort
+
+- Am ausgewählten **P2-Referenzgerät** kann Home Assistant nach dem Abtauen
+  wieder **Stufe 3** anzeigen, bevor das normale Statuswort zurückkehrt.
+  Dafür müssen beide aktuellen Lüfterstellwerte zur Stufe 3 passen und der
+  Ventilwechsel im Modus **Komfort** empfangen worden sein.
+- Die Entität **Luftstufe laut Steuerung** bleibt numerisch. Ihr Attribut
+  **Quelle** kennzeichnet die Ableitung mit **aus Statuswort**. Bei
+  fehlenden oder veralteten Daten bleibt die abgeleitete Stufe unverfügbar.
+  Drehzahlen und Stellwerte haben ihre eigene Verfügbarkeit.
+
+Vor dem Update benötigte flüchtige Mitschnitte über die Integrationsdiagnose
+sichern. Nach dem HACS-Update Home Assistant neu starten.
+[Technische Belege (Englisch)](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/docs/DATA_POINTS.md#p2-comfort-fan-stage-after-defrost)
+
 ## 0.16.36 – Bauteilzustände in der Luftstromkarte
 
 - Verdampfer und Verflüssiger tragen die Bezeichnungen aus dem PROXON-Schema.
