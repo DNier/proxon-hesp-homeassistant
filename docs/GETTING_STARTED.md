@@ -50,6 +50,7 @@ Verhalten nach einem Stromausfall stehen unter [Herstellerangaben](MANUFACTURER_
 | Bypass, Intensivlüftung, Filterrestlaufzeit und Betriebsstunden | Lesende Zustände und Zähler |
 | Verdichter-Stellgröße, Lüfteransteuerung, Leistungsgrenzen und Wärmepumpen-Schwellen | Optionale Diagnose. Die Schwellen zeigen die von der Steuerung gemeldeten Einstellungen. |
 | BDE-Betriebsanzeige sowie MV-Heizen/Kühlen und MV-Abtau | Optionale Anzeige ausgewählter, belegter BDE-Zustände |
+| Rückwärmzahl (Schätzung) | Optionaler Prozentwert aus drei Lufttemperaturen am P2-Referenzgerät |
 | Manuelle und automatische Mitschnitte | Passive, zeitlich und im Speicher begrenzte [Aufnahmen](DIAGNOSTICS.md) |
 | Gerätezeit | Optionale Anzeige und [manueller oder automatischer Abgleich](CLOCK_SYNC.md) |
 | Heizräume | Optionale Überwachung anhand vorhandener Home-Assistant-Entitäten |
@@ -85,6 +86,26 @@ Der Verbindungstest wartet bis zu 20 Sekunden auf gültige, unterstützte
 Telegramme. Bei manueller Installation den Ordner `custom_components/proxon_hesp`
 aus dem Release in den Ordner `custom_components` der HA-Konfiguration kopieren.
 Danach Home Assistant neu starten und die Integration wie oben hinzufügen.
+
+## Optionale Rückwärmzahl
+
+Die **Rückwärmzahl (Schätzung)** beschreibt, wie stark die Abluft im
+Wärmetauscher abkühlt, bezogen auf den Temperaturunterschied zwischen Abluft und
+vorgewärmter Frischluft. Die Integration berechnet den Prozentwert aus dem
+vorhandenen HESP-Empfang.
+
+1. In den Optionen des PROXON-Integrationseintrags **BDE-Anzeige für
+   P2-Referenzgerät** aktivieren.
+2. Auf der PROXON-Geräteseite die standardmäßig deaktivierte Entität
+   **Rückwärmzahl (Schätzung)** öffnen und aktivieren.
+
+Die Anzeige wartet nach dem Start oder einem Wechsel im Anlagenzustand
+60 Sekunden auf durchgehend passende Bedingungen. Bei **Bypass Ein**,
+**MV-Abtau Ein**, möglichen Vorwärme- und Nachlaufphasen, fehlenden Messwerten
+oder einem zu kleinen Temperaturunterschied zeigt Home Assistant
+**Nicht verfügbar**. Beide Lüfter müssen laufen.
+Die zurückgewonnene Wärmeleistung und die Leistungszahl der Wärmepumpe brauchen
+separate Messungen. [Berechnung und Gültigkeitsregeln (Englisch)](DATA_POINTS.md#heat-recovery-estimate)
 
 ## Optionale Heizräume
 

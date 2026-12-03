@@ -59,6 +59,20 @@ Keep the existing integration entry.
   correct the clock immediately when fresh device time shows a difference.
   An enabled switch checks again on daylight saving transitions.
 
+### Optional heat recovery estimate
+
+For the reference P2, **Heat recovery (estimate)** uses the exhaust-side
+temperature drop across the heat exchanger. Turn on **P2 reference BDE display**
+in the integration options, then enable the sensor on the PROXON device page.
+It is disabled by default.
+
+The sensor uses the existing HESP stream. After startup or an operating
+transition, it waits for 60 seconds of valid, stable conditions. It is
+unavailable with bypass or defrost on, with unsuitable air temperatures or fan
+speeds, or when a required reading is missing. The percentage describes
+temperature recovery. Recovered thermal power and heat-pump COP require
+separate measurements. [Calculation and validation rules](docs/DATA_POINTS.md#heat-recovery-estimate)
+
 ## Airflow dashboard card
 
 Edit a dashboard and select **Add card → PROXON Airflow**. The integration

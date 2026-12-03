@@ -71,6 +71,9 @@
           "stove": "Stove"
         }
       },
+      "heat_recovery_estimate": {
+        "name": "Heat recovery (estimate)"
+      },
       "cooling_threshold": {
         "name": "Cooling threshold"
       },

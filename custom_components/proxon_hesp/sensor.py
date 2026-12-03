@@ -42,6 +42,15 @@ DESCRIPTIONS = (
         icon="mdi:monitor-dashboard",
     ),
     SensorEntityDescription(
+        key="heat_recovery_estimate",
+        translation_key="heat_recovery_estimate",
+        entity_registry_enabled_default=False,
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+        icon="mdi:percent-circle-outline",
+    ),
+    SensorEntityDescription(
         key="cooling_threshold",
         translation_key="cooling_threshold",
         entity_category=EntityCategory.DIAGNOSTIC,

@@ -71,6 +71,9 @@
           "stove": "Ofen"
         }
       },
+      "heat_recovery_estimate": {
+        "name": "Rückwärmzahl (Schätzung)"
+      },
       "cooling_threshold": {
         "name": "Kühlschwelle"
       },

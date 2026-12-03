@@ -109,7 +109,7 @@ async def test_0_8_0_registry_settings_and_default_options_survive(hass, frames)
             ] == "sensor":
                 assert state.attributes.get("unit_of_measurement") == item["unit"]
         all_entities = er.async_entries_for_config_entry(registry, entry.entry_id)
-        assert len(all_entities) == 81
+        assert len(all_entities) == 82
         new = {
             e.unique_id.removeprefix("existing-unit_"): e
             for e in all_entities
@@ -118,6 +118,7 @@ async def test_0_8_0_registry_settings_and_default_options_survive(hass, frames)
         assert set(new) == {
             "compressor_command_percent",
             "bde_operating_display",
+            "heat_recovery_estimate",
             "bde_green_led",
             "cooling_threshold",
             "heat_pump_start_threshold",
@@ -182,6 +183,7 @@ async def test_0_8_0_registry_settings_and_default_options_survive(hass, frames)
         assert new["device_date"].disabled_by is None
         for key in (
             "bde_operating_display",
+            "heat_recovery_estimate",
             "bde_green_led",
             "cooling_threshold",
             "heat_pump_continuous_run_threshold",

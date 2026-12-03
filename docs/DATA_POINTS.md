@@ -31,6 +31,7 @@ little-endian order unless stated otherwise.
 | Room temperature | 0226 / P / 4 | float32 / °C | Compatible with rounded BDE display; not a precision calibration |
 | Target temperature | 0227 / P / 4 | float32 / °C | Display comparisons; receive guard 15–30 °C is not a writable range |
 | Ten temperatures | 03B7 / C / 22 | int16 × 0.1 / °C | Positive channel mapping and negative T6 display reference; receive guard −50…150 °C; ambiguous FFFF remains unavailable; [evidence](TEMPERATURE_EVIDENCE.md) |
+| Heat recovery estimate | Derived from 03B7, 00C9, 0160, 0208 and 006C / C | Whole % | Reference P2, disabled by default. [Calculation and validation](#heat-recovery-estimate) |
 | Supply/extract fan speeds | 00C9 / C / 8 | Two float32 / rpm | Display comparisons; finite values from 0 to 10000 |
 | Compressor control output | 0120 / C / 2 | uint16 / % | Controller output corroborated on the P2 reference. 30 % can occur at 0 rpm. Disabled by default. [Evidence and migration](#compressor-control-output-0168) |
 | Compressor speed | 051C / C / 4 | float32 / rpm | Compared during heating, cooling and standstill; raw decoding retained internally |
@@ -63,6 +64,55 @@ to update. Normal freshness and disconnect rules remain in force. See
 Counter mappings are: `02D0–02D3` fan levels 1–4, `02D4` heat pump heating,
 `02D5` heat pump cooling, `02D7` controller, `02D9` preheating.
 The value `FFFFFFFF` is rejected for counters and filter days.
+
+## Heat recovery estimate
+
+`heat_recovery_estimate` is an optional temperature-based estimate for the
+reference P2 with **P2 reference BDE display** enabled. It reports a whole
+percentage with Home Assistant's measurement state class. The calculation
+runs on received HESP data.
+
+```text
+100 × (T7 − T5) / (T7 − T8)
+```
+
+T7 measures extract air, T5 measures it before the evaporator and T8 measures
+fresh air after preheating, upstream of the heat exchanger. All three
+temperatures must come from the same valid `224000 / 03B7 / 22` reply. T3
+measures fresh air before preheating and is independent of this estimate.
+The FWT Modbus project uses a related exhaust-side estimate with the fresh
+air inlet temperature. Its register map is specific to FWT. [Zimmermann
+P-series airflow diagram](https://www.zimmermann-lueftung.de/fileadmin/user_upload/downloads/ZIM_PROXON_Bedienung_PSerie-T300.pdf#page=2)
+· [Zimmermann measurement points](https://www.zimmermann-lueftung.de/fileadmin/user_upload/downloads/ZIM_PROXON_Bedienung_PSerie-T300.pdf#page=7)
+· [FWT calculation](https://github.com/bertel2020/HA-Proxon_FWT/blob/7d87924e7efa20ca4e1b19d10a5cb363ce23549f/custom_components/proxon_modbus/logic.py#L16-L29)
+
+The integration requires all of the following conditions.
+
+- T7 exceeds T8 by at least 3 K, and the calculated result falls within
+  0–100% before rounding. Out-of-range values are discarded.
+- Both fans report positive speeds from `224000 / 00C9 / 8`. The lower
+  speed is at least 70% of the higher speed. This plausibility check uses
+  rotational speeds, with no airflow measurement.
+- `224000 / 0160 / 1` reports Bypass Off and the documented valve
+  interpretation reports MV-Abtau Off. Bit 28 of `0208` and bit 8 of
+  `006C` must both be clear. These two bits serve only as exclusions for
+  the estimate. Their use establishes no broader mapping for defrost,
+  preheating or mechanical valve position.
+- The complete temperature reply, fan-speed pair and bypass state are
+  each at most 30 seconds old. The current `0208` and `006C` replies
+  are each at most 15 seconds old.
+- The fan, bypass and status conditions hold for at least 60 seconds with
+  unchanged `0208`, `006C` and bypass state. A change in one of these
+  three values, an invalid or stale operating condition, or a disconnect
+  starts a new qualification period. A missing, stale or unsuitable
+  temperature reading hides the current estimate.
+
+Archived P2 samples show why the guards matter. An open bypass can still
+yield a plausible percentage. During some heating transitions the formula
+can exceed 100%. The 60-second qualification window is a conservative
+display rule. Quantifying recovered thermal power requires measured airflow.
+Heat-pump COP requires both thermal output and electrical input. Moisture
+recovery requires humidity measurements at the exchanger.
 
 ## Compressor control output (0.16.8)
 
