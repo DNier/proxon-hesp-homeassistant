@@ -17,7 +17,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from . import ProxonConfigEntry
 from .bde_display import DISPLAY_STATES
 from .capture import STATUSES
-from .const import DOMAIN
+from .const import CONF_PROFILE, DOMAIN, PROFILE_T300
 from .event_capture import EVENT_STATUSES
 from .hesp.decoder import (
     MODES,
@@ -262,6 +262,11 @@ async def async_setup_entry(
     entry: ProxonConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
+    if entry.data.get(CONF_PROFILE) == PROFILE_T300:
+        from .t300_entities import async_setup_t300_sensors
+
+        await async_setup_t300_sensors(hass, entry, async_add_entities)
+        return
     await async_setup_rooms(hass, entry, async_add_entities, "sensor")
     async_add_entities(
         [

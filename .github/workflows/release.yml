@@ -20,6 +20,13 @@ jobs:
       - run: uv sync --locked --group dev
       - run: uv run ruff check custom_components tests tools
       - run: uv run pytest -q
+      - name: Smoke-test native HA 2026.12 Modbus
+        run: >-
+          uv run --isolated --no-project --python 3.14
+          --with 'homeassistant==2026.12.0'
+          --with 'modbus-connection[tmodbus]==4.12.8'
+          --with 'tmodbus==1.1.0' --with 'pymodbus==3.13.1'
+          python tools/check_t300_native.py
       - name: Publish matching version
         env:
           GH_TOKEN: ${{ github.token }}

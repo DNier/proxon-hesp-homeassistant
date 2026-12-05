@@ -1,0 +1,91 @@
+"""Entry-scoped, read-only T300 setup using Home Assistant's shared Modbus API."""
+
+import ipaddress
+import re
+
+from homeassistant.components.modbus import async_get_temporary_unit, async_get_unit
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import CONF_HOST, CONF_PORT, Platform
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.update_coordinator import UpdateFailed
+from modbus_connection import ModbusError, ModbusSerialParams
+
+from .const import CONF_UNIT_ID, DEFAULT_T300_UNIT_ID
+from .hesp.transport import NoSupportedData
+from .t300 import T300Coordinator
+
+PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR]
+
+
+def connection_params(host: str, port: int) -> ModbusSerialParams:
+    """Use the already configured serial server; never configure its UART."""
+    if ":" in host:
+        host = f"[{ipaddress.IPv6Address(host.strip('[]'))}]"
+    elif not re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?", host):
+        raise ValueError("Invalid gateway hostname")
+    return ModbusSerialParams(
+        device=f"socket://{host}:{port}",
+        framer="rtu",
+        baudrate=19200,
+        bytesize=8,
+        parity="E",
+        stopbits=1,
+    )
+
+
+def configure_unit(unit) -> None:
+    """Bound reads and leave space between single-register messages."""
+    unit.require_timeout(2.0)
+    unit.set_message_spacing(0.1)
+
+
+async def async_probe_t300(
+    hass: HomeAssistant, host: str, port: int, unit_id: int
+) -> None:
+    """Check only the selected T300 profile, never scan a network or bus."""
+    try:
+        params = connection_params(host, port)
+        async with async_get_temporary_unit(hass, params, unit_id) as unit:
+            configure_unit(unit)
+            software = await unit.read_input_registers(81, 1)
+            bottom = await unit.read_input_registers(13, 1)
+            middle = await unit.read_input_registers(14, 1)
+    except ModbusError as err:
+        raise OSError("T300 Modbus read failed") from err
+    except ValueError as err:
+        raise NoSupportedData("Invalid T300 gateway endpoint") from err
+    if software != [38] or any(
+        len(words) != 1 or type(words[0]) is not int or not 500 <= words[0] <= 1800
+        for words in (bottom, middle)
+    ):
+        raise NoSupportedData("No supported T300 V3.8 read response")
+
+
+async def async_setup_t300_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Register a separate device with only sensor and binary-sensor platforms."""
+    try:
+        unit = async_get_unit(
+            hass,
+            entry,
+            connection_params(entry.data[CONF_HOST], entry.data[CONF_PORT]),
+            entry.data.get(CONF_UNIT_ID, DEFAULT_T300_UNIT_ID),
+        )
+        configure_unit(unit)
+    except ValueError as err:
+        raise UpdateFailed("Invalid T300 connection configuration") from err
+    coordinator = T300Coordinator(hass, entry, unit)
+    await coordinator.async_config_entry_first_refresh()
+    entry.runtime_data = coordinator
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    entry.async_on_unload(entry.add_update_listener(async_update_t300_entry))
+    return True
+
+
+async def async_update_t300_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Reload only this T300 entry when its endpoint or unit is reconfigured."""
+    await hass.config_entries.async_reload(entry.entry_id)
+
+
+async def async_unload_t300_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """The shared API releases its unit automatically on successful entry unload."""
+    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)

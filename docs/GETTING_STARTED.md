@@ -7,11 +7,16 @@ und ein transparentes RS485-zu-TCP-Gateway. Die Integration nutzt eine bestehend
 Verbindung für Messwerte und Aufnahmen. Die Anlagensteuerung und vorhandene
 Thermostate bleiben für den Betrieb zuständig.
 
-Die Integration sendet nur zur optionalen Korrektur der Gerätezeit. Dafür gibt es
+Das HESP-Profil sendet nur zur optionalen Korrektur der Gerätezeit. Dafür gibt es
 die Schaltfläche **Gerätezeit abgleichen** und den standardmäßig ausgeschalteten
 Schalter **Sommer-/Winterzeit automatisch abgleichen**. Beim Einschalten kann
 der Schalter die frisch empfangene Gerätezeit sofort korrigieren. Einrichtung,
-Wiederverbindung und Diagnoseaufnahmen arbeiten rein lesend.
+Wiederverbindung und Diagnoseaufnahmen warten auf vorhandene HESP-Telegramme.
+
+Eine separat angeschlossene **T300 mit Softwarekennung `0038`** kann als
+weiterer Integrationseintrag mit eigenem Gerät hinzukommen. Das ausdrücklich
+gewählte T300-Profil liest Modbus-Register im 30-Sekunden-Intervall.
+[T300 einrichten](T300.md)
 
 ## Versionsstand
 
@@ -21,7 +26,10 @@ Migrationsschritte je Version.
 
 ## Voraussetzungen und Kompatibilität
 
-- **Home Assistant ab 2026.9.**
+**Home Assistant ab 2026.12.0** für Version 0.17.0.
+
+Für das HESP-Profil:
+
 - **PROXON P2** mit LT-ZIM V1.6, PTC 4× V1.2 und BDE Comfort als bestätigte
   Referenz. Für die **FWT 2-L** mit LT-ZIM V1.3 und BDE Comfort V03.7.9B00
   ist ein lesender Teilumfang geprüft. Angaben zu bestätigten Funktionen und
@@ -42,7 +50,17 @@ Die Integration nutzt HESP unabhängig von Zimmermann und benötigt kein
 Modbus-Modul, MQTT oder Cloud-Konto. Informationen zur genannten P-Serie und zum
 Verhalten nach einem Stromausfall stehen unter [Herstellerangaben](MANUFACTURER_INFORMATION.md).
 
+Für T300 einen separaten RS485-Anschluss und ein eigenes Gateway mit
+**19200 Baud, 8E1** im transparenten RTU-über-TCP-Betrieb verwenden. Das
+T300-Profil `t300_v38_modbus` und die bestätigte Modbus-Adresse angeben;
+der Standardwert ist **20**. Die Einrichtung prüft bekannte Register am
+angegebenen Gateway. Eine Netzwerk- oder Adresssuche findet nicht statt.
+[Voraussetzungen und unterstützte Entitäten](T300.md)
+
 ## Funktionen und Grenzen
+
+Die folgende Übersicht beschreibt das HESP-Profil. Der
+[T300-Umfang](T300.md) steht in einer eigenen Anleitung.
 
 | Funktion | Verfügbarer Umfang |
 |---|---|
@@ -72,18 +90,25 @@ Ventilpositionen und PTC-Aktivität sind eigene Messungen erforderlich. Die
 [![Repository in HACS öffnen](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=DNier&repository=proxon-hesp-homeassistant&category=integration)
 
 1. Das Gateway mit dem unterstützten Busabschnitt verbinden und als
-   transparenten TCP-Server einstellen. Einen vorhandenen Modbus-Modus
-   ausschalten. Andere Aufnahmeprogramme, die mit dem Gateway verbunden sind,
-   vor der Einrichtung schließen.
+   transparenten TCP-Server einstellen: **8N1 für HESP**, **8E1 für T300**,
+   jeweils bei **19200 Baud**. Keine Modbus-TCP-Umsetzung im Gateway verwenden.
+   Andere Programme, die mit diesem Gateway verbunden sind, vor der
+   Einrichtung schließen.
 2. In HACS [dieses Repository](https://github.com/DNier/proxon-hesp-homeassistant)
    als benutzerdefiniertes Repository der Kategorie **Integration** hinzufügen.
 3. **PROXON HESP** herunterladen und Home Assistant neu starten.
 4. **Einstellungen → Geräte & Dienste → Integration hinzufügen → PROXON HESP**
    öffnen. Gateway-Adresse, TCP-Port (Standard `4196`), Name und Anlagenprofil
-   angeben.
+   angeben. Für T300 das T300-Profil und die bestätigte Modbus-Adresse wählen
+   und einen weiteren Eintrag anlegen. Den HESP-Eintrag behalten.
 
-Der Verbindungstest wartet bis zu 20 Sekunden auf gültige, unterstützte
-Telegramme. Bei manueller Installation den Ordner `custom_components/proxon_hesp`
+Beim HESP-Profil wartet der Verbindungstest bis zu 20 Sekunden auf gültige,
+unterstützte Telegramme. T300 prüft durch gezielte Leseabfragen Softwarekennung
+und beide Tanktemperaturregister; anschließend werden **17 Entitäten** angelegt,
+davon **9 aktiviert und 8 Diagnosen standardmäßig deaktiviert**. T300 stellt
+keine Schreibaktionen oder Stellglieder bereit.
+
+Bei manueller Installation den Ordner `custom_components/proxon_hesp`
 aus dem Release in den Ordner `custom_components` der HA-Konfiguration kopieren.
 Danach Home Assistant neu starten und die Integration wie oben hinzufügen.
 
@@ -124,6 +149,7 @@ Name kannst du über **Neu konfigurieren** ändern.
 
 | Ausgangsversion | Was du beim Update beachten musst |
 |---|---|
+| Vor 0.17.0 | Home Assistant zuerst auf mindestens 2026.12.0 aktualisieren. Der bestehende HESP-Eintrag bleibt erhalten. T300 bei Bedarf als weiteren Eintrag einrichten. |
 | Vor 0.16.11 | Die konfigurierten Wärmepumpen-Schwellen ersetzen `raw_0115` und `raw_011c`. Passe Verweise und Vergleiche in Dashboards und Automationen an die neuen Entitäten mit K bzw. °C an. [Details (Englisch)](SERVICE_SETTINGS_EVIDENCE.md#configured-heat-pump-thresholds) |
 | Vor 0.16.8 | Die optionale **Verdichter-Stellgröße** ersetzt `raw_0120`. Passe eigene Verweise und Vergleiche an die neue Entität und ihren numerischen Prozentwert an. [Details (Englisch)](DATA_POINTS.md#compressor-control-output-0168) |
 | Vor 0.15.0 | Sieben Rohanzeigen werden durch verständlich benannte Sensoren ersetzt. Prüfe Dashboards, Automationen und Vorlagen auf Verweise zu entfernten IDs. Die neue Prozentanzeige hat eine eigene Zeitreihe. [Ersatzsensoren und Aktivierung (Englisch)](DATA_POINTS.md#readable-telemetry-and-entity-migration-0150) |
@@ -137,7 +163,7 @@ Name kannst du über **Neu konfigurieren** ändern.
 - Wenn einzelne Werte fehlen, prüfe Hardwareprofil, Ausstattung und den Empfang
   der betroffenen Werte. Die optionale Entität **Gateway-Verbindung** zeigt
   den Zustand der TCP-Verbindung an.
-- Für einen Mitschnitt wähle auf der Geräteseite **Aufnahme starten** und später
+- Für einen HESP-Mitschnitt wähle auf der Geräteseite **Aufnahme starten** und später
   **Mitschnitt stoppen**. Im Menü des Integrationseintrags kannst du die
   [Diagnosedaten](DIAGNOSTICS.md) herunterladen. Halte Originalexporte privat und
   teile bei Bedarf einen kurzen, bereinigten Auszug über das
@@ -146,6 +172,7 @@ Name kannst du über **Neu konfigurieren** ändern.
 ## Dokumentation
 
 - [Hardware und Kompatibilität](COMPATIBILITY.md)
+- [T300 als eigenes Gerät](T300.md)
 - [Heizräume](ROOMS.md)
 - [Gerätezeit abgleichen](CLOCK_SYNC.md)
 - [Diagnose und Aufnahmen](DIAGNOSTICS.md)

@@ -3,35 +3,38 @@
     "step": {
       "user": {
         "title": "Set up PROXON HESP",
-        "description": "Independent community project for PROXON systems. Not an official integration of Zimmermann Lüftungs- und Wärmesysteme GmbH & Co. KG.\n\nReceive-only connection test (up to 20 seconds) using the observed HESP profile. See the compatibility guide in the project documentation for tested hardware combinations and limits. Stop other TCP clients before testing.",
+        "description": "HESP only receives. The explicitly selected T300 profile reads known Modbus registers. Configure the T300 gateway for transparent RTU over TCP, 19200 baud, 8E1 first. Do not run other clients on the same gateway. Use a new entry to change device type.",
         "data": {
           "host": "Host",
           "port": "Port",
           "name": "Name",
-          "profile": "Installation profile"
+          "profile": "Installation profile",
+          "unit_id": "Modbus unit ID (T300 only)"
         },
         "data_description": {
-          "profile": "Observed HESP profile, not automatic model detection. Check the documented hardware compatibility before selecting."
+          "profile": "Select HESP or a separately connected T300 with software 0038; this does not scan the network."
         }
       },
       "reconfigure": {
         "title": "Set up PROXON HESP",
-        "description": "Independent community project for PROXON systems. Not an official integration of Zimmermann Lüftungs- und Wärmesysteme GmbH & Co. KG.\n\nReceive-only connection test (up to 20 seconds) using the observed HESP profile. See the compatibility guide in the project documentation for tested hardware combinations and limits. Stop other TCP clients before testing.",
+        "description": "HESP only receives. The explicitly selected T300 profile reads known Modbus registers. Configure the T300 gateway for transparent RTU over TCP, 19200 baud, 8E1 first. Do not run other clients on the same gateway. Use a new entry to change device type.",
         "data": {
           "host": "Host",
           "port": "Port",
           "name": "Name",
-          "profile": "Installation profile"
+          "profile": "Installation profile",
+          "unit_id": "Modbus unit ID (T300 only)"
         },
         "data_description": {
-          "profile": "Observed HESP profile, not automatic model detection. Check the documented hardware compatibility before selecting."
+          "profile": "Select HESP or a separately connected T300 with software 0038; this does not scan the network."
         }
       }
     },
     "error": {
       "cannot_connect": "Cannot connect.",
-      "no_supported_data": "TCP reachable, but no supported checksum-verified HESP data received.",
-      "invalid_input": "Host and name must not be empty."
+      "no_supported_data": "No supported HESP data or T300 V3.8 read responses received.",
+      "invalid_input": "Host and name must not be empty.",
+      "profile_change_not_supported": "Add a new integration entry for a different device type."
     },
     "abort": {
       "already_configured": "Already configured.",
@@ -312,6 +315,33 @@
       },
       "fan_extract_control_percent": {
         "name": "Extract fan control"
+      },
+      "t300_tank_bottom": {
+        "name": "Tank bottom temperature"
+      },
+      "t300_tank_middle": {
+        "name": "Tank middle temperature"
+      },
+      "t300_target_temperature": {
+        "name": "Target temperature"
+      },
+      "t300_temp_before_evaporator": {
+        "name": "Temperature before evaporator"
+      },
+      "t300_temp_evaporator": {
+        "name": "Evaporator temperature"
+      },
+      "t300_temp_compressor": {
+        "name": "Compressor temperature"
+      },
+      "t300_temp_suction": {
+        "name": "Suction temperature"
+      },
+      "t300_fan_percent": {
+        "name": "Reported fan output"
+      },
+      "t300_software": {
+        "name": "Software version"
       }
     },
     "button": {
@@ -375,6 +405,30 @@
       },
       "bde_green_led": {
         "name": "Upper green BDE LED"
+      },
+      "t300_compressor_relay": {
+        "name": "Compressor relay"
+      },
+      "t300_heat_rod_relay": {
+        "name": "Heat rod relay"
+      },
+      "t300_fan_relay": {
+        "name": "Fan relay"
+      },
+      "t300_defrost_relay": {
+        "name": "Defrost relay"
+      },
+      "t300_operation_enabled": {
+        "name": "Operation enabled"
+      },
+      "t300_boost_configured": {
+        "name": "BOOST configured"
+      },
+      "t300_auxiliary_pump_relay": {
+        "name": "Auxiliary pump relay"
+      },
+      "t300_modbus_write_enabled": {
+        "name": "Modbus write permission"
       }
     }
   },
@@ -393,6 +447,10 @@
           "event_capture_enabled": "Buffers up to 180 seconds before and after a compressor start/stop or a change of experimental status bit 28 (0x0208). Automatically keeps the four latest recordings, replacing older ones. Memory only; restart discards them.",
           "p2_reference_display": "Enable for PROXON P2 with LT-ZIM V1.6 and BDE Comfort. Sets the device model to PROXON P2 (HESP) and enables the upper green LED interpretation, the verified Comfort cooling label and one Eco Winter fan-level context."
         }
+      },
+      "t300": {
+        "title": "T300 – read only",
+        "description": "Known registers are read every 30 seconds. Connection failures make values unavailable. There are no write functions. Change host, port or unit ID through Reconfigure."
       }
     },
     "error": {
@@ -517,6 +575,9 @@
     },
     "event_capture_event_limit": {
       "message": "The current capture already contains 32 events. Save it and wait for completion before triggering another capture."
+    },
+    "hesp_entry_required": {
+      "message": "This diagnostic action is only available for HESP entries."
     }
   }
 }

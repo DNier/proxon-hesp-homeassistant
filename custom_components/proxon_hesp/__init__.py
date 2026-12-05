@@ -24,6 +24,7 @@ from .const import (
     DOMAIN,
     P2_DEVICE_MODEL,
     PROFILE,
+    PROFILE_T300,
 )
 from .coordinator import ProxonRuntime
 from .rooms import CONF_ROOMS, ROOM_SUBENTRY, configured_rooms, sync_room_devices
@@ -73,6 +74,10 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ProxonConfigEntry) -> bool:
+    if entry.data.get(CONF_PROFILE) == PROFILE_T300:
+        from .t300_connection import async_setup_t300_entry
+
+        return await async_setup_t300_entry(hass, entry)
     if entry.data.get(CONF_PROFILE) != PROFILE:
         return False
     integration = await async_get_integration(hass, DOMAIN)
@@ -133,6 +138,10 @@ async def async_update_entry(hass: HomeAssistant, entry: ProxonConfigEntry) -> N
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ProxonConfigEntry) -> bool:
+    if entry.data.get(CONF_PROFILE) == PROFILE_T300:
+        from .t300_connection import async_unload_t300_entry
+
+        return await async_unload_t300_entry(hass, entry)
     if unloaded := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         await entry.runtime_data.stop()
     return unloaded
