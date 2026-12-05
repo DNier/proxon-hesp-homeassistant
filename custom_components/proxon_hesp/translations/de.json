@@ -364,6 +364,9 @@
     "switch": {
       "auto_clock_sync": {
         "name": "Sommer-/Winterzeit automatisch abgleichen"
+      },
+      "t300_legionella_config": {
+        "name": "Legionellenfunktion"
       }
     },
     "binary_sensor": {
@@ -429,6 +432,16 @@
       },
       "t300_modbus_write_enabled": {
         "name": "Modbus-Schreibfreigabe"
+      }
+    },
+    "number": {
+      "t300_target_temperature": {
+        "name": "Warmwasser-Solltemperatur"
+      }
+    },
+    "datetime": {
+      "t300_device_datetime": {
+        "name": "Gerätedatum und Uhrzeit"
       }
     }
   },
@@ -546,6 +559,60 @@
           "description": "Lokalen Diagnoseauslöser beschreiben. Maximal 64 Zeichen; keine persönlichen Daten, Zeilenumbrüche oder Steuerzeichen."
         }
       }
+    },
+    "start_t300_acquisition": {
+      "name": "T300-Lesediagnose starten",
+      "description": "Begrenzte Registerquittungen im vorhandenen T300-Zugang erfassen und als Journal speichern. Es werden ausschließlich Lesefunktionen verwendet.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Integrationseintrag",
+          "description": "Den separaten T300-Eintrag auswählen."
+        },
+        "duration_seconds": {
+          "name": "Dauer (Sekunden)",
+          "description": "60 bis 172800 Sekunden; die Erfassung endet auch bei Erreichen der Datenlimits."
+        },
+        "candidates": {
+          "name": "Zusätzliche Registerkandidaten",
+          "description": "Nur ausgewählte, benannte Kandidaten werden zusätzlich lesend abgefragt. Ohne Auswahl werden die bestehenden 17 Abfragen protokolliert."
+        },
+        "replace": {
+          "name": "Neue Erfassung beginnen",
+          "description": "Eine beendete Erfassung im Arbeitsspeicher ersetzen. Das zuvor gespeicherte Journal bleibt erhalten."
+        }
+      }
+    },
+    "stop_t300_acquisition": {
+      "name": "T300-Lesediagnose beenden",
+      "description": "Die Erfassung beenden und vorhandene Quittungen erhalten.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Integrationseintrag",
+          "description": "Den separaten T300-Eintrag auswählen."
+        }
+      }
+    },
+    "read_t300_acquisition": {
+      "name": "T300-Lesediagnose exportieren",
+      "description": "Eine begrenzte Seite bereits erfasster Registerquittungen exportieren.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Integrationseintrag",
+          "description": "Den separaten T300-Eintrag auswählen."
+        },
+        "capture_id": {
+          "name": "Erfassungskennung",
+          "description": "Verhindert, dass eine andere Erfassung mit einem alten Lesecursor verwechselt wird."
+        },
+        "after_sequence": {
+          "name": "Nach Sequenznummer",
+          "description": "Nur neuere Quittungen lesen. Der Export liefert den nächsten Cursor."
+        },
+        "limit": {
+          "name": "Seitengröße",
+          "description": "Höchstens 1000 Quittungen pro Antwort."
+        }
+      }
     }
   },
   "exceptions": {
@@ -578,6 +645,36 @@
     },
     "hesp_entry_required": {
       "message": "Diese Diagnoseaktion ist nur für HESP-Einträge verfügbar."
+    },
+    "t300_entry_required": {
+      "message": "Ein separater T300-Eintrag ist erforderlich."
+    },
+    "t300_no_recent_data": {
+      "message": "Für den Start ist eine erfolgreiche T300-Aktualisierung erforderlich."
+    },
+    "t300_acquisition_conflict": {
+      "message": "Eine laufende Erfassung kann nicht ersetzt werden. Für eine neue Erfassung nach dem Ende die Option zum Ersetzen auswählen; frühere Journaldateien bleiben erhalten."
+    },
+    "t300_journal_failed": {
+      "message": "Das Diagnosejournal konnte nicht angelegt werden. Die Erfassung wurde beendet."
+    },
+    "t300_capture_mismatch": {
+      "message": "Die Erfassungskennung stimmt nicht mit der aktuellen Erfassung überein."
+    },
+    "t300_invalid_cursor": {
+      "message": "Der Exportcursor ist für diese Erfassung ungültig."
+    },
+    "t300_control_unavailable": {
+      "message": "Diese Funktion ist derzeit nicht verfügbar. Prüfe die Verbindung und Freigaben."
+    },
+    "t300_invalid_control_value": {
+      "message": "Wähle einen zulässigen Wert für diese Funktion."
+    },
+    "t300_control_failed": {
+      "message": "Die Änderung konnte nicht abgeschlossen werden. Prüfe den Zustand am Gerät."
+    },
+    "t300_control_outcome_unconfirmed": {
+      "message": "Die Änderung konnte nicht bestätigt werden. Weitere Änderungen sind gesperrt. Prüfe den Zustand am Gerät vor einem ausdrücklichen Leseabgleich."
     }
   }
 }

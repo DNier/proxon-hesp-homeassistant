@@ -364,6 +364,9 @@
     "switch": {
       "auto_clock_sync": {
         "name": "Automatically adjust for daylight saving time"
+      },
+      "t300_legionella_config": {
+        "name": "Legionella function"
       }
     },
     "binary_sensor": {
@@ -429,6 +432,16 @@
       },
       "t300_modbus_write_enabled": {
         "name": "Modbus write permission"
+      }
+    },
+    "number": {
+      "t300_target_temperature": {
+        "name": "Water target temperature"
+      }
+    },
+    "datetime": {
+      "t300_device_datetime": {
+        "name": "Device date and time"
       }
     }
   },
@@ -546,6 +559,60 @@
           "description": "Describe the local diagnostic trigger. Up to 64 characters; no personal data, line breaks or control characters."
         }
       }
+    },
+    "start_t300_acquisition": {
+      "name": "Start T300 read acquisition",
+      "description": "Record bounded register receipts through the existing T300 owner and save an append-only journal. Uses read functions only.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Integration entry",
+          "description": "Select the separate T300 entry."
+        },
+        "duration_seconds": {
+          "name": "Duration (seconds)",
+          "description": "60 to 172800 seconds; acquisition also stops at its data limits."
+        },
+        "candidates": {
+          "name": "Additional register candidates",
+          "description": "Only selected named candidates add read requests. Without a selection, receipts cover the existing 17 reads."
+        },
+        "replace": {
+          "name": "Replace retained session view",
+          "description": "Replace a completed in-memory session. Its saved journal is preserved."
+        }
+      }
+    },
+    "stop_t300_acquisition": {
+      "name": "Stop T300 read acquisition",
+      "description": "Stop acquisition and preserve its receipts.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Integration entry",
+          "description": "Select the separate T300 entry."
+        }
+      }
+    },
+    "read_t300_acquisition": {
+      "name": "Read T300 acquisition page",
+      "description": "Export a bounded page of already recorded register receipts.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Integration entry",
+          "description": "Select the separate T300 entry."
+        },
+        "capture_id": {
+          "name": "Capture ID",
+          "description": "Reject a different capture instead of using an old cursor."
+        },
+        "after_sequence": {
+          "name": "After sequence",
+          "description": "Read only newer receipts. The export returns the next cursor."
+        },
+        "limit": {
+          "name": "Page size",
+          "description": "At most 1000 receipts per response."
+        }
+      }
     }
   },
   "exceptions": {
@@ -578,6 +645,36 @@
     },
     "hesp_entry_required": {
       "message": "This diagnostic action is only available for HESP entries."
+    },
+    "t300_entry_required": {
+      "message": "A separate T300 entry is required."
+    },
+    "t300_no_recent_data": {
+      "message": "A successful T300 update is required before starting acquisition."
+    },
+    "t300_acquisition_conflict": {
+      "message": "An active capture cannot be replaced. After it ends, opt in to replacing its retained memory view; previous journals remain saved."
+    },
+    "t300_journal_failed": {
+      "message": "The diagnostic journal could not be created. Acquisition was stopped."
+    },
+    "t300_capture_mismatch": {
+      "message": "The capture ID does not match the current acquisition."
+    },
+    "t300_invalid_cursor": {
+      "message": "The export cursor is invalid for this acquisition."
+    },
+    "t300_control_unavailable": {
+      "message": "This control is currently unavailable. Check the connection and permissions."
+    },
+    "t300_invalid_control_value": {
+      "message": "Choose a supported value for this control."
+    },
+    "t300_control_failed": {
+      "message": "The change could not be completed. Check the device state."
+    },
+    "t300_control_outcome_unconfirmed": {
+      "message": "The change could not be confirmed. Further changes are blocked. Check the device before explicitly reconciling its current state."
     }
   }
 }

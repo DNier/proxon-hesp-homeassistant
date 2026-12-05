@@ -3,6 +3,33 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.17.1 – Begrenzte T300-Registerdiagnose
+
+- Eine manuell gestartete T300-Lesediagnose protokolliert die vorhandenen
+  Registerabfragen mit Rohwörtern, Fehlern, Poll-/Sequenznummern und UTC-/Monotonzeit.
+  Ausgewählte, dokumentierte Registerkandidaten lassen sich über denselben
+  HA-Verbindungsbesitzer ergänzen. Standardmäßig ist die Erfassung aus.
+- Neue Diagnoseaktionen starten, beenden und exportieren die Erfassung. Sie ist
+  auf 48 Stunden, 100000 Quittungen und 64 MiB JSON-Quittungen begrenzt. Ein
+  fortlaufend gespeichertes Journal erhält die Daten auch nach dem Ende einer
+  Erfassung oder einem HA-Neustart. Die Journaldateien werden nicht automatisch
+  gelöscht; zusätzliche Python-/Exportkopien benötigen weiteren Arbeitsspeicher.
+- Das Registerinventar unterscheidet den direkten T300-Zugang von GLT-/FWT-Tabellen
+  und dokumentiert offene Zuordnungen. Kandidaten bleiben Diagnosedaten; die
+  bestehenden 17 Entitäten behalten ihre Kennungen und Abfragen. Es gibt weiterhin
+  ausschließlich T300-Lesefunktionen, keine Stellglieder oder Schreibaktionen.
+- Ein Offline-Werkzeug prüft gespeicherte T300-Journale auf Vollständigkeit,
+  Zeitbrüche und Datenlücken und grenzt gemeldete Kompressorläufe ein. Es arbeitet
+  ohne Verbindung zur Anlage. Kompressorläufe gelten dabei nicht automatisch
+  als vollständige Warmwasser-Ladezyklen.
+- Vorbereitende Bausteine für spätere T300-Bedienelemente sind enthalten. Sie
+  sind nicht mit der Einrichtung oder Aktionen verbunden und schalten keine
+  Schreibfunktionen frei. Dafür bleibt die gesonderte Geräteabnahme erforderlich.
+
+**Home Assistant ab 2026.12.0 ist erforderlich.** Benötigte flüchtige Mitschnitte
+vor dem Marketplace-Update exportieren und Home Assistant anschließend neu starten.
+[T300-Registerdiagnose](docs/T300.md#begrenzte-registerdiagnose)
+
 ## 0.17.0 – T300 als eigenes Warmwassergerät
 
 - Das neue Profil **T300 V3.8 (Modbus, lesend)** richtet eine separat

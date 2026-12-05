@@ -1,0 +1,466 @@
+"""Prepared exclusive T300 owner using only public tmodbus APIs.
+
+Not wired into HA setup. A future handover must close the former owner before
+starting this port. The local reservation prevents duplicate instances for the
+same configured endpoint; it cannot detect other masters or address aliases.
+Errors/cancellation close the connection. Only explicit reconnect may reopen it;
+neither reconnect nor this port clears an application's pending-write guard.
+"""
+
+import asyncio
+import copy
+import hashlib
+import inspect
+import ipaddress
+import math
+import re
+import weakref
+from collections.abc import Callable
+from dataclasses import dataclass
+from importlib import metadata
+from pathlib import Path
+
+from modbus_connection import ModbusError, ModbusTimeoutError
+from serialx import Parity, StopBits
+from tenacity import AsyncRetrying, retry_never, stop_after_attempt, wait_none
+from tmodbus import (
+    AsyncModbusClient,
+    AsyncRtuTransport,
+    AsyncSmartTransport,
+    create_async_rtu_client,
+)
+from tmodbus.exceptions import (
+    InvalidResponseError,
+    ModbusConnectionError,
+    ModbusResponseError,
+)
+from tmodbus.pdu import WriteSingleRegisterPDU
+
+REQUIRED_VERSIONS = {"tmodbus": "1.1.0", "modbus-connection": "4.12.8"}
+_OWNERS: dict[tuple[str, int], weakref.ReferenceType] = {}
+
+
+class StrictPortError(ModbusError):
+    """Safe transport classification without exception text or response bytes."""
+
+    def __init__(self, error_code: str, modbus_exception_code: int | None = None):
+        self.error_code = error_code
+        self.modbus_exception_code = modbus_exception_code
+        super().__init__(error_code)
+
+
+class StrictPortTimeoutError(ModbusTimeoutError):
+    """A timeout is an unconfirmed outcome, not a reason to repeat a write."""
+
+    error_code = "timeout"
+    modbus_exception_code = None
+
+    def __init__(self):
+        super().__init__(self.error_code)
+
+
+def _integer(value, minimum, maximum, name):
+    if type(value) is not int or not minimum <= value <= maximum:
+        raise ValueError(f"invalid_{name}")
+    return value
+
+
+@dataclass(frozen=True, slots=True)
+class StrictPortConfig:
+    host: str
+    port: int
+    unit_id: int
+    timeout_seconds: float = 2.0
+    message_spacing_seconds: float = 0.1
+
+    def __post_init__(self):
+        if not isinstance(self.host, str) or not self.host or len(self.host) > 253:
+            raise ValueError("invalid_host")
+        host = self.host
+        try:
+            host = str(ipaddress.ip_address(host.strip("[]")))
+        except ValueError:
+            if not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?", host):
+                raise ValueError("invalid_host") from None
+            host = host.lower()
+        _integer(self.port, 1, 65535, "port")
+        _integer(self.unit_id, 1, 247, "unit_id")
+        for value, minimum, maximum, name in (
+            (self.timeout_seconds, 0.01, 30, "timeout"),
+            (self.message_spacing_seconds, 0, 1, "message_spacing"),
+        ):
+            if (
+                type(value) not in (int, float)
+                or not minimum <= value <= maximum
+                or not math.isfinite(value)
+            ):
+                raise ValueError(f"invalid_{name}")
+        object.__setattr__(self, "host", host)
+
+    @property
+    def device(self) -> str:
+        host = f"[{self.host}]" if ":" in self.host else self.host
+        return f"socket://{host}:{self.port}"
+
+
+def _require_versions(versions):
+    if versions != REQUIRED_VERSIONS:
+        raise StrictPortError("unsupported_runtime_version")
+
+
+def _runtime_proof():
+    versions = {}
+    for package in REQUIRED_VERSIONS:
+        try:
+            versions[package] = metadata.version(package)
+        except metadata.PackageNotFoundError:
+            raise StrictPortError("unsupported_runtime_version") from None
+    _require_versions(versions)
+    required = {
+        "unit_id",
+        "timeout",
+        "auto_reconnect",
+        "response_retry_strategy",
+        "retry_on_device_busy",
+        "retry_on_device_failure",
+        "on_connection_lost",
+    }
+    if not required <= inspect.signature(create_async_rtu_client).parameters.keys():
+        raise StrictPortError("unsupported_factory_api")
+    for method in (
+        "connect",
+        "disconnect",
+        "read_input_registers",
+        "read_holding_registers",
+        "write_single_register",
+    ):
+        if not inspect.iscoroutinefunction(getattr(AsyncModbusClient, method, None)):
+            raise StrictPortError("unsupported_client_api")
+    if not isinstance(
+        inspect.getattr_static(AsyncModbusClient, "connected", None), property
+    ):
+        raise StrictPortError("unsupported_client_api")
+    sources = {}
+    for owner in (
+        create_async_rtu_client,
+        AsyncModbusClient,
+        AsyncSmartTransport,
+        AsyncRtuTransport,
+        WriteSingleRegisterPDU,
+    ):
+        name = f"{owner.__module__}.{owner.__name__}"
+        sources[name] = hashlib.sha256(
+            Path(inspect.getfile(owner)).read_bytes()
+        ).hexdigest()
+    return {
+        "versions": versions,
+        "supporting_versions": {
+            name: metadata.version(name) for name in ("serialx", "tenacity")
+        },
+        "source_sha256": sources,
+        "response_attempt_limit": 1,
+        "retry_on_device_busy": False,
+        "retry_on_device_failure": False,
+        "auto_reconnect": False,
+        "serial": {"baudrate": 19200, "bytesize": 8, "parity": "E", "stopbits": 1},
+    }
+
+
+async def _settle(task):
+    """Finish owned cleanup before propagating even repeated cancellation."""
+    cancelled = False
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            cancelled = True
+    try:
+        result = task.result()
+    except Exception:
+        if cancelled:
+            raise asyncio.CancelledError from None
+        raise
+    return result, cancelled
+
+
+def _mapped(error):
+    if isinstance(error, TimeoutError):
+        return StrictPortTimeoutError()
+    if isinstance(error, ModbusResponseError):
+        code = error.error_code
+        return StrictPortError("device_busy" if code == 6 else "device_exception", code)
+    if isinstance(error, InvalidResponseError):
+        return StrictPortError("invalid_response")
+    if isinstance(error, (ModbusConnectionError, OSError)):
+        return StrictPortError("connection_error")
+    return StrictPortError("backend_error")
+
+
+class T300StrictPort:
+    """One exclusive connection; reads and FC06 share the same operation lock."""
+
+    def __init__(
+        self,
+        config: StrictPortConfig,
+        *,
+        on_state_change: Callable[[str], None] | None = None,
+    ):
+        if type(config) is not StrictPortConfig:
+            raise ValueError("invalid_strict_port_config")
+        if on_state_change is not None and not callable(on_state_change):
+            raise ValueError("invalid_state_callback")
+        self._config = config
+        self._proof = _runtime_proof()
+        self._runtime_ok = True
+        self._state = "new"
+        self._closing = False
+        self._client = None
+        self._lock = asyncio.Lock()
+        self._lifecycle_lock = asyncio.Lock()
+        self._close_revision = 0
+        self._close_task = None
+        self._on_state_change = on_state_change
+        self.callback_failed = False
+        self.cleanup_failed = False
+        self.generation = 0
+
+    @property
+    def config(self) -> StrictPortConfig:
+        return self._config
+
+    @property
+    def single_frame_writes_verified(self) -> bool:
+        return self._runtime_ok
+
+    @property
+    def state(self) -> str:
+        return self._state
+
+    @property
+    def connected(self) -> bool:
+        return (
+            self._state == "open"
+            and not self._closing
+            and self._client is not None
+            and self._client.connected
+        )
+
+    @property
+    def runtime_proof(self) -> dict:
+        return copy.deepcopy(self._proof)
+
+    def _state_changed(self, state):
+        if state == self._state:
+            return
+        self._state = state
+        if self._on_state_change is not None:
+            try:
+                self._on_state_change(state)
+            except Exception:
+                self.callback_failed = True
+
+    def _connection_lost(self, _error):
+        if not self._closing and self._state in {"opening", "open"}:
+            self._state_changed("failed")
+
+    def _claim(self):
+        key = (self.config.host, self.config.port)
+        owner = _OWNERS.get(key)
+        if owner is not None and owner() is not None and owner() is not self:
+            raise StrictPortError("endpoint_already_owned")
+        _OWNERS[key] = weakref.ref(self)
+
+    def _release(self):
+        key = (self.config.host, self.config.port)
+        owner = _OWNERS.get(key)
+        if owner is not None and owner() is self:
+            del _OWNERS[key]
+
+    async def _disconnect_locked(self):
+        if self._client is not None:
+            await self._client.disconnect()
+            if self._client.connected:
+                raise StrictPortError("disconnect_incomplete")
+            self._client = None
+
+    async def _invalidate_locked(self):
+        self._state_changed("failed")
+        try:
+            _, cancelled = await _settle(asyncio.create_task(self._disconnect_locked()))
+            return cancelled
+        except Exception:
+            self.cleanup_failed = True
+            return False
+
+    async def _open_locked(self):
+        self._runtime_ok = False
+        self._proof = _runtime_proof()
+        self._runtime_ok = True
+        self._claim()
+        self._close_task = None
+        self._state_changed("opening")
+        try:
+            strategy = AsyncRetrying(
+                retry=retry_never,
+                stop=stop_after_attempt(1),
+                wait=wait_none(),
+                reraise=True,
+            )
+            self._client = create_async_rtu_client(
+                self.config.device,
+                unit_id=self.config.unit_id,
+                timeout=float(self.config.timeout_seconds),
+                wait_between_requests=float(self.config.message_spacing_seconds),
+                auto_reconnect=False,
+                response_retry_strategy=strategy,
+                retry_on_device_busy=False,
+                retry_on_device_failure=False,
+                on_connection_lost=self._connection_lost,
+                baudrate=19200,
+                bytesize=8,
+                parity=Parity.EVEN,
+                stopbits=StopBits.ONE,
+            )
+            _, cancelled = await _settle(asyncio.create_task(self._client.connect()))
+            if cancelled:
+                raise asyncio.CancelledError
+            if self._closing:
+                await self._disconnect_locked()
+                raise StrictPortError("port_closing")
+            if not self._client.connected:
+                raise StrictPortError("connection_not_open")
+        except asyncio.CancelledError:
+            await self._invalidate_locked()
+            if self._client is None:
+                self._release()
+            raise
+        except Exception as error:
+            cancelled = await self._invalidate_locked()
+            if self._client is None:
+                self._release()
+            if cancelled:
+                raise asyncio.CancelledError from None
+            if isinstance(error, StrictPortError):
+                raise
+            raise _mapped(error) from None
+        self.generation += 1
+        self._state_changed("open")
+
+    async def start(self):
+        async with self._lifecycle_lock:
+            async with self._lock:
+                if self._state != "new" or self._closing:
+                    raise StrictPortError("explicit_reconnect_required")
+                await self._open_locked()
+
+    async def _close_owned(self):
+        async with self._lifecycle_lock:
+            async with self._lock:
+                self._state_changed("closing")
+                try:
+                    await self._disconnect_locked()
+                except Exception as error:
+                    self._state_changed("failed")
+                    if isinstance(error, StrictPortError):
+                        raise
+                    raise _mapped(error) from None
+                self._release()
+                self._state_changed("closed")
+
+    async def close(self):
+        self._close_revision += 1
+        self._closing = True
+        if self._state == "closed":
+            return
+        if self._close_task is None or self._close_task.done():
+            self._close_task = asyncio.create_task(self._close_owned())
+        _, cancelled = await _settle(self._close_task)
+        if cancelled:
+            raise asyncio.CancelledError
+
+    async def reconnect(self):
+        """Explicitly replace a closed link; never repeat any prior operation."""
+        async with self._lifecycle_lock:
+            if self._state == "new":
+                raise StrictPortError("port_not_started")
+            revision = self._close_revision
+            self._closing = True
+            async with self._lock:
+                self._state_changed("closing")
+                try:
+                    _, cancelled = await _settle(
+                        asyncio.create_task(self._disconnect_locked())
+                    )
+                except Exception as error:
+                    self._state_changed("failed")
+                    if isinstance(error, StrictPortError):
+                        raise
+                    raise _mapped(error) from None
+                self._release()
+                self._state_changed("closed")
+                if cancelled:
+                    raise asyncio.CancelledError
+                if revision != self._close_revision:
+                    raise StrictPortError("port_closing")
+                self._closing = False
+                await self._open_locked()
+
+    def _require_open(self):
+        if not self.connected:
+            raise StrictPortError("port_not_open")
+
+    async def _execute(self, operation):
+        if self._closing:
+            raise StrictPortError("port_closing")
+        async with self._lock:
+            self._require_open()
+            try:
+                return await operation(self._client)
+            except asyncio.CancelledError:
+                await self._invalidate_locked()
+                raise
+            except Exception as error:
+                if await self._invalidate_locked():
+                    raise asyncio.CancelledError from None
+                if isinstance(error, StrictPortError):
+                    raise
+                raise _mapped(error) from None
+
+    async def _read(self, function, address, count):
+        _integer(address, 0, 65535, "address")
+        _integer(count, 1, 1, "count")
+
+        async def read(client):
+            method = (
+                client.read_input_registers
+                if function == 4
+                else client.read_holding_registers
+            )
+            words = await method(address, count)
+            if (
+                not isinstance(words, list)
+                or len(words) != 1
+                or type(words[0]) is not int
+                or not 0 <= words[0] <= 65535
+            ):
+                raise StrictPortError("invalid_register_response")
+            return list(words)
+
+        return await self._execute(read)
+
+    async def read_input_registers(self, address: int, count: int) -> list[int]:
+        return await self._read(4, address, count)
+
+    async def read_holding_registers(self, address: int, count: int) -> list[int]:
+        return await self._read(3, address, count)
+
+    async def write_register_once(self, address: int, value: int) -> None:
+        _integer(address, 0, 65535, "address")
+        _integer(value, 0, 65535, "value")
+
+        async def write(client):
+            echoed = await client.write_single_register(address, value)
+            if type(echoed) is not int or echoed != value:
+                raise StrictPortError("invalid_write_echo")
+
+        await self._execute(write)

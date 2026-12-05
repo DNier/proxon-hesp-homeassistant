@@ -1,0 +1,255 @@
+"""Opt-in candidate reads and append-only receipts through the existing T300 owner.
+
+These are register-word receipts, not an original RTU wire recording. Candidate
+results remain diagnostic evidence; they do not create decoded HA entities.
+"""
+
+import asyncio
+import json
+import os
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+
+from homeassistant.core import HomeAssistant
+
+from .t300_evidence import T300EvidenceRecorder
+
+# Named, source-backed hypotheses only. All addresses are zero-based; no scans.
+# Cadences describe the earliest next attempt, not guaranteed sampling intervals.
+CANDIDATES = {
+    "legionella_config": (900, ((3, 25),)),
+    "clock": (
+        60,
+        tuple((3, address) for address in range(200, 207)) * 2,
+    ),
+    "auxiliary_temperature": (30, ((4, 17),)),
+    "valve_diagnostic": (30, ((4, 22),)),
+    "defrost_diagnostic": (30, ((4, 19),)),
+    "defrost_counter": (60, ((4, 65),)),
+    "legionella_elapsed": (60, ((4, 59), (4, 60), (4, 59), (4, 60))),
+    "valve_temperature_candidate": (30, ((4, 29),)),
+}
+
+
+def _append(path: Path, rows: list[dict], *, create: bool = False) -> None:
+    """Keep every completed batch durable without replacing earlier evidence."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    flags = os.O_WRONLY | (os.O_CREAT | os.O_EXCL if create else os.O_APPEND)
+    with os.fdopen(os.open(path, flags, 0o600), "w", encoding="utf-8") as handle:
+        for row in rows:
+            handle.write(json.dumps(row, ensure_ascii=False, separators=(",", ":")))
+            handle.write("\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+class T300Acquisition:
+    """Bound the session and journal receipts without owning a network client."""
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        *,
+        operation_lock: asyncio.Lock | None = None,
+        unit_id: int = 20,
+    ) -> None:
+        self.hass = hass
+        self.recorder = T300EvidenceRecorder(
+            max_entries=100_000, max_bytes=64 * 1024**2
+        )
+        self.candidates: tuple[str, ...] = ()
+        self.results: dict[str, dict] = {}
+        self._next_due: dict[str, float] = {}
+        self._path: Path | None = None
+        self._journal_sequence = 0
+        self._journal_lock = asyncio.Lock()
+        self._lifecycle_lock = asyncio.Lock()
+        self._operation_lock = operation_lock or asyncio.Lock()
+        self._unit_id = unit_id
+        self._journal_error: str | None = None
+        self._footer_written = False
+        self._timer: asyncio.TimerHandle | None = None
+        self._stop_reason: str | None = None
+
+    async def start(
+        self, duration_seconds: int, candidates: list[str], *, replace: bool = False
+    ) -> dict:
+        async with self._lifecycle_lock:
+            return await self._start(duration_seconds, candidates, replace=replace)
+
+    async def _start(
+        self, duration_seconds: int, candidates: list[str], *, replace: bool
+    ) -> dict:
+        if (
+            not isinstance(candidates, list)
+            or any(
+                not isinstance(key, str) or key not in CANDIDATES for key in candidates
+            )
+            or len(candidates) != len(set(candidates))
+        ):
+            raise ValueError("invalid_t300_candidates")
+        # A previous journal must be flushed before replacing its memory view.
+        await self.flush()
+        if self._journal_error:
+            # Keep memory receipts available for paged recovery after a disk error.
+            raise ValueError("t300_journal_failed")
+        self.recorder.start(duration_seconds, replace=replace)
+        self.candidates = tuple(candidates)
+        self.results = {}
+        self._next_due = {}
+        self._journal_sequence = 0
+        self._journal_error = None
+        self._footer_written = False
+        self._stop_reason = None
+        capture_id = self.recorder.status()["capture_id"]
+        self._path = Path(
+            self.hass.config.path("proxon_hesp", f"t300-{capture_id}.jsonl")
+        )
+        try:
+            cancelled = await self._write_executor(
+                self._create_journal, self._path, self.summary()
+            )
+        except OSError:
+            self.recorder.stop()
+            self._journal_error = "journal_create_failed"
+            raise ValueError("t300_journal_failed") from None
+        if cancelled:
+            await self._stop("start_cancelled")
+            raise asyncio.CancelledError
+        self._timer = asyncio.get_running_loop().call_later(
+            duration_seconds, self._duration_reached, capture_id
+        )
+        return self.summary()
+
+    @staticmethod
+    def _create_journal(path: Path, summary: dict) -> None:
+        _append(path, [{"kind": "session_start", **summary}], create=True)
+
+    async def _write_executor(self, function, *args) -> bool:
+        """Settle a dispatched write before releasing its owner on cancellation."""
+        future = self.hass.async_add_executor_job(function, *args)
+        cancelled = False
+        while not future.done():
+            try:
+                await asyncio.shield(future)
+            except asyncio.CancelledError:
+                cancelled = True
+        future.result()
+        return cancelled
+
+    def _duration_reached(self, capture_id: str) -> None:
+        if self.recorder.status()["capture_id"] != capture_id:
+            return
+        self._timer = None
+        self.hass.async_create_task(self._stop_at_deadline(capture_id))
+
+    async def _stop_at_deadline(self, capture_id: str) -> None:
+        async with self._operation_lock:
+            async with self._lifecycle_lock:
+                if self.recorder.status()["capture_id"] == capture_id:
+                    await self._stop("duration_limit")
+
+    @property
+    def recording(self) -> bool:
+        return self.recorder.status()["status"] == "recording"
+
+    def due(self) -> list[tuple[str, tuple[tuple[int, int], ...]]]:
+        if not self.recording:
+            return []
+        now = time.monotonic()
+        due = []
+        for key in self.candidates:
+            interval, reads = CANDIDATES[key]
+            if now >= self._next_due.get(key, 0):
+                self._next_due[key] = now + interval
+                due.append((key, reads))
+        return due
+
+    def candidate_result(self, key: str, words: list[int], error: str | None) -> None:
+        self.results[key] = {
+            "observed_at_utc": datetime.now(UTC).isoformat(),
+            "raw_words": list(words),
+            "error": error,
+            "interpretation": "unconfirmed_candidate",
+        }
+
+    def summary(self) -> dict:
+        status = self.recorder.status()
+        return {
+            **status,
+            "unit_id": self._unit_id,
+            "profile": "t300_v38_modbus",
+            "source": "existing_ha_t300_owner",
+            "candidate_groups": list(self.candidates),
+            "candidate_results": {
+                key: {**value, "raw_words": list(value["raw_words"])}
+                for key, value in self.results.items()
+            },
+            "journal_file": self._path.name if self._path else None,
+            "journal_last_sequence": self._journal_sequence,
+            "journal_error": self._journal_error,
+            "stop_reason": self._stop_reason
+            or (status["status"] if not status["active"] else None),
+            "wire_frames_available": False,
+        }
+
+    async def flush(self) -> None:
+        """Append only new records; any I/O failure ends acquisition explicitly."""
+        async with self._journal_lock:
+            if self._path is None or self._journal_error:
+                return
+            while True:
+                batch = self.recorder.records_since(self._journal_sequence, limit=1000)
+                rows = [{"kind": "receipt", **row} for row in batch["records"]]
+                if rows:
+                    try:
+                        cancelled = await self._write_executor(
+                            _append, self._path, rows
+                        )
+                    except OSError:
+                        self.recorder.stop()
+                        self._journal_error = "journal_append_failed"
+                        self._stop_reason = "journal_error"
+                        self._cancel_timer()
+                        return
+                    self._journal_sequence = batch["next_sequence"]
+                    if cancelled:
+                        raise asyncio.CancelledError
+                if not batch["has_more"]:
+                    break
+            if not self.recording and not self._footer_written:
+                self._cancel_timer()
+                try:
+                    cancelled = await self._write_executor(
+                        _append,
+                        self._path,
+                        [{"kind": "session_stop", **self.summary()}],
+                    )
+                except OSError:
+                    self._journal_error = "journal_footer_failed"
+                    return
+                self._footer_written = True
+                if cancelled:
+                    raise asyncio.CancelledError
+
+    def _cancel_timer(self) -> None:
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
+
+    async def stop(self, reason: str = "manual") -> dict:
+        async with self._lifecycle_lock:
+            return await self._stop(reason)
+
+    async def _stop(self, reason: str) -> dict:
+        self._cancel_timer()
+        status = self.recorder.status()
+        self._stop_reason = (
+            status["status"]
+            if status["status"] in {"duration_limit", "entry_limit", "byte_limit"}
+            else reason
+        )
+        self.recorder.stop()
+        await self.flush()
+        return self.summary()
