@@ -442,6 +442,27 @@ One reference uses timestamped extracted frames from an original video. The
 operating-display rule classifies only the labelled contexts above, with PTC
 interpretation evaluated separately. [PTC evidence and limits](STATUS_EVIDENCE.md)
 
+## Both valve indications off with an additional 006C bit set
+
+A submitted P2 comparison shows both HA valve entities unavailable while the
+BDE switching-state photo shows **MV-Abtau Off**, **MV-Heizen/Kühlen Off** and
+**MV-Vorwärme On**. The retained receiver window contains repeated,
+checksum-valid `224000/006C/4` payloads `27010000`. Their reception gaps remain
+below the existing 30-second source deadline. The old valve allowlists exclude
+this complete word, explaining the unavailable entities despite fresh reception.
+
+The correction admits only this complete payload as an additional Off context
+for both valve indications. It differs from the already admitted `27000000`
+in bit 8; no general meaning is assigned to that bit. A later received sequence
+`27000000` then `a7000000` agrees with the existing Off/Off then On/Off decoding.
+
+The HA screenshot supplies a clock minute, but the separate BDE photo has no
+EXIF acquisition time. The submitted photos therefore supply one display
+context, not an independently synchronized transition or physical valve
+feedback. This addition does not assign a preheat entity, classify active
+defrost, or widen the heat-recovery estimate's qualified source contexts.
+Other unlisted words remain unavailable.
+
 ## Integration and upgrade behaviour
 
 The diagnostic enum retains its unique ID, enabled setting and unitless

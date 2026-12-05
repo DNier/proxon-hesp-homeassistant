@@ -3,7 +3,7 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
-## 0.17.2b2 – Vollständiger Quellen-Leseplan für T300
+## 0.17.2b2 – T300-Leseplan und P2-Ventilanzeigen
 
 **Rein lesende Vorabversion zur Prüfung der Datenverfügbarkeit.**
 
@@ -20,6 +20,10 @@ GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
   Register bleiben sichtbar. Bestehende Mitschnitte werden nicht erweitert.
 - Das Registerinventar enthält jetzt auch die bisher fehlenden 21 F-Einstellungen
   samt Quellen und offenen Bedeutungs-/Einheitenfragen.
+- Die P2-Anzeigen **MV-Abtau** und **MV-Heizen/Kühlen** zeigen im zusätzlichen
+  Statusfall `27010000` wieder **Aus** statt „nicht verfügbar“. Die Erweiterung
+  gilt nur für dieses vollständige Wort; unbekannte oder veraltete Daten bleiben
+  unverfügbar. Die Rückwärmzahl-Schätzung behält ihre bisherigen Bedingungen.
 
 Die T300-Einrichtung bleibt lesend mit unveränderten 17 Entitäten. Diese
 Vorabversion enthält keine neue T300-Grafikkarte, keine neuen D04-Bedienelemente
