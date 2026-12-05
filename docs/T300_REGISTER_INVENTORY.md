@@ -165,7 +165,11 @@ GLT. The T300 section lists clock **4x2150–2155**, **Sommerzeit 4x2008** (not
 explicitly automatic DST), **D04 4x2025** and **target 4x2000**. These GLT
 addresses establish no offset conversion to direct registers. The document
 states a **20–55 °C target range** and **65 °C for D04**, versus **70 °C** in
-the older manual. Applicability to direct software `0038` is unconfirmed. [G] [M]
+the older manual. The T300 3.0 manual currently linked by the manufacturer also
+states a weekly **70 °C** cycle (printed page 10); document age alone therefore
+does not resolve this discrepancy. That manual describes time/date on printed
+page 12 but supplies no direct Modbus register or clock-write procedure.
+Applicability to direct software `0038` is unconfirmed. [G] [M] [M3]
 
 ## Finite, question-driven reading list
 
@@ -245,3 +249,4 @@ procedure and the first device/display acceptance remain outstanding.
 [M]: https://www.zimmermann-lueftung.de/fileadmin/user_upload/downloads/20190423_ZIM_Bedienung_P-Serie_T300.pdf#page=13
 [MM]: https://minimalmodbus.readthedocs.io/en/stable/apiminimalmodbus.html#minimalmodbus.Instrument.read_registers
 [G]: https://www.zimmermann-lueftung.de/fileadmin/user_upload/GLT_Adressen_2.0_3.0_Modbus_Holging_Input_1_1.pdf#page=11
+[M3]: https://www.zimmermann-lueftung.de/fileadmin/user_upload/2026_ZIM_Bedienungsanleitung_T300_260916_1.pdf#page=5
