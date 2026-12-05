@@ -65,11 +65,13 @@ Schreibaktionen. [Umfang und Einrichtung](docs/T300.md)
 
 ## Installation und Updates
 
-[![Repository in HACS öffnen](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=DNier&repository=proxon-hesp-homeassistant&category=integration)
+[Marketplace-Anleitung von Home Assistant](https://www.home-assistant.io/integrations/marketplace/)
 
-1. Dieses Repository in HACS als benutzerdefinierte **Integration** hinzufügen.
+1. **Einstellungen → Marketplace** öffnen. Marketplace ist seit Home Assistant
+   2026.11 der eingebaute Nachfolger von HACS. Dieses Repository über
+   **Add from link** hinzufügen.
 2. Die [aktuelle stabile Version](https://github.com/DNier/proxon-hesp-homeassistant/releases/latest)
-   herunterladen und Home Assistant neu starten.
+   installieren und einen gegebenenfalls angeforderten Neustart ausführen.
 3. Unter **Einstellungen → Geräte & Dienste → Integration hinzufügen**
    **PROXON HESP** auswählen. Gateway-Adresse, TCP-Port und Anlagenprofil angeben.
    Für T300 einen weiteren Eintrag mit dem T300-Profil anlegen; den bestehenden
@@ -77,7 +79,9 @@ Schreibaktionen. [Umfang und Einrichtung](docs/T300.md)
 
 Vor einem Update benötigte Mitschnitte herunterladen und die
 [Hinweise für bestehende Installationen](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/docs/GETTING_STARTED.md#updates-und-bestehende-installationen)
-lesen. Den bestehenden Integrationseintrag behalten.
+lesen. Updates erscheinen unter **Einstellungen → Updates**. Nach einem
+Integrationsupdate Home Assistant neu starten und den bestehenden
+Integrationseintrag behalten.
 
 ## Luftstromkarte fürs Dashboard
 

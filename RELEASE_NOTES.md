@@ -22,7 +22,8 @@ GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
 **Home Assistant ab 2026.12.0 ist erforderlich.** Vor dem Update benötigte
 flüchtige HESP-Mitschnitte über die Integrationsdiagnose sichern. Nach dem
-HACS-Update Home Assistant neu starten und den bestehenden HESP-Eintrag behalten.
+Marketplace-Update unter **Einstellungen → Updates** Home Assistant neu starten
+und den bestehenden HESP-Eintrag behalten.
 [T300 einrichten und Grenzen der Zuordnung](docs/T300.md)
 
 ## 0.16.38 – Rückwärmzahl als optionale Schätzung

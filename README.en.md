@@ -27,7 +27,7 @@ control panel connected.
 
 ## Install
 
-[![Open repository in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=DNier&repository=proxon-hesp-homeassistant&category=integration)
+[Home Assistant Marketplace guide](https://www.home-assistant.io/integrations/marketplace/)
 
 Version 0.17.0 requires **Home Assistant 2026.12.0 or later**. The HESP reference
 installation is a **PROXON P2** with LT-ZIM V1.6, PTC 4× V1.2 and BDE Comfort.
@@ -38,9 +38,10 @@ boards, panel and bus segment with the [compatibility guide](docs/COMPATIBILITY.
    and keep the BDE connected. T300 uses a separate RS485 connection and gateway
    at **19200 baud, 8E1**, with transparent RTU over TCP. Close other clients
    that use the selected gateway's TCP port.
-2. Add this repository to HACS as a custom **Integration**, download the
+2. Open **Settings → Marketplace**, the built-in successor to HACS since Home
+   Assistant 2026.11. Use **Add from link** for this repository and install the
    [latest stable release](https://github.com/DNier/proxon-hesp-homeassistant/releases/latest)
-   and restart Home Assistant.
+   version. Restart Home Assistant if requested.
 3. Open **Settings → Devices & services → Add integration → PROXON HESP**.
    Enter the gateway host, TCP port (default `4196`), name and documented profile.
    Add T300 as another entry with the T300 profile and the confirmed Modbus unit
@@ -48,7 +49,8 @@ boards, panel and bus segment with the [compatibility guide](docs/COMPATIBILITY.
 
 Before an update, export recordings you want to keep and consult the
 [upgrade instructions](docs/GETTING_STARTED.md#updates-und-bestehende-installationen).
-Keep the existing integration entry.
+Updates appear under **Settings → Updates**. Restart Home Assistant after an
+integration update and keep the existing integration entry.
 
 <a name="bounded-bde-operating-display-0160"></a>
 

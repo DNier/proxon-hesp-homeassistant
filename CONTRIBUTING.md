@@ -137,7 +137,11 @@ Before a functional release:
    fail publication. Do not overwrite an existing release.
 
 A development push does not publish a release or update a user's installation.
-HACS updates still require user installation and a Home Assistant restart.
+Users install releases through Home Assistant's built-in Marketplace (formerly
+HACS). Integration updates appear under Settings → Updates and still require
+user installation and a Home Assistant restart. The existing HACS metadata
+format and HACS validation workflow remain in use.
+[Marketplace documentation](https://www.home-assistant.io/integrations/marketplace/)
 
 ## Documentation language
 

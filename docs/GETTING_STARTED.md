@@ -1,6 +1,6 @@
 # PROXON HESP für Home Assistant
 
-[English overview](../README.en.md) · [Installation](#installation-mit-hacs) · [Fehlerhilfe](#fehlerhilfe)
+[English overview](../README.en.md) · [Installation](#installation-mit-marketplace) · [Fehlerhilfe](#fehlerhilfe)
 
 PROXON HESP liest Betriebsdaten einer PROXON-Anlage über den vorhandenen HESP-Bus
 und ein transparentes RS485-zu-TCP-Gateway. Die Integration nutzt eine bestehende
@@ -85,18 +85,23 @@ Eco-Winter-Konstellationen. Für Aussagen über abgegebene Leistung, tatsächlic
 Ventilpositionen und PTC-Aktivität sind eigene Messungen erforderlich. Die
 [Protokollreferenz (Englisch)](DATA_POINTS.md) beschreibt die Zuordnungen.
 
-## Installation mit HACS
+<a name="installation-mit-hacs"></a>
 
-[![Repository in HACS öffnen](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=DNier&repository=proxon-hesp-homeassistant&category=integration)
+## Installation mit Marketplace
+
+Marketplace ist seit Home Assistant 2026.11 der eingebaute Nachfolger von HACS.
+[Offizielle Marketplace-Anleitung](https://www.home-assistant.io/integrations/marketplace/)
 
 1. Das Gateway mit dem unterstützten Busabschnitt verbinden und als
    transparenten TCP-Server einstellen: **8N1 für HESP**, **8E1 für T300**,
    jeweils bei **19200 Baud**. Keine Modbus-TCP-Umsetzung im Gateway verwenden.
    Andere Programme, die mit diesem Gateway verbunden sind, vor der
    Einrichtung schließen.
-2. In HACS [dieses Repository](https://github.com/DNier/proxon-hesp-homeassistant)
-   als benutzerdefiniertes Repository der Kategorie **Integration** hinzufügen.
-3. **PROXON HESP** herunterladen und Home Assistant neu starten.
+2. **Einstellungen → Marketplace** öffnen und
+   [dieses Repository](https://github.com/DNier/proxon-hesp-homeassistant)
+   über **Add from link** hinzufügen.
+3. **PROXON HESP** installieren. Einen gegebenenfalls angeforderten Neustart
+   ausführen.
 4. **Einstellungen → Geräte & Dienste → Integration hinzufügen → PROXON HESP**
    öffnen. Gateway-Adresse, TCP-Port (Standard `4196`), Name und Anlagenprofil
    angeben. Für T300 das T300-Profil und die bestätigte Modbus-Adresse wählen
@@ -142,8 +147,8 @@ Erreichbarkeit, Schaltzustand, Leistung und erkanntem elektrischem Heizbetrieb.
 ## Updates und bestehende Installationen
 
 Benötigte Mitschnitte vor einem Update herunterladen. Sie liegen im
-Arbeitsspeicher und gehen beim Neustart verloren. Installiere das Update in HACS
-und starte Home Assistant neu. Behalte den vorhandenen Integrationseintrag,
+Arbeitsspeicher und gehen beim Neustart verloren. Installiere das Marketplace-Update
+unter **Einstellungen → Updates** und starte Home Assistant neu. Behalte den vorhandenen Integrationseintrag,
 damit Namen und Aktivierungseinstellungen erhalten bleiben. Adresse, Port und
 Name kannst du über **Neu konfigurieren** ändern.
 
