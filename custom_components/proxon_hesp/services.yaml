@@ -27,3 +27,66 @@ start_event_capture:
       example: "Diagnostic candidate changed"
       selector:
         text:
+start_t300_acquisition:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: proxon_hesp
+    duration_seconds:
+      default: 86400
+      selector:
+        number:
+          min: 60
+          max: 172800
+          mode: box
+          unit_of_measurement: s
+    candidates:
+      default: []
+      selector:
+        select:
+          multiple: true
+          options:
+            - legionella_config
+            - clock
+            - auxiliary_temperature
+            - valve_diagnostic
+            - defrost_diagnostic
+            - defrost_counter
+            - legionella_elapsed
+            - valve_temperature_candidate
+    replace:
+      default: false
+      selector:
+        boolean:
+stop_t300_acquisition:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: proxon_hesp
+read_t300_acquisition:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: proxon_hesp
+    capture_id:
+      selector:
+        text:
+    after_sequence:
+      default: 0
+      selector:
+        number:
+          min: 0
+          mode: box
+    limit:
+      default: 1000
+      selector:
+        number:
+          min: 1
+          max: 1000
+          mode: box

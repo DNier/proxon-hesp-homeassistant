@@ -1680,7 +1680,7 @@ wheels = [
 
 [[package]]
 name = "proxon-hesp-homeassistant"
-version = "0.17.0"
+version = "0.17.1"
 source = { virtual = "." }
 
 [package.dev-dependencies]

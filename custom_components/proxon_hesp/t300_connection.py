@@ -88,4 +88,10 @@ async def async_update_t300_entry(hass: HomeAssistant, entry: ConfigEntry) -> No
 
 async def async_unload_t300_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """The shared API releases its unit automatically on successful entry unload."""
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    async with entry.runtime_data.operation_lock:
+        entry.runtime_data.closing = True
+        await entry.runtime_data.acquisition.stop("entry_unload")
+    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if not unloaded:
+        entry.runtime_data.closing = False
+    return unloaded

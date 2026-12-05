@@ -1,5 +1,6 @@
 """T300 setup stays separate from existing HESP entries and their services."""
 
+import asyncio
 import logging
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -23,6 +24,7 @@ from custom_components.proxon_hesp.const import (
 )
 from custom_components.proxon_hesp.diagnostics import async_get_config_entry_diagnostics
 from custom_components.proxon_hesp.hesp.transport import NoSupportedData
+from custom_components.proxon_hesp.t300_acquisition import T300Acquisition
 from tests.test_t300_entities import SAMPLE
 
 INPUT = {
@@ -217,6 +219,8 @@ async def test_t300_diagnostics_are_separate_and_read_only(hass):
         "read_only": True,
         "last_update_success": True,
         "values": SAMPLE,
+        "last_poll": {},
+        "acquisition": None,
     }
 
 
@@ -246,6 +250,8 @@ async def test_real_t300_setup_routes_only_read_only_platforms_and_own_device(ha
         update_method=update,
     )
     unit = Mock(spec=["require_timeout", "set_message_spacing"])
+    coordinator.acquisition = T300Acquisition(hass)
+    coordinator.operation_lock = asyncio.Lock()
     with (
         patch(
             "custom_components.proxon_hesp.t300_connection.async_get_unit",

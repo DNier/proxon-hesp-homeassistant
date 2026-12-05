@@ -39,6 +39,9 @@ EVENT_SCHEMA = vol.Schema(
 @callback
 def async_register_services(hass: HomeAssistant) -> None:
     """Register once for the integration, not for individual room devices."""
+    from .t300_services import async_register_t300_services
+
+    async_register_t300_services(hass)
 
     def runtime_for_call(call: ServiceCall):
         entry = hass.config_entries.async_get_entry(call.data["config_entry_id"])

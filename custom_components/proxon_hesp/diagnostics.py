@@ -16,6 +16,12 @@ async def async_get_config_entry_diagnostics(
             "read_only": True,
             "last_update_success": coordinator.last_update_success,
             "values": coordinator.data,
+            "last_poll": getattr(coordinator, "last_poll", {}),
+            "acquisition": (
+                coordinator.acquisition.summary()
+                if hasattr(coordinator, "acquisition")
+                else None
+            ),
         }
     return {
         "profile": entry.data[CONF_PROFILE],

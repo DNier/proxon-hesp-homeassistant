@@ -80,7 +80,15 @@ def source_hashes(root):
     base = root / "custom_components/proxon_hesp"
     return {
         name: hashlib.sha256((base / name).read_bytes()).hexdigest()
-        for name in ("__init__.py", "const.py", "t300.py", "t300_connection.py")
+        for name in (
+            "__init__.py",
+            "const.py",
+            "t300.py",
+            "t300_connection.py",
+            "t300_acquisition.py",
+            "t300_evidence.py",
+            "t300_clock.py",
+        )
     }
 
 
@@ -177,6 +185,7 @@ async def exercise(root, result):
                 async with async_get_temporary_unit(hass, params, 20) as unit:
                     configure_unit(unit)
                     coordinator = T300Coordinator(hass, None, unit)
+                    await coordinator.acquisition.start(60, [])
                     await coordinator.async_refresh()
                     assert coordinator.last_update_success, "baseline refresh"
                     assert coordinator.data == EXPECTED, "baseline values"
@@ -188,6 +197,30 @@ async def exercise(root, result):
                         (item["function"], item["address"]) for item in requests
                     ] == expected_plan, "baseline request order"
                     assert len(connections) == 1, "one shared connection across reads"
+                    await coordinator.acquisition.stop()
+                    receipts = coordinator.acquisition.recorder.export()["records"]
+                    assert len(receipts) == len(expected_plan), "one receipt per read"
+                    assert [
+                        (row["function"], row["address"]) for row in receipts
+                    ] == expected_plan, "native receipt order"
+                    assert all(
+                        row["words"] == [WORDS[row["function"], row["address"]]]
+                        for row in receipts
+                    ), "native backend words preserved"
+                    journal = (
+                        Path(config)
+                        / "proxon_hesp"
+                        / (coordinator.acquisition.summary()["journal_file"])
+                    )
+                    journal_rows = [
+                        json.loads(row) for row in journal.read_text().splitlines()
+                    ]
+                    assert journal_rows[-1]["kind"] == "session_stop", "durable footer"
+                    result["acquisition"] = {
+                        "receipt_count": len(receipts),
+                        "journal_footer_saved": True,
+                        "wire_frames_available": False,
+                    }
                     mode = "unknown"
                     await coordinator.async_refresh()
                     expected_unknown = {

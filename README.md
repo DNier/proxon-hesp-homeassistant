@@ -19,7 +19,7 @@ gewählte T300-Profil liest Modbus-Register im 30-Sekunden-Intervall.
 
 ## Voraussetzungen
 
-- **Home Assistant ab 2026.12.0** für Version 0.17.0.
+- **Home Assistant ab 2026.12.0** für Version 0.17.x.
 - **HESP-Referenz: PROXON P2** mit LT-ZIM V1.6, PTC 4× V1.2 und BDE Comfort.
   Für die **FWT 2-L** ist ein begrenzter lesender Umfang durch
   Community-Vergleiche belegt. Vergleiche deine Ausstattung mit der
