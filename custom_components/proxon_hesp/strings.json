@@ -364,6 +364,9 @@
     "switch": {
       "auto_clock_sync": {
         "name": "Automatically adjust for daylight saving time"
+      },
+      "t300_legionella_config": {
+        "name": "Legionella function"
       }
     },
     "binary_sensor": {
@@ -429,6 +432,16 @@
       },
       "t300_modbus_write_enabled": {
         "name": "Modbus write permission"
+      }
+    },
+    "number": {
+      "t300_target_temperature": {
+        "name": "Water target temperature"
+      }
+    },
+    "datetime": {
+      "t300_device_datetime": {
+        "name": "Device date and time"
       }
     }
   },
@@ -650,6 +663,18 @@
     },
     "t300_invalid_cursor": {
       "message": "The export cursor is invalid for this acquisition."
+    },
+    "t300_control_unavailable": {
+      "message": "This control is currently unavailable. Check the connection and permissions."
+    },
+    "t300_invalid_control_value": {
+      "message": "Choose a supported value for this control."
+    },
+    "t300_control_failed": {
+      "message": "The change could not be completed. Check the device state."
+    },
+    "t300_control_outcome_unconfirmed": {
+      "message": "The change could not be confirmed. Further changes are blocked. Check the device before explicitly reconciling its current state."
     }
   }
 }

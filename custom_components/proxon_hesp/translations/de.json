@@ -364,6 +364,9 @@
     "switch": {
       "auto_clock_sync": {
         "name": "Sommer-/Winterzeit automatisch abgleichen"
+      },
+      "t300_legionella_config": {
+        "name": "Legionellenfunktion"
       }
     },
     "binary_sensor": {
@@ -429,6 +432,16 @@
       },
       "t300_modbus_write_enabled": {
         "name": "Modbus-Schreibfreigabe"
+      }
+    },
+    "number": {
+      "t300_target_temperature": {
+        "name": "Warmwasser-Solltemperatur"
+      }
+    },
+    "datetime": {
+      "t300_device_datetime": {
+        "name": "Gerätedatum und Uhrzeit"
       }
     }
   },
@@ -650,6 +663,18 @@
     },
     "t300_invalid_cursor": {
       "message": "Der Exportcursor ist für diese Erfassung ungültig."
+    },
+    "t300_control_unavailable": {
+      "message": "Diese Funktion ist derzeit nicht verfügbar. Prüfe die Verbindung und Freigaben."
+    },
+    "t300_invalid_control_value": {
+      "message": "Wähle einen zulässigen Wert für diese Funktion."
+    },
+    "t300_control_failed": {
+      "message": "Die Änderung konnte nicht abgeschlossen werden. Prüfe den Zustand am Gerät."
+    },
+    "t300_control_outcome_unconfirmed": {
+      "message": "Die Änderung konnte nicht bestätigt werden. Weitere Änderungen sind gesperrt. Prüfe den Zustand am Gerät vor einem ausdrücklichen Leseabgleich."
     }
   }
 }

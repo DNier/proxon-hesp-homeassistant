@@ -238,11 +238,19 @@ timeout without a replay. API-level acquisition receipts therefore bound a
 backend operation, including pacing and possible internal retries; they cannot
 establish a count of physical transmissions.
 
-The candidate patch in `tools/patches/` disables Busy retries at all five client
-factories. It has only been exercised on an isolated private source copy. It is
-not installed, released, applied on startup or a production dependency override.
-Production binding, a supported one-attempt transport policy, clock-write
-procedure and the first device/display acceptance remain outstanding.
+The prepared `t300_strict_port.py` uses the public `tmodbus` factory with Busy
+and failure retries disabled and a one-attempt response strategy. Synthetic
+loopback checks also cover lost ACKs, cancellation and malformed responses. It
+requires an exclusive owner handover; it is not connected by entry setup and
+never runs alongside the native owner. The earlier isolated dependency-patch
+experiment has been retained privately as historical evidence; no dependency
+patch or production override is shipped by this preparation.
+
+Native controls, the durable entry/endpoint-bound write guard and coordinator
+binding are prepared in code. The first setup handover, explicit per-function
+configuration, persistent guard-creation marker, clock-write procedure and
+device/display acceptance remain outstanding. See the concrete
+[acceptance preparation](T300_WRITE_ACCEPTANCE.md).
 
 [I]: https://github.com/DNier/proxon-hesp-homeassistant/blob/6cc17760fdf3e041977466f85a8fc33b621c2feb/custom_components/proxon_hesp/t300.py#L21-L71
 [Z]: https://github.com/zathras777/t300/blob/d24b5c1aa241a7b3d5f0acadceb9023ab4309aa8/t300.py#L10-L157

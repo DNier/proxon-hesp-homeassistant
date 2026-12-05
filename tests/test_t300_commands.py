@@ -1,6 +1,7 @@
 """Offline command transactions: faults must never cause another write."""
 
 import asyncio
+import uuid
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 from zoneinfo import ZoneInfo
@@ -67,6 +68,29 @@ class Port:
             raise asyncio.CancelledError
 
 
+class MemoryGuard:
+    """Explicit in-memory test double; production requires the durable ledger."""
+
+    ready = True
+
+    def __init__(self):
+        self.pending = None
+
+    async def arm(self, intent):
+        assert self.pending is None
+        operation_id = uuid.uuid4().hex
+        self.pending = {"operation_id": operation_id, "intent": dict(intent)}
+        return operation_id
+
+    async def resolve(self, operation_id, result, *, kind):
+        assert self.pending["operation_id"] == operation_id
+        assert kind in ("verified", "reconciled")
+        self.pending = None
+
+    async def reload(self):
+        pass
+
+
 def controller(port=None, *, capabilities=None, limits=None, enabled=True):
     return T300Commands(
         port or Port(),
@@ -76,6 +100,7 @@ def controller(port=None, *, capabilities=None, limits=None, enabled=True):
             frozenset({"legionella_config"} if capabilities is None else capabilities),
             limits,
         ),
+        write_guard=MemoryGuard(),
     )
 
 
@@ -171,7 +196,10 @@ async def test_lost_ack_reads_actual_state_without_repeating_the_write():
     with pytest.raises(CommandRejected, match="outcome_unconfirmed"):
         await command.apply(propose_d04(True))
     assert port.calls == calls
-    await command.reconcile(expected_raw=1)
+    await command.reconcile(
+        expected_raw=1,
+        expected_operation_id=command.write_guard.pending["operation_id"],
+    )
     second = await command.apply(propose_d04(True))
     assert second.status == "unchanged"
     assert port.writes == 1
@@ -209,9 +237,15 @@ async def test_explicit_reconciliation_is_read_only_and_requires_current_value()
     with pytest.raises(CommandUnconfirmed):
         await command.apply(propose_d04(True))
     with pytest.raises(CommandRejected, match="reconciliation_value_changed"):
-        await command.reconcile(expected_raw=1)
+        await command.reconcile(
+            expected_raw=1,
+            expected_operation_id=command.write_guard.pending["operation_id"],
+        )
     assert command.inhibited
-    result = await command.reconcile(expected_raw=0)
+    result = await command.reconcile(
+        expected_raw=0,
+        expected_operation_id=command.write_guard.pending["operation_id"],
+    )
     assert result.status == "explicitly_reconciled"
     assert not result.write_attempted
     assert not command.inhibited
@@ -321,3 +355,108 @@ async def test_targets_outside_the_readback_model_never_reach_the_writer():
     with pytest.raises(CommandRejected, match="target_outside_readback_model"):
         await command.apply(propose_target_temperature(90, write_range=limits))
     assert port.calls == []
+
+
+async def test_an_initialized_guard_is_required_before_any_preflight_io():
+    port = Port()
+    command = T300Commands(
+        port, asyncio.Lock(), WritePolicy(True, frozenset({"legionella_config"}))
+    )
+    with pytest.raises(CommandRejected, match="durable_write_guard_unavailable"):
+        await command.apply(propose_d04(True))
+    assert port.calls == []
+
+
+async def test_close_revokes_a_queued_command_before_the_owner_lock_is_available():
+    port = Port()
+    command = controller(port)
+    async with command.operation_lock:
+        pending = asyncio.create_task(command.apply(propose_d04(True)))
+        await asyncio.sleep(0)
+        command.close()
+    with pytest.raises(CommandRejected, match="owner_unavailable"):
+        await pending
+    assert port.calls == []
+
+
+async def test_disable_then_enable_cannot_resurrect_a_queued_intent():
+    port = Port()
+    command = controller(port)
+    original_policy = command.policy
+    async with command.operation_lock:
+        pending = asyncio.create_task(command.apply(propose_d04(True)))
+        await asyncio.sleep(0)
+        command.policy = WritePolicy()
+        command.policy = original_policy
+    with pytest.raises(CommandRejected, match="intent_revoked"):
+        await pending
+    assert port.calls == []
+
+
+async def test_revocation_while_persisting_leaves_pending_but_sends_no_write():
+    port = Port()
+    command = controller(port)
+    arm = command.write_guard.arm
+
+    async def persist_then_revoke(intent):
+        token = await arm(intent)
+        command.policy = WritePolicy()
+        return token
+
+    command.write_guard.arm = persist_then_revoke
+    with pytest.raises(CommandRejected, match="writes_disabled"):
+        await command.apply(propose_d04(True))
+    assert port.writes == 0
+    assert command.write_guard.pending is not None
+    assert command.inhibited
+
+
+async def test_lost_owner_identity_during_preflight_cannot_write():
+    port = Port()
+    command = controller(port)
+    current = True
+    command._is_current = lambda: current
+    read = port.read_holding_registers
+
+    async def lose_owner(address, count):
+        nonlocal current
+        words = await read(address, count)
+        if address == 25:
+            current = False
+        return words
+
+    port.read_holding_registers = lose_owner
+    with pytest.raises(CommandRejected, match="owner_unavailable"):
+        await command.apply(propose_d04(True))
+    assert port.writes == 0
+
+
+async def test_confirmation_save_failure_keeps_successful_device_write_inhibited():
+    port = Port()
+    command = controller(port)
+
+    async def fail_confirmation(*_args, **_kwargs):
+        raise OSError("private storage failure must not be surfaced")
+
+    command.write_guard.resolve = fail_confirmation
+    with pytest.raises(CommandUnconfirmed) as error:
+        await command.apply(propose_d04(True))
+    assert error.value.result.error_code == "confirmation_save_failed"
+    assert error.value.result.after_raw == 1
+    assert command.inhibited
+    assert port.writes == 1
+    with pytest.raises(CommandRejected, match="outcome_unconfirmed"):
+        await command.apply(propose_d04(False))
+    assert port.writes == 1
+
+
+async def test_reconciliation_requires_the_concrete_pending_operation():
+    port = Port("lost_ack")
+    command = controller(port)
+    with pytest.raises(CommandUnconfirmed):
+        await command.apply(propose_d04(True))
+    calls = list(port.calls)
+    with pytest.raises(CommandRejected, match="operation_changed"):
+        await command.reconcile(expected_raw=1, expected_operation_id="stale-operation")
+    assert port.calls == calls
+    assert command.inhibited

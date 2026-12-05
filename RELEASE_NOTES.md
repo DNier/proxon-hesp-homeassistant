@@ -18,6 +18,13 @@ GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
   und dokumentiert offene Zuordnungen. Kandidaten bleiben Diagnosedaten; die
   bestehenden 17 Entitäten behalten ihre Kennungen und Abfragen. Es gibt weiterhin
   ausschließlich T300-Lesefunktionen, keine Stellglieder oder Schreibaktionen.
+- Ein Offline-Werkzeug prüft gespeicherte T300-Journale auf Vollständigkeit,
+  Zeitbrüche und Datenlücken und grenzt gemeldete Kompressorläufe ein. Es arbeitet
+  ohne Verbindung zur Anlage. Kompressorläufe gelten dabei nicht automatisch
+  als vollständige Warmwasser-Ladezyklen.
+- Vorbereitende Bausteine für spätere T300-Bedienelemente sind enthalten. Sie
+  sind nicht mit der Einrichtung oder Aktionen verbunden und schalten keine
+  Schreibfunktionen frei. Dafür bleibt die gesonderte Geräteabnahme erforderlich.
 
 **Home Assistant ab 2026.12.0 ist erforderlich.** Benötigte flüchtige Mitschnitte
 vor dem Marketplace-Update exportieren und Home Assistant anschließend neu starten.

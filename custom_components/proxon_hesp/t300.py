@@ -1,4 +1,4 @@
-"""Read-only polling for the explicitly selected T300 V3.8 profile.
+"""Read-only default polling with unreleased T300 control preparation.
 
 Software 0038 is a compatibility check for that selection, not a hardware ID.
 The supplied unit owns framing, addressing, timeouts and connection lifecycle.
@@ -8,6 +8,7 @@ import asyncio
 import logging
 import time
 from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 from homeassistant.config_entries import ConfigEntry
@@ -18,6 +19,11 @@ from modbus_connection import ModbusError, ModbusUnit
 from .const import CONF_UNIT_ID, DEFAULT_T300_UNIT_ID
 from .t300_acquisition import T300Acquisition
 from .t300_clock import decode_clock
+from .t300_commands import CommandRejected, CommandResult, T300Commands, WritePolicy
+from .t300_write_plan import propose_d04, propose_target_temperature
+
+if TYPE_CHECKING:
+    from .t300_write_guard import T300WriteGuard
 
 _LOGGER = logging.getLogger(__name__)
 POLL_INTERVAL = timedelta(seconds=30)
@@ -78,7 +84,7 @@ def _value(word: int, interpretation: str) -> str | float | int | bool | None:
 
 
 class T300Coordinator(DataUpdateCoordinator[dict]):
-    """Publish a complete successful poll; no writes, scans, blocks or retries."""
+    """Publish complete polls; controls need a separate explicit owner binding."""
 
     def __init__(
         self, hass: HomeAssistant, entry: ConfigEntry, unit: ModbusUnit
@@ -91,6 +97,7 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             update_interval=POLL_INTERVAL,
         )
         self.unit = unit
+        self._entry = entry
         self.closing = False
         self.operation_lock = asyncio.Lock()
         self.acquisition = T300Acquisition(
@@ -103,6 +110,146 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
         self.last_poll: dict = {}
         self._poll_id = 0
         self._timezone = ZoneInfo(hass.config.time_zone)
+        # No production setup enables these preparations. The released default
+        # remains the same 17 reads, without control platforms or a writer.
+        self.commands: T300Commands | None = None
+        self.control_capabilities: frozenset[str] = frozenset()
+        self.control_state: dict = {
+            "legionella_config": None,
+            "device_datetime": None,
+        }
+        self._target_raw: int | None = None
+        self._bound_control_binding: dict | None = None
+
+    def prepare_controls(
+        self, write_guard: T300WriteGuard, policy: WritePolicy
+    ) -> None:
+        """Bind only to this existing owner's independently verified port.
+
+        This entry point is not called by setup, config flow, a service or an
+        automation. It prepares the offline acceptance runtime; it neither
+        connects nor writes, and the calendar procedure remains unverified.
+        """
+        if self.commands is not None or self.closing:
+            raise ValueError("t300_controls_already_bound_or_closing")
+        if getattr(
+            self.unit, "single_frame_writes_verified", False
+        ) is not True or not callable(getattr(self.unit, "write_register_once", None)):
+            raise ValueError("t300_single_frame_transport_unverified")
+        if not write_guard.ready:
+            raise ValueError("t300_write_guard_not_initialized")
+        from .t300_connection import command_guard_binding
+
+        port_config = getattr(self.unit, "config", None)
+        if (
+            self._entry is None
+            or port_config is None
+            or write_guard.entry_id != self._entry.entry_id
+            or write_guard.binding != command_guard_binding(self._entry)
+            or write_guard.binding
+            != command_guard_binding(self._entry, port_config=port_config)
+        ):
+            raise ValueError("t300_write_guard_binding_mismatch")
+        self.commands = T300Commands(
+            self.unit,
+            self.operation_lock,
+            policy,
+            write_guard=write_guard,
+            is_current=self._control_owner_current,
+            can_write=self._control_write_ready,
+            on_result=self._control_result,
+        )
+        self._bound_control_binding = write_guard.binding
+        self.control_capabilities = (
+            policy.allowed_capabilities if policy.enabled else frozenset()
+        )
+
+    def _control_owner_current(self) -> bool:
+        if not (
+            not self.closing
+            and not self.hass.is_stopping
+            and self._entry is not None
+            and getattr(self._entry, "runtime_data", None) is self
+        ):
+            return False
+        from .t300_connection import command_guard_binding
+
+        try:
+            port_config = getattr(self.unit, "config", None)
+            return (
+                port_config is not None
+                and self._bound_control_binding == command_guard_binding(self._entry)
+                and self._bound_control_binding
+                == command_guard_binding(self._entry, port_config=port_config)
+            )
+        except AttributeError, KeyError, TypeError, ValueError:
+            return False
+
+    def _control_write_ready(self) -> bool:
+        return (
+            self.last_update_success
+            and (self.data or {}).get("software") == "0038"
+            and (self.data or {}).get("modbus_write_enabled") is True
+        )
+
+    def _control_result(self, result: CommandResult) -> None:
+        # Called while the same operation lock still serializes polls and the
+        # full command. A later poll can never be overwritten by this readback.
+        if result.after_raw is None:
+            return
+        if result.capability == "legionella_config":
+            self.control_state["legionella_config"] = bool(result.after_raw)
+            self.async_update_listeners()
+        elif result.capability == "target_temperature":
+            self._target_raw = result.after_raw
+            data = dict(self.data or {})
+            data["target_temperature"] = result.after_raw / 10
+            # A targeted readback is not a successful full 17-word poll. Keep
+            # its availability and timer unchanged, including after reconcile.
+            self.data = data
+            self.async_update_listeners()
+
+    async def async_set_legionella(self, desired: bool) -> CommandResult:
+        if self.commands is None:
+            raise CommandRejected("t300_writes_disabled")
+        before = self.control_state["legionella_config"]
+        if type(before) is not bool:
+            raise CommandRejected("t300_configuration_not_observed")
+        return await self.commands.apply(
+            propose_d04(desired), expected_before_raw=int(before)
+        )
+
+    async def async_set_target_temperature(self, desired: float) -> CommandResult:
+        if self.commands is None or self.commands.policy.temperature_range is None:
+            raise CommandRejected("t300_temperature_write_range_unverified")
+        if self._target_raw is None:
+            raise CommandRejected("t300_configuration_not_observed")
+        return await self.commands.apply(
+            propose_target_temperature(
+                desired, write_range=self.commands.policy.temperature_range
+            ),
+            expected_before_raw=self._target_raw,
+        )
+
+    async def async_set_device_datetime(self, desired: datetime) -> None:
+        # Native entity preparation is not evidence for a writable calendar.
+        raise CommandRejected("t300_clock_write_procedure_unverified")
+
+    async def _read_controls(self) -> None:
+        self.control_state["legionella_config"] = None
+        if (
+            self.commands is None
+            or not self.commands.policy.enabled
+            or "legionella_config" not in self.commands.policy.allowed_capabilities
+        ):
+            return
+        try:
+            await asyncio.sleep(INTER_READ_DELAY)
+            word = await self._read_word(3, 25)
+        except ModbusError, OSError, ValueError, UpdateFailed:
+            return
+        if word in (0, 1):
+            self.control_state["legionella_config"] = bool(word)
 
     async def _read_word(self, function: int, address: int) -> int:
         recording_at_start = self.acquisition.recording
@@ -196,6 +343,9 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             except (ModbusError, OSError, ValueError) as error:
                 raise UpdateFailed("T300 Modbus read failed") from error
             values[key] = _value(word, interpretation)
+            if key == "target_temperature":
+                self._target_raw = word if values[key] is not None else None
+        await self._read_controls()
         await self._read_candidates()
         return values
 
