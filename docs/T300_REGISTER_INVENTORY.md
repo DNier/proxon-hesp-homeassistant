@@ -211,7 +211,12 @@ invalid/unavailable cases, the selected interpretation and counterexamples.
 Configured targets and flags are not physical output measurements. The existing
 read-only release and its entity identities remain the baseline. [I]
 
-## Unreleased write preparation
+## Offline analysis and unreleased write preparation
+
+The independent [offline journal analyzer](T300_ANALYSIS.md) reports source
+integrity, decoded core polls, gaps and bounded compressor-relay cycles. It does
+not promote candidates to entities, establish natural operation or authorize
+device writes.
 
 `t300_write_plan.py` prepares immutable D04 and temperature intents. Temperature
 intents require an explicitly sourced write range; the read plausibility range
