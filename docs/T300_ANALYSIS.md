@@ -52,6 +52,26 @@ switching instant. Timestamps bracket host backend calls, including pacing and
 possible internal retries. They are not original RTU frame timestamps or proof
 that only one request frame was transmitted.
 
+## Actual register coverage
+
+The report separately counts observations for each of the 66 direct FC/address
+identities in the pinned source set. Source membership does not establish that
+an address is supported by this device, and a backend response does not validate
+its interpretation. The existing core-cycle analysis remains a separate check.
+
+Each identity reports actual attempts, successful backend responses, errors and
+invalid sentinel words, with first/last observation times and bounded gaps.
+Selection is taken from the saved journal header, not assumed from the current
+software's list of available groups. Source identities not selected, selected
+but never attempted, and unexpected observed identities remain visible. A new
+reader cannot reconstruct values absent from an older capture.
+
+A successful response containing `0xFFFE` or `0xFFFF` still counts as a backend
+response and separately as a sentinel; it is not promoted to a decoded value.
+Missing footers, parse/ordering issues or partial snapshots prevent a complete
+coverage claim. A day of valid core polls and two compressor runs does not by
+itself prove that every source register was observed or every screen was mapped.
+
 ## Reference-window review
 
 The report keeps requested acquisition duration, observed core span, continuous

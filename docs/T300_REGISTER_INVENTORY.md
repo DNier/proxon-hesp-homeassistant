@@ -44,6 +44,28 @@ The screen-label inventory deliberately contains no household readings, original
 images, timestamps or equipment identifiers. Variant-specific labels below are
 comparison targets, not a claim that every T300 exposes the same screens.
 
+## Acquisition coverage is not inventory completeness
+
+The 0.17.1 core plan covers 17 unique FC/address identities. Selecting all eight
+additional acquisition groups records 15 more, for **32 unique registers**.
+The source-completeness correction expands this inventory from 45 to **66 unique
+direct FC/address pairs**, matching the reviewed pinned direct Python/register
+sources including the seven clock words. Repeated clock rows and the conflicting
+T14/P14 rows count once. This is source coverage, not evidence that all registers
+exist or mean the same thing on software `0038`.
+
+**34 of those 66 identities are outside the 0.17.1 acquisition plan.** They include
+21 installer settings initially omitted from this inventory, six D-menu settings,
+four PV settings, input 23, input 48 and alternate target input 79. Unmapped
+screen fields add further open questions. A long capture of the selected subset
+cannot provide retrospective observations of registers it never read. Static
+menu comparisons and the missing candidate-read coverage must be completed
+separately before claiming complete device coverage. The unreleased extension
+adds ten explicit groups for those 34 missing identities, with hourly static
+settings and one- to five-minute dynamic samples. Selecting them changes only
+the next explicitly started acquisition; it does not extend an existing capture
+or promote any source candidate to a supported entity.
+
 ## Released fields: 17 entities
 
 There are nine enabled entities and eight diagnostic entities disabled by default.
@@ -135,6 +157,44 @@ quantities. [Z] [S] [M]
 | F24, PV heat-pump threshold | 03 / 90 | Source `w / 10`, volts | `foreign` [Z] | Compare the configuration menu and unit; do not label it live `PV_WP`. |
 | F25, PV heat-pump time | 03 / 91 | Source raw duration, minutes | `foreign` [Z] | Compare the menu, time base and function before assigning a duration entity. |
 
+## Further installer settings from the direct source
+
+These 21 fields were missing from the first inventory. Their addresses are
+transcribed from the pinned executable definitions, not derived from menu
+numbers, GLT offsets or neighbouring words. The descriptions and transforms
+below preserve the source's claims; all remain unvalidated read candidates for
+the selected device. An unspecified unit is not silently filled in.
+
+| Menu/source label | FC / address | Source interpretation / unit | Status / source | Required next evidence |
+| --- | --- | --- | --- | --- |
+| F01, Fan speed operation | 03 / 50 | `w`; % | `foreign` [Z] | Compare the exact menu, raw value, unit and encoding on the selected firmware. |
+| F02, Filter change interval | 03 / 24 | `w`; Months | `conflict` [Z] | Python labels months; ESPHome labels days. Compare exact display unit and raw value. |
+| F03, Cold operation temperature | 03 / 26 | `w / 10 + (-100)`; C | `foreign` [Z] | Compare the exact menu, raw value, unit and encoding on the selected firmware. |
+| F04, Auxillary function | 03 / 27 | Configured flag candidate `0/1`; unknown codes unresolved; not specified | `foreign` [Z] | Compare the exact menu, raw value, unit and encoding on the selected firmware. |
+| F05, Floor heating enable temperature | 03 / 28 | `w / 10`; C | `foreign` [Z] | Compare the exact menu, raw value, unit and encoding on the selected firmware. |
+| F06, Floor heating setpoint | 03 / 29 | `w / 10`; C | `foreign` [Z] | Compare the exact menu, raw value, unit and encoding on the selected firmware. |
+| F07, Aux hysteresis | 03 / 30 | `w / 10`; not specified | `foreign` [Z] | Compare the exact menu, raw value, unit and encoding on the selected firmware. |
+| F08, Maximum temperature | 03 / 31 | `w / 10`; C | `foreign` [Z] | Compare the exact menu, raw value, unit and encoding on the selected firmware. |
+| F09, Defrosting start temperature | 03 / 33 | `w`; Pa | `conflict` [Z] | Source label says temperature but source unit says Pa. Preserve the word and resolve both against the menu. |
+| F10, Defrosting start temperature, 80% | 03 / 34 | `w`; Pa | `conflict` [Z] | Source label says temperature but source unit says Pa. Preserve the word and resolve both against the menu. |
+| F11, Defrosting stop | 03 / 35 | `w / 10`; not specified | `foreign` [Z] | Compare the exact menu, raw value, unit and encoding on the selected firmware. |
+| F12, Delta T Mid T Low | 03 / 52 | `w / 10`; not specified | `foreign` [Z] | Compare the exact menu, raw value, unit and encoding on the selected firmware. |
+| F13, Compressor off hysteresis | 03 / 65 | `w / 10`; not specified | `foreign` [Z] | Compare the exact menu, raw value, unit and encoding on the selected firmware. |
+| F14, ModBus Unit ID | 03 / 36 | `w`; not specified | `foreign` [Z] | Compare the exact menu, raw value, unit and encoding on the selected firmware. |
+| F15, ModBus Baud Rate | 03 / 37 | `enum {"0": 9600, "1": 19200}`; not specified | `foreign` [Z] | Compare the exact menu, raw value, unit and encoding on the selected firmware. |
+| F16, ModBus Parity | 03 / 38 | `enum {"0": "None", "1": "Even", "2": "Odd"}`; not specified | `foreign` [Z] | Compare the exact menu, raw value, unit and encoding on the selected firmware. |
+| F18, USB Enabled | 03 / 81 | Configured flag candidate `0/1`; unknown codes unresolved; not specified | `foreign` [Z] | Compare the exact menu, raw value, unit and encoding on the selected firmware. |
+| F19, Display Contrast | 03 / 51 | `w`; not specified | `foreign` [Z] | Compare the exact menu, raw value, unit and encoding on the selected firmware. |
+| F26, Enable Fan Speed 1 and 2 | 03 / 92 | Configured flag candidate `0/1`; unknown codes unresolved; not specified | `foreign` [Z] | Compare the exact menu, raw value, unit and encoding on the selected firmware. |
+| F27, Fan Speed 1 | 03 / 4 | `w`; % | `foreign` [Z] | Compare the exact menu, raw value, unit and encoding on the selected firmware. |
+| F28, Fan Speed 2 | 03 / 5 | `w`; % | `foreign` [Z] | Compare the exact menu, raw value, unit and encoding on the selected firmware. |
+| F20, Fault | — | Label only; no direct address in the source | `unmapped` [Z] | Obtain an actual direct mapping; a menu number is not an address. |
+| F21, Reset | — | Label only; no direct address in the source | `unmapped` [Z] | Establish exact function and mapping independently. |
+
+F18 is **FC03/81**, distinct from software **FC04/81**. F14–F16 describe device
+communication settings; reading them does not configure the gateway or change
+its UART. These rows grant no additional write capability.
+
 ## D06 clock: read-only candidates
 
 The pinned Python `get_time()` reads seven words from **zero-based address 200**.
@@ -203,8 +263,10 @@ retries after an exception, malformed response or timeout.
    merely to give a counter a name.
 6. **Keep unmapped fields out of a read plan.** PVT9, Hitze/Kälte, live
    PV_Eheiz/PV_WP, S2/S3/S5, Wärme, E.Arb. and DST automation need a source-backed
-   address or an independently observed protocol mapping first. Optional
-   F22–F25 comparisons apply only when those exact configuration menus exist.
+   address or an independently observed protocol mapping first. The source-backed installer
+   candidates require their own finite, explicitly selected read group and exact
+   menu comparisons; they are outside the current acquisition. F20/F21 remain
+   unmapped despite being named by the source.
 
 Before a new runtime mapping, retain the successful request/response pairing,
 invalid/unavailable cases, the selected interpretation and counterexamples.

@@ -256,3 +256,118 @@ async def test_hesp_entry_cannot_use_t300_acquisition(hass):
             blocking=True,
         )
     assert err.value.translation_key == "t300_entry_required"
+
+
+NEW_GROUPS = (
+    "d_settings",
+    "pv_settings",
+    "fan_settings",
+    "thermal_settings",
+    "defrost_pressure_settings",
+    "interface_settings",
+    "serial_settings",
+    "unassigned_heat_e",
+    "alternate_target",
+    "heater_counter",
+)
+
+
+@pytest.mark.parametrize("group", NEW_GROUPS)
+async def test_explicit_new_source_group_records_only_selected_single_reads(
+    acquisition_owner, tmp_path, group
+):
+    from custom_components.proxon_hesp.t300_acquisition import CANDIDATES
+    from tools.t300_journal import load_journal
+
+    _entry, owner, unit = acquisition_owner
+    reads = CANDIDATES[group][1]
+    for function, address in reads:
+        unit.words[function, address] = [1234]
+    await owner.acquisition.start(3600, [group])
+    values = await owner._async_update_data()
+    assert len(values) == 17
+    assert unit.calls[17:] == [(function, address, 1) for function, address in reads]
+    assert set(owner.acquisition.results) == {group}
+    result = owner.acquisition.results[group]
+    assert result["raw_words"] == [1234] * len(reads)
+    assert result["interpretation"] == "unconfirmed_candidate"
+    await owner.acquisition.stop()
+    journal = load_journal(
+        tmp_path / "proxon_hesp" / owner.acquisition.summary()["journal_file"]
+    )
+    assert journal.issues == []
+    assert len(journal.receipts) == 17 + len(reads)
+    assert {receipt["function"] for receipt in journal.receipts} <= {3, 4}
+    assert all(receipt["count"] == 1 for receipt in journal.receipts)
+
+
+async def test_independent_settings_continue_after_error_without_repeating_a_field(
+    acquisition_owner,
+):
+    from custom_components.proxon_hesp.t300_acquisition import CANDIDATES
+
+    _entry, owner, unit = acquisition_owner
+    reads = CANDIDATES["d_settings"][1]
+    for index, identity in enumerate(reads):
+        unit.words[identity] = [100 + index]
+    unit.words[3, 6] = ModbusError("synthetic unsupported source field")
+    unit.words[3, 9] = [0xFFFF]
+    await owner.acquisition.start(3600, ["d_settings"])
+    values = await owner._async_update_data()
+    assert values["software"] == "0038"
+    assert len(unit.calls) == 23
+    assert unit.calls[17:] == [(function, address, 1) for function, address in reads]
+    result = owner.acquisition.results["d_settings"]
+    assert result["error"] == "candidate_read_failed"
+    assert result["raw_words"] == [100]  # Prefix only; no false positional mapping.
+    receipts = owner.acquisition.recorder.export()["records"][17:]
+    assert receipts[1]["words"] is None
+    assert receipts[1]["error"] == "ModbusError"
+    assert receipts[2]["words"] == [0xFFFF]
+    assert receipts[-1]["words"] == [105]
+    assert owner.last_poll["success"]
+
+
+async def test_static_source_fields_are_not_repeated_in_the_next_core_poll(
+    acquisition_owner,
+):
+    from custom_components.proxon_hesp.t300_acquisition import CANDIDATES
+
+    _entry, owner, unit = acquisition_owner
+    for identity in CANDIDATES["serial_settings"][1]:
+        unit.words[identity] = [1]
+    await owner.acquisition.start(3600, ["serial_settings"])
+    await owner._async_update_data()
+    assert len(unit.calls) == 20
+    await owner._async_update_data()
+    assert len(unit.calls) == 37
+    assert not any(function == 6 for function, _address, _count in unit.calls)
+
+
+async def test_capture_limit_mid_settings_group_preserves_unattempted_fields(
+    acquisition_owner,
+):
+    from custom_components.proxon_hesp.t300_acquisition import CANDIDATES
+    from tools.t300_coverage import analyze_coverage
+
+    _entry, owner, unit = acquisition_owner
+    reads = CANDIDATES["d_settings"][1]
+    for identity in reads:
+        unit.words[identity] = [1]
+    owner.acquisition.recorder.max_entries = 20
+    await owner.acquisition.start(3600, ["d_settings"])
+    await owner._async_update_data()
+    snapshot = owner.acquisition.recorder.export()
+    assert snapshot["status"] == "entry_limit"
+    assert len(unit.calls) == 20
+    assert len(snapshot["records"]) == 20
+    report = analyze_coverage(snapshot["records"], selected_groups=["d_settings"])
+    missing = {
+        (row["function"], row["address"])
+        for row in report["selected_but_not_attempted"]
+    }
+    assert missing == set(reads[3:])
+    assert (
+        owner.acquisition.results["d_settings"]["error"]
+        == "capture_ended_during_candidate"
+    )

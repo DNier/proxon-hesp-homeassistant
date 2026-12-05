@@ -56,6 +56,16 @@ start_t300_acquisition:
             - defrost_counter
             - legionella_elapsed
             - valve_temperature_candidate
+            - d_settings
+            - pv_settings
+            - fan_settings
+            - thermal_settings
+            - defrost_pressure_settings
+            - interface_settings
+            - serial_settings
+            - unassigned_heat_e
+            - alternate_target
+            - heater_counter
     replace:
       default: false
       selector:

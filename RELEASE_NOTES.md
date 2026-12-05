@@ -3,6 +3,33 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.17.2b2 – Vollständiger Quellen-Leseplan für T300
+
+**Rein lesende Vorabversion zur Prüfung der Datenverfügbarkeit.**
+
+- Zehn neue, ausdrücklich wählbare Diagnosegruppen ergänzen den bestehenden
+  Aufnahmeplan. Mit allen Gruppen umfasst er die 66 direkten FC/Adress-Paare
+  der geprüften Quellen. Einstellungen werden stündlich, weitere Mess-/Zähler-
+  kandidaten alle ein bis fünf Minuten gelesen. Die Auswahl ist kein Beleg,
+  dass diese Register am konkreten Gerät vorhanden oder richtig gedeutet sind.
+- Bei unabhängigen Einstellungen verdeckt ein einzelner Registerfehler nicht
+  die nächsten ausdrücklich gewählten Felder. Rohwörter und Fehler bleiben pro
+  Anfrage im Journal erhalten; es werden keine Nachbaradressen ergänzt.
+- Die Offline-Auswertung weist pro Register gespeicherte Versuche, Antworten,
+  Fehler, Sentinelwerte und Zeitabstände aus. Nicht gewählte und nicht erfasste
+  Register bleiben sichtbar. Bestehende Mitschnitte werden nicht erweitert.
+- Das Registerinventar enthält jetzt auch die bisher fehlenden 21 F-Einstellungen
+  samt Quellen und offenen Bedeutungs-/Einheitenfragen.
+
+Die T300-Einrichtung bleibt lesend mit unveränderten 17 Entitäten. Diese
+Vorabversion enthält keine neue T300-Grafikkarte, keine neuen D04-Bedienelemente
+und keine Freigabe für Geräte-Schreibaktionen. Die weitere Gestaltung folgt erst
+nach dem Abgleich der tatsächlich verfügbaren Werte.
+
+Home Assistant ab **2026.12.0**. Laufende Aufnahmen vor einem Update abschließen
+und benötigte Daten sichern. Nach dem Marketplace-Update HA neu starten.
+[T300: Diagnose und Grenzen](docs/T300.md#begrenzte-registerdiagnose)
+
 ## 0.17.1 – Begrenzte T300-Registerdiagnose
 
 - Eine manuell gestartete T300-Lesediagnose protokolliert die vorhandenen

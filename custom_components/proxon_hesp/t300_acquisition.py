@@ -29,7 +29,47 @@ CANDIDATES = {
     "defrost_counter": (60, ((4, 65),)),
     "legionella_elapsed": (60, ((4, 59), (4, 60), (4, 59), (4, 60))),
     "valve_temperature_candidate": (30, ((4, 29),)),
+    # Explicit direct-source settings, not ranges or GLT offset conversions.
+    # These mostly static fields do not need a 30-second production poll.
+    "d_settings": (3600, ((3, 3), (3, 6), (3, 9), (3, 10), (3, 11), (3, 12))),
+    "pv_settings": (3600, ((3, 88), (3, 89), (3, 90), (3, 91))),
+    "fan_settings": (3600, ((3, 4), (3, 5), (3, 50), (3, 92))),
+    "thermal_settings": (
+        3600,
+        (
+            (3, 26),
+            (3, 27),
+            (3, 28),
+            (3, 29),
+            (3, 30),
+            (3, 31),
+            (3, 35),
+            (3, 52),
+            (3, 65),
+        ),
+    ),
+    "defrost_pressure_settings": (3600, ((3, 33), (3, 34))),
+    "interface_settings": (3600, ((3, 24), (3, 51), (3, 81))),
+    "serial_settings": (3600, ((3, 36), (3, 37), (3, 38))),
+    "unassigned_heat_e": (60, ((4, 23),)),
+    "alternate_target": (60, ((4, 79),)),
+    "heater_counter": (300, ((4, 48),)),
 }
+
+# Each of these fields is an independent setting. One unsupported register may
+# not hide every later source-backed field. Each is attempted at most once per
+# due pass, using the existing owner; no application retry or reconnect is added.
+INDEPENDENT_GROUPS = frozenset(
+    {
+        "d_settings",
+        "pv_settings",
+        "fan_settings",
+        "thermal_settings",
+        "defrost_pressure_settings",
+        "interface_settings",
+        "serial_settings",
+    }
+)
 
 
 def _append(path: Path, rows: list[dict], *, create: bool = False) -> None:
