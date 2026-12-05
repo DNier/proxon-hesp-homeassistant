@@ -7,6 +7,11 @@ the system.
 
 This is an independent community project. [Deutsche Hauptdokumentation](README.md)
 
+Version 0.17.0 also supports a separately connected **PROXON T300** with software
+identifier `0038` as its own configuration entry and device. This explicitly
+selected profile polls read-only Modbus registers every 30 seconds. See the
+[T300 setup guide (German)](docs/T300.md).
+
 ![PROXON airflow card showing four colour-coded air paths, temperatures and fan speeds](docs/images/proxon-airflow-card.png#gh-dark-mode-only)
 ![PROXON airflow card showing four colour-coded air paths, temperatures and fan speeds](docs/images/proxon-airflow-card-light.png#gh-light-mode-only)
 
@@ -14,7 +19,7 @@ This is an independent community project. [Deutsche Hauptdokumentation](README.m
 
 ## Manufacturer information
 
-The integration uses HESP directly and requires no Modbus module, MQTT broker or
+The HESP profile uses HESP directly and requires no Modbus module, MQTT broker or
 cloud service. Zimmermann does not support external HESP analysis. The
 [manufacturer information](docs/MANUFACTURER_INFORMATION.md) describes the scope
 for the reference P-series generation and the evidence for keeping the BDE
@@ -22,28 +27,36 @@ control panel connected.
 
 ## Install
 
-[![Open repository in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=DNier&repository=proxon-hesp-homeassistant&category=integration)
+[Home Assistant Marketplace guide](https://www.home-assistant.io/integrations/marketplace/)
 
-Use **Home Assistant 2026.9 or later**. The reference installation is a
-**PROXON P2** with LT-ZIM V1.6, PTC 4× V1.2 and BDE Comfort. The community-tested
-**FWT 2-L** has verified read-only coverage for a subset of values. Compare your
+Version 0.17.0 requires **Home Assistant 2026.12.0 or later**. The HESP reference
+installation is a **PROXON P2** with LT-ZIM V1.6, PTC 4× V1.2 and BDE Comfort.
+The community-tested **FWT 2-L** has verified read-only coverage for a subset of values. Compare your
 boards, panel and bus segment with the [compatibility guide](docs/COMPATIBILITY.md).
 
-1. Configure the gateway for transparent TCP at **19200 baud, 8N1**. Keep the
-   BDE connected and close other clients that use the gateway's TCP port.
-2. Add this repository to HACS as a custom **Integration**, download the
+1. For HESP, configure the gateway for transparent TCP at **19200 baud, 8N1**
+   and keep the BDE connected. T300 uses a separate RS485 connection and gateway
+   at **19200 baud, 8E1**, with transparent RTU over TCP. Close other clients
+   that use the selected gateway's TCP port.
+2. Open **Settings → Marketplace**, the built-in successor to HACS since Home
+   Assistant 2026.11. Use **Add from link** for this repository and install the
    [latest stable release](https://github.com/DNier/proxon-hesp-homeassistant/releases/latest)
-   and restart Home Assistant.
+   version. Restart Home Assistant if requested.
 3. Open **Settings → Devices & services → Add integration → PROXON HESP**.
    Enter the gateway host, TCP port (default `4196`), name and documented profile.
+   Add T300 as another entry with the T300 profile and the confirmed Modbus unit
+   ID (default **20**). Keep the existing HESP entry.
 
 Before an update, export recordings you want to keep and consult the
 [upgrade instructions](docs/GETTING_STARTED.md#updates-und-bestehende-installationen).
-Keep the existing integration entry.
+Updates appear under **Settings → Updates**. Restart Home Assistant after an
+integration update and keep the existing integration entry.
 
 <a name="bounded-bde-operating-display-0160"></a>
 
 ## Features and boundaries
+
+For the HESP profile:
 
 - Read temperatures, fan levels, rotational speeds, filter life and operating
   hours. **Compressor running** describes rotation. The optional
@@ -58,6 +71,13 @@ Keep the existing integration entry.
   daylight saving switch, which defaults to off. Turning the switch on can
   correct the clock immediately when fresh device time shows a difference.
   An enabled switch checks again on daylight saving transitions.
+
+The separate T300 profile creates **17 entities: 9 enabled and 8 diagnostic
+entities disabled by default**. It reports temperatures, relay states and selected
+settings using FC03/FC04 reads. It has no T300 controls or write actions. Setup
+validates the chosen profile at the supplied endpoint; it does not search the
+network. Software `0038` and the unit ID are compatibility information, not a
+unique hardware identity. [Details and limits (German)](docs/T300.md)
 
 ### Optional heat recovery estimate
 

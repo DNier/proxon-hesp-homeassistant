@@ -7,6 +7,11 @@ weiter wie gewohnt.
 
 Das Projekt wird unabhängig von Zimmermann entwickelt. [English overview](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/README.en.md)
 
+Ab Version 0.17.0 kann eine separat angeschlossene **PROXON T300** mit
+Softwarekennung `0038` als eigenes Gerät eingerichtet werden. Das ausdrücklich
+gewählte T300-Profil liest Modbus-Register im 30-Sekunden-Intervall.
+[T300 einrichten und Grenzen der Erkennung](docs/T300.md).
+
 ![PROXON-Luftstromkarte mit vier farbigen Luftwegen, Temperaturen und Lüfterdrehzahlen](docs/images/proxon-airflow-card.png#gh-dark-mode-only)
 ![PROXON-Luftstromkarte mit vier farbigen Luftwegen, Temperaturen und Lüfterdrehzahlen](docs/images/proxon-airflow-card-light.png#gh-light-mode-only)
 
@@ -14,16 +19,21 @@ Das Projekt wird unabhängig von Zimmermann entwickelt. [English overview](https
 
 ## Voraussetzungen
 
-- **Home Assistant ab 2026.9.**
-- **PROXON P2** mit LT-ZIM V1.6, PTC 4× V1.2 und BDE Comfort als geprüfte
-  Referenz. Für die **FWT 2-L** ist ein begrenzter lesender Umfang durch
+- **Home Assistant ab 2026.12.0** für Version 0.17.0.
+- **HESP-Referenz: PROXON P2** mit LT-ZIM V1.6, PTC 4× V1.2 und BDE Comfort.
+  Für die **FWT 2-L** ist ein begrenzter lesender Umfang durch
   Community-Vergleiche belegt. Vergleiche deine Ausstattung mit der
   [Kompatibilitätsübersicht](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/docs/COMPATIBILITY.md).
-- **Transparentes RS485-zu-TCP-Gateway** am unterstützten Busabschnitt, eingestellt
-  auf **19200 Baud, 8N1**. Das Bedienteil (BDE) bleibt angeschlossen. HESP wird
-  direkt übertragen und benötigt kein Modbus-Modul, MQTT oder Cloud-Konto.
+- **HESP: transparentes RS485-zu-TCP-Gateway** am unterstützten Busabschnitt,
+  eingestellt auf **19200 Baud, 8N1**. Das Bedienteil (BDE) bleibt angeschlossen.
+  HESP wird direkt übertragen und benötigt kein Modbus-Modul, MQTT oder Cloud-Konto.
+- **T300: eigener RS485-Anschluss und eigenes Gateway**, eingestellt auf
+  **19200 Baud, 8E1**, im transparenten RTU-über-TCP-Betrieb. Die bestätigte
+  Modbus-Adresse angeben; der Standardwert ist **20**.
 
 ## Was die Integration bietet
+
+Für das HESP-Profil:
 
 - Temperaturen, Luftstufen, Drehzahlen, Betriebsstunden und Filterrestlaufzeit.
 - Optionale Diagnosen wie Verdichter-Stellgröße und BDE-Anzeigen. Der Status
@@ -46,19 +56,32 @@ Das Projekt wird unabhängig von Zimmermann entwickelt. [English overview](https
   Sommer- und Winterzeit. Beim Einschalten kann der Schalter die Gerätezeit
   sofort korrigieren.
 
+Das separate T300-Profil legt **17 Entitäten** an: **9 sind aktiviert**,
+**8 weitere Diagnosen sind standardmäßig deaktiviert**. Es zeigt Temperaturen,
+gemeldete Relaiszustände und ausgewählte Einstellungen. Die Einrichtung prüft
+das ausgewählte Profil am angegebenen Gateway und legt die Entitäten an;
+eine Netzwerksuche findet nicht statt. T300 bietet keine Stellglieder oder
+Schreibaktionen. [Umfang und Einrichtung](docs/T300.md)
+
 ## Installation und Updates
 
-[![Repository in HACS öffnen](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=DNier&repository=proxon-hesp-homeassistant&category=integration)
+[Marketplace-Anleitung von Home Assistant](https://www.home-assistant.io/integrations/marketplace/)
 
-1. Dieses Repository in HACS als benutzerdefinierte **Integration** hinzufügen.
+1. **Einstellungen → Marketplace** öffnen. Marketplace ist seit Home Assistant
+   2026.11 der eingebaute Nachfolger von HACS. Dieses Repository über
+   **Add from link** hinzufügen.
 2. Die [aktuelle stabile Version](https://github.com/DNier/proxon-hesp-homeassistant/releases/latest)
-   herunterladen und Home Assistant neu starten.
+   installieren und einen gegebenenfalls angeforderten Neustart ausführen.
 3. Unter **Einstellungen → Geräte & Dienste → Integration hinzufügen**
    **PROXON HESP** auswählen. Gateway-Adresse, TCP-Port und Anlagenprofil angeben.
+   Für T300 einen weiteren Eintrag mit dem T300-Profil anlegen; den bestehenden
+   HESP-Eintrag behalten.
 
 Vor einem Update benötigte Mitschnitte herunterladen und die
 [Hinweise für bestehende Installationen](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/docs/GETTING_STARTED.md#updates-und-bestehende-installationen)
-lesen. Den bestehenden Integrationseintrag behalten.
+lesen. Updates erscheinen unter **Einstellungen → Updates**. Nach einem
+Integrationsupdate Home Assistant neu starten und den bestehenden
+Integrationseintrag behalten.
 
 ## Luftstromkarte fürs Dashboard
 
@@ -112,6 +135,7 @@ Mitschnitte und Fotos bleiben privat. Sicherheitslücken bitte
 ## Dokumentation
 
 - [Einrichtung und Fehlerhilfe](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/docs/GETTING_STARTED.md)
+- [T300 als eigenes Gerät](docs/T300.md)
 - [Hardware und Kompatibilität](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/docs/COMPATIBILITY.md)
 - [Entitäten am Hauptgerät](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/docs/ENTITY_ORGANIZATION.md)
 - [Heizräume einrichten](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/docs/ROOMS.md)

@@ -1,14 +1,23 @@
 # Contributing
 
-Contributions to documentation, passive telemetry, diagnostics and test coverage
-are welcome. Telemetry and recordings are passive. The manual button and the
-opt-in daylight saving switch share the same calendar command. Changes must
-preserve one receiving TCP connection per entry and must not introduce polling
-or control commands as a side effect of setup, reconnect or recording.
+Contributions to documentation, telemetry, diagnostics and test coverage are
+welcome. Preserve the protocol boundary between the two profiles:
+
+- **HESP** telemetry and recordings are passive. Preserve one receiving TCP
+  connection per HESP entry; setup, reconnect and recording must not add polling
+  or control commands. The manual clock button and the opt-in daylight saving
+  switch share the existing calendar command.
+- **T300** is an explicitly selected, separate read-only Modbus profile. Setup
+  validates known registers at the configured endpoint and unit ID; regular
+  polling uses the allowlisted FC03/FC04 single-register reads at a 30-second
+  interval. Use Home Assistant's shared Modbus connection lifecycle and serialized
+  requests. Do not add writes, network/address scans or HESP controls to this
+  profile. See [T300 setup and boundaries (German)](docs/T300.md).
 
 ## Development setup
 
-The project requires Python 3.14.2 or later. Development dependencies, including
+Version 0.17.0 requires Home Assistant 2026.12.0 or later and Python 3.14.2 or
+later. Development dependencies, including
 the Home Assistant test harness, are pinned through `uv.lock`.
 
 ```sh
@@ -29,6 +38,7 @@ workflow validates HACS metadata. HACS validation is not a physical-device test.
 |---|---|
 | `custom_components/proxon_hesp/` | Installable Home Assistant integration |
 | `custom_components/proxon_hesp/hesp/` | Protocol decoding and transport modules |
+| `custom_components/proxon_hesp/t300*.py` | Separate read-only T300 Modbus connection, coordinator and entities |
 | `tests/` | Protocol, Home Assistant and lifecycle regression tests |
 | `tests/fixtures/` | Minimal reviewed recorded test vectors |
 | `tools/` | Offline analysis, checksum derivation and protocol research helpers |
@@ -41,10 +51,12 @@ validate a response interpretation.
 
 ## Adding or changing a data point
 
-Provide a minimal independently recorded telegram with complete identity,
-selector, length and checksum. Explain the proposed interpretation and its
-source: display comparison, reference documentation or an explicitly experimental
-hypothesis. A valid checksum alone does not confirm meaning.
+For HESP, provide a minimal independently recorded telegram with complete identity,
+selector, length and checksum. For T300, specify the firmware profile, function,
+zero-based register address, raw word, scaling and response validation. Explain
+the proposed interpretation and its source: display comparison, reference
+documentation or an explicitly experimental hypothesis. A valid checksum alone
+does not confirm meaning.
 
 For a new entity, specify units, default enabled state, names in English and
 German, valid ranges, invalid/missing-data handling and freshness behaviour.
@@ -125,7 +137,11 @@ Before a functional release:
    fail publication. Do not overwrite an existing release.
 
 A development push does not publish a release or update a user's installation.
-HACS updates still require user installation and a Home Assistant restart.
+Users install releases through Home Assistant's built-in Marketplace (formerly
+HACS). Integration updates appear under Settings → Updates and still require
+user installation and a Home Assistant restart. The existing HACS metadata
+format and HACS validation workflow remain in use.
+[Marketplace documentation](https://www.home-assistant.io/integrations/marketplace/)
 
 ## Documentation language
 

@@ -13,7 +13,14 @@ from homeassistant.helpers.entity import DeviceInfo, EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import ProxonConfigEntry
-from .const import DEFROST_VALVE_BIT, DEFROST_VALVE_WORDS, DOMAIN, PROFILE
+from .const import (
+    CONF_PROFILE,
+    DEFROST_VALVE_BIT,
+    DEFROST_VALVE_WORDS,
+    DOMAIN,
+    PROFILE,
+    PROFILE_T300,
+)
 from .rooms import async_setup_rooms
 
 DESCRIPTIONS = (
@@ -35,6 +42,11 @@ async def async_setup_entry(
     entry: ProxonConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
+    if entry.data.get(CONF_PROFILE) == PROFILE_T300:
+        from .t300_entities import async_setup_t300_binary_sensors
+
+        await async_setup_t300_binary_sensors(hass, entry, async_add_entities)
+        return
     await async_setup_rooms(hass, entry, async_add_entities, "binary_sensor")
     led_entities = (
         [ProxonBdeGreenLed(entry)] if entry.runtime_data.profile == PROFILE else []

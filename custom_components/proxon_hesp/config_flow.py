@@ -19,10 +19,13 @@ from .const import (
     CONF_EVENT_CAPTURE,
     CONF_P2_REFERENCE_DISPLAY,
     CONF_PROFILE,
+    CONF_UNIT_ID,
     DEFAULT_PORT,
+    DEFAULT_T300_UNIT_ID,
     DOMAIN,
     PROBE_TIMEOUT,
     PROFILE,
+    PROFILE_T300,
 )
 from .hesp.transport import NoSupportedData, probe
 from .room_flow import RoomSubentryFlow
@@ -34,11 +37,15 @@ class ProxonConfigFlow(ConfigFlow, domain=DOMAIN):
     @classmethod
     @callback
     def async_get_supported_subentry_types(cls, config_entry):
+        if config_entry.data.get(CONF_PROFILE) == PROFILE_T300:
+            return {}
         return {"room": RoomSubentryFlow}
 
     @staticmethod
     @callback
     def async_get_options_flow(config_entry) -> ProxonOptionsFlow:
+        if config_entry.data.get(CONF_PROFILE) == PROFILE_T300:
+            return T300OptionsFlow()
         return ProxonOptionsFlow()
 
     def _schema(self, defaults: dict) -> vol.Schema:
@@ -49,7 +56,13 @@ class ProxonConfigFlow(ConfigFlow, domain=DOMAIN):
                     CONF_PORT, default=defaults.get(CONF_PORT, DEFAULT_PORT)
                 ): cv.port,
                 vol.Required(CONF_NAME, default=defaults.get(CONF_NAME, "PROXON")): str,
-                vol.Required(CONF_PROFILE, default=PROFILE): vol.In([PROFILE]),
+                vol.Required(
+                    CONF_PROFILE, default=defaults.get(CONF_PROFILE, PROFILE)
+                ): vol.In([PROFILE, PROFILE_T300]),
+                vol.Optional(
+                    CONF_UNIT_ID,
+                    default=defaults.get(CONF_UNIT_ID, DEFAULT_T300_UNIT_ID),
+                ): vol.All(int, vol.Range(min=1, max=247)),
             }
         )
 
@@ -62,8 +75,15 @@ class ProxonConfigFlow(ConfigFlow, domain=DOMAIN):
             data[CONF_HOST] = data[CONF_HOST].strip().lower()
             data[CONF_NAME] = data[CONF_NAME].strip()
             defaults = data
+            profile = data.get(CONF_PROFILE, PROFILE)
+            if profile == PROFILE_T300:
+                data.setdefault(CONF_UNIT_ID, DEFAULT_T300_UNIT_ID)
+            else:
+                data.pop(CONF_UNIT_ID, None)
             if not data[CONF_HOST] or not data[CONF_NAME]:
                 errors["base"] = "invalid_input"
+            elif entry and profile != entry.data.get(CONF_PROFILE):
+                errors["base"] = "profile_change_not_supported"
             elif any(
                 other.entry_id != (entry.entry_id if entry else None)
                 and other.data.get(CONF_HOST) == data[CONF_HOST]
@@ -78,7 +98,17 @@ class ProxonConfigFlow(ConfigFlow, domain=DOMAIN):
                         data[key] == entry.data[key] for key in (CONF_HOST, CONF_PORT)
                     )
                     if not same_endpoint:
-                        await probe(data[CONF_HOST], data[CONF_PORT], PROBE_TIMEOUT)
+                        if profile == PROFILE_T300:
+                            from .t300_connection import async_probe_t300
+
+                            await async_probe_t300(
+                                self.hass,
+                                data[CONF_HOST],
+                                data[CONF_PORT],
+                                data[CONF_UNIT_ID],
+                            )
+                        else:
+                            await probe(data[CONF_HOST], data[CONF_PORT], PROBE_TIMEOUT)
                 except NoSupportedData:
                     errors["base"] = "no_supported_data"
                 except OSError, TimeoutError:
@@ -110,6 +140,18 @@ class ProxonConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def async_step_reconfigure(self, user_input=None) -> ConfigFlowResult:
         return await self._step("reconfigure", user_input)
+
+
+class T300OptionsFlow(OptionsFlow):
+    """Explain fixed read-only polling without offering HESP recording options."""
+
+    async def async_step_init(self, user_input=None) -> ConfigFlowResult:
+        if user_input is not None:
+            return self.async_create_entry(data=dict(self.config_entry.options))
+        return self.async_show_form(step_id="t300", data_schema=vol.Schema({}))
+
+    async def async_step_t300(self, user_input=None) -> ConfigFlowResult:
+        return await self.async_step_init(user_input)
 
 
 class ProxonOptionsFlow(OptionsFlow):

@@ -14,7 +14,7 @@ from homeassistant.core import (
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 
-from .const import DOMAIN
+from .const import CONF_PROFILE, DOMAIN, PROFILE_T300
 
 if TYPE_CHECKING:
     from . import ProxonConfigEntry
@@ -45,6 +45,10 @@ def async_register_services(hass: HomeAssistant) -> None:
         if entry is None or entry.domain != DOMAIN:
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="entry_not_found"
+            )
+        if entry.data.get(CONF_PROFILE) == PROFILE_T300:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="hesp_entry_required"
             )
         if entry.state is not ConfigEntryState.LOADED:
             raise ServiceValidationError(

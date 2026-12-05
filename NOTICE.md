@@ -73,6 +73,20 @@ referenced from:
 These author observations are summarized alongside counterevidence from the
 original BDE recording; no master implementation is included.
 
+## T300 register references
+
+The separate T300 profile's register addresses, field meanings and scaling refer
+to `zathras777/t300`, pinned to commit
+`d24b5c1aa241a7b3d5f0acadceb9023ab4309aa8`:
+
+- https://github.com/zathras777/t300/blob/d24b5c1aa241a7b3d5f0acadceb9023ab4309aa8/t300.py
+- https://github.com/zathras777/t300/blob/d24b5c1aa241a7b3d5f0acadceb9023ab4309aa8/registers.md
+
+These are references for the register mapping. The integration uses Home
+Assistant's shared Modbus API for its own read-only implementation; no source
+files or register-list documents from that repository are bundled. See
+docs/T300.md for the supported firmware profile and interpretation limits.
+
 ## Logo
 
 The supplied PROXON logo in `custom_components/proxon_hesp/brand/` is used

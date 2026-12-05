@@ -3,6 +3,29 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.17.0 – T300 als eigenes Warmwassergerät
+
+- Das neue Profil **T300 V3.8 (Modbus, lesend)** richtet eine separat
+  angeschlossene PROXON T300 mit Softwarekennung `0038` als eigenen
+  Integrationseintrag und eigenes Gerät ein. Das Profil und die bestätigte
+  Modbus-Adresse werden ausdrücklich angegeben; Standardadresse ist **20**.
+  Die Einrichtung prüft bekannte Register am angegebenen Gateway und führt
+  keine Netzwerk- oder Adresssuche aus.
+- **17 Entitäten** zeigen Temperaturen, gemeldete Relaiszustände und ausgewählte
+  Einstellungen. **9 Entitäten sind aktiviert**, **8 zusätzliche Diagnosen
+  standardmäßig deaktiviert**. Die Abfragen verwenden ausschließlich FC03 und
+  FC04 im 30-Sekunden-Intervall. Es gibt keine T300-Stellglieder oder
+  Schreibaktionen.
+- Der vorhandene HESP-Eintrag behält seinen Empfangspfad, seine Entitäten und
+  Einstellungen. T300 erhält einen weiteren Eintrag mit eigenem Gateway:
+  **19200 Baud, 8E1** für T300; HESP verwendet weiterhin **19200 Baud, 8N1**.
+
+**Home Assistant ab 2026.12.0 ist erforderlich.** Vor dem Update benötigte
+flüchtige HESP-Mitschnitte über die Integrationsdiagnose sichern. Nach dem
+Marketplace-Update unter **Einstellungen → Updates** Home Assistant neu starten
+und den bestehenden HESP-Eintrag behalten.
+[T300 einrichten und Grenzen der Zuordnung](docs/T300.md)
+
 ## 0.16.38 – Rückwärmzahl als optionale Schätzung
 
 - **Rückwärmzahl (Schätzung)** ist eine optionale Prozent-Messreihe für
