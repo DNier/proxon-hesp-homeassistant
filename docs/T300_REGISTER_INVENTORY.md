@@ -207,6 +207,34 @@ invalid/unavailable cases, the selected interpretation and counterexamples.
 Configured targets and flags are not physical output measurements. The existing
 read-only release and its entity identities remain the baseline. [I]
 
+## Unreleased write preparation
+
+`t300_write_plan.py` prepares immutable D04 and temperature intents. Temperature
+intents require an explicitly sourced write range; the read plausibility range
+is not authorization. Calendar proposals preserve register 206 and describe an
+unordered target only. They authorize neither FC16 nor a sequence of FC06 writes.
+
+`t300_commands.py` is an offline transaction component, not a production platform
+or a native-HA transport adapter. It requires a verified single-frame port,
+explicit capability policy and the existing owner's operation lock. It freshly
+checks software, write permission and the current value before one writer call.
+Errors and mismatches inhibit further writes until explicit read-only
+reconciliation, including when a missing ACK is followed by a matching value.
+Neither F17 nor a rollback is written by this component.
+
+The synthetic loopback tool `tools/check_t300_write_transport.py` distinguishes
+one API call from one wire frame. With modbus-connection 4.12.8/tmodbus 1.1.0,
+native HA repeats a Busy response internally, whereas a lost ACK remains a
+timeout without a replay. API-level acquisition receipts therefore bound a
+backend operation, including pacing and possible internal retries; they cannot
+establish a count of physical transmissions.
+
+The candidate patch in `tools/patches/` disables Busy retries at all five client
+factories. It has only been exercised on an isolated private source copy. It is
+not installed, released, applied on startup or a production dependency override.
+Production binding, a supported one-attempt transport policy, clock-write
+procedure and the first device/display acceptance remain outstanding.
+
 [I]: https://github.com/DNier/proxon-hesp-homeassistant/blob/6cc17760fdf3e041977466f85a8fc33b621c2feb/custom_components/proxon_hesp/t300.py#L21-L71
 [Z]: https://github.com/zathras777/t300/blob/d24b5c1aa241a7b3d5f0acadceb9023ab4309aa8/t300.py#L10-L157
 [ZC]: https://github.com/zathras777/t300/blob/d24b5c1aa241a7b3d5f0acadceb9023ab4309aa8/t300.py#L224-L234

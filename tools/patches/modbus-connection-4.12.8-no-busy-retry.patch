@@ -1,0 +1,42 @@
+--- a/src/modbus_connection/tmodbus/__init__.py
++++ b/src/modbus_connection/tmodbus/__init__.py
+@@ -253,6 +253,7 @@
+                     timeout=self._timeout,
+                     auto_reconnect=False,
+                     response_retry_strategy=_RESPONSE_RETRIES,
++                    retry_on_device_busy=False,
+                     retry_on_device_failure=False,
+                     on_connection_lost=self._on_connection_lost,
+                 )
+@@ -263,6 +264,7 @@
+                 timeout=self._timeout,
+                 auto_reconnect=False,
+                 response_retry_strategy=_RESPONSE_RETRIES,
++                retry_on_device_busy=False,
+                 retry_on_device_failure=False,
+                 on_connection_lost=self._on_connection_lost,
+             )
+@@ -275,6 +277,7 @@
+                 timeout=self._timeout,
+                 auto_reconnect=False,
+                 response_retry_strategy=_RESPONSE_RETRIES,
++                retry_on_device_busy=False,
+                 retry_on_device_failure=False,
+                 on_connection_lost=self._on_connection_lost,
+             )
+@@ -286,6 +289,7 @@
+                 timeout=self._timeout,
+                 auto_reconnect=False,
+                 response_retry_strategy=_RESPONSE_RETRIES,
++                retry_on_device_busy=False,
+                 retry_on_device_failure=False,
+                 ssl=await params.create_ssl_context(),
+                 on_connection_lost=self._on_connection_lost,
+@@ -304,6 +308,7 @@
+             stopbits=StopBits(params.stopbits),
+             auto_reconnect=False,
+             response_retry_strategy=_RESPONSE_RETRIES,
++            retry_on_device_busy=False,
+             retry_on_device_failure=False,
+             on_connection_lost=self._on_connection_lost,
+         )
