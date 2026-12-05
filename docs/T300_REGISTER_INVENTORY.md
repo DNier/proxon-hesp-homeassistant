@@ -229,7 +229,16 @@ the older manual. The T300 3.0 manual currently linked by the manufacturer also
 states a weekly **70 °C** cycle (printed page 10); document age alone therefore
 does not resolve this discrepancy. That manual describes time/date on printed
 page 12 but supplies no direct Modbus register or clock-write procedure.
-Applicability to direct software `0038` is unconfirmed. [G] [M] [M3]
+The 2026 T3003.0 manual explicitly identifies software **210**, rather than
+this profile's `0038`; its date is not evidence that it applies to the selected
+controller. [M3]
+
+Target ranges also differ: the 2019 operating manual's FAQ states **15–60 °C**,
+the GLT table states **20–55 °C**, and the pinned direct ESPHome number entity
+chooses **10–65 °C** in one-degree steps. These are document/interface claims,
+not a device-validated common write range. Do not select one, combine them or
+use the read decoder's plausibility range as write authorization. Confirm the
+actual menu and permitted increments before exposing a target control. [M] [G] [S]
 
 ## Finite, question-driven reading list
 
