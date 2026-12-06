@@ -77,7 +77,12 @@ For the HESP profile:
 
 The separate T300 profile creates **17 entities: 9 enabled and 8 diagnostic
 entities disabled by default**. It reports temperatures, relay states and selected
-settings using FC03/FC04 reads. It has no T300 controls or write actions. Setup
+settings using FC03/FC04 reads. Since 0.17.2b3, an explicit, disabled-by-default
+D04 option adds a switch for the configured Legionella function. Version
+0.17.2b4 adds a separate, also disabled-by-default qualification action for
+the H201 minute word only. This does not qualify full DateTime/calendar controls
+or automatic DST. See [control and acceptance limits](docs/T300_WRITE_ACCEPTANCE.md).
+Setup
 validates the chosen profile at the supplied endpoint; it does not search the
 network. Software `0038` and the unit ID are compatibility information, not a
 unique hardware identity. [Details and limits (German)](docs/T300.md)
