@@ -60,7 +60,7 @@ four PV settings, input 23, input 48 and alternate target input 79. Unmapped
 screen fields add further open questions. A long capture of the selected subset
 cannot provide retrospective observations of registers it never read. Static
 menu comparisons and the missing candidate-read coverage must be completed
-separately before claiming complete device coverage. The unreleased extension
+separately before claiming complete device coverage. The 0.17.2b2 extension
 adds ten explicit groups for those 34 missing identities, with hourly static
 settings and one- to five-minute dynamic samples. Selecting them changes only
 the next explicitly started acquisition; it does not extend an existing capture
@@ -282,7 +282,7 @@ invalid/unavailable cases, the selected interpretation and counterexamples.
 Configured targets and flags are not physical output measurements. The existing
 read-only release and its entity identities remain the baseline. [I]
 
-## Offline analysis and unreleased write preparation
+## Offline analysis and opt-in D04 preparation
 
 The independent [offline journal analyzer](T300_ANALYSIS.md) reports source
 integrity, decoded core polls, gaps and bounded compressor-relay cycles. It does
@@ -312,16 +312,16 @@ establish a count of physical transmissions.
 The prepared `t300_strict_port.py` uses the public `tmodbus` factory with Busy
 and failure retries disabled and a one-attempt response strategy. Synthetic
 loopback checks also cover lost ACKs, cancellation and malformed responses. It
-requires an exclusive owner handover. The unreleased D04 opt-in candidate
+requires an exclusive owner handover. The 0.17.2b3 D04 opt-in candidate
 connects it only after the former owner is fully closed; it never runs alongside
 that entry's native owner. The earlier isolated dependency-patch
 experiment has been retained privately as historical evidence; no dependency
 patch or production override is shipped by this preparation.
 
 Native D04 controls, the entry/endpoint-bound guard, persistent creation marker
-and explicit setup option are prepared in an unreleased candidate. The clock
-write procedure, device/display acceptance and final deployment remain
-outstanding; published 0.17.2b2 retains its read-only setup. See the concrete
+and explicit setup option form the 0.17.2b3 D04 acceptance candidate. The clock
+write procedure and device/display acceptance remain outstanding; 0.17.2b2
+retains its read-only setup. See the concrete
 [acceptance preparation](T300_WRITE_ACCEPTANCE.md).
 
 [I]: https://github.com/DNier/proxon-hesp-homeassistant/blob/6cc17760fdf3e041977466f85a8fc33b621c2feb/custom_components/proxon_hesp/t300.py#L21-L71

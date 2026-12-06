@@ -1,9 +1,10 @@
 # T300 control preparation and device acceptance
 
 Release 0.17.2b2 contains the dormant control foundation and the expanded
-read-only acquisition groups. This branch prepares explicit D04 setup and
-options on that release; it has not been published or installed. No physical
-T300 write or display acceptance is implied by synthetic tests.
+read-only acquisition groups. Release 0.17.2b3 adds explicit, disabled-by-default
+D04 setup and options as a device-acceptance candidate. Physical T300 writes
+and display acceptance remain outstanding; publishing this candidate does not
+establish them.
 
 ## Prepared behavior
 
