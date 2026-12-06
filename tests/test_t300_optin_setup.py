@@ -115,6 +115,20 @@ async def setup_state(hass, tmp_path, monkeypatch):
             async_close=port.close,
         )
 
+    async def load_readonly(_hass, entry):
+        path = state.ledger_paths.get(entry.entry_id)
+        if path is None:
+            return None
+        guard = T300WriteGuard(
+            path,
+            entry.entry_id,
+            binding=command_guard_binding(entry),
+            require_existing=True,
+        )
+        await guard.initialize()
+        state.guards.append(guard)
+        return guard
+
     def entry(*, enabled=True):
         item = MockConfigEntry(
             domain=DOMAIN,
@@ -141,6 +155,10 @@ async def setup_state(hass, tmp_path, monkeypatch):
         patch(
             "custom_components.proxon_hesp.t300_control_setup.async_prepare_control_owner",
             side_effect=prepare,
+        ),
+        patch(
+            "custom_components.proxon_hesp.t300_control_setup.async_load_control_guard",
+            side_effect=load_readonly,
         ),
     ):
         yield state
@@ -332,7 +350,9 @@ async def test_disable_revokes_a_queued_write_before_reload_listener_runs(
         if not queued.done():
             queued.cancel()
     await hass.async_block_till_done()
-    assert entry.runtime_data.commands is None
+    assert not entry.runtime_data.commands.policy.enabled
+    assert not entry.runtime_data.control_capabilities
+    assert entry.runtime_data.unit.writes == 0
 
 
 async def test_pending_survives_disable_and_reenable_without_replay(hass, setup_state):
@@ -352,7 +372,10 @@ async def test_pending_survives_disable_and_reenable_without_replay(hass, setup_
         entry, options={CONF_T300_LEGIONELLA_CONTROL: False}
     )
     await hass.async_block_till_done()
-    assert entry.runtime_data.commands is None
+    assert not entry.runtime_data.commands.policy.enabled
+    assert not entry.runtime_data.control_capabilities
+    assert entry.runtime_data.commands.write_guard.pending == pending
+    assert entry.runtime_data.unit.writes == 0
     assert not entry.runtime_data.unit.strict
     assert ledger.read_bytes() == after_uncertain
     assert not original.unit.connected

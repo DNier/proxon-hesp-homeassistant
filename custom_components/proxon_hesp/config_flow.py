@@ -19,6 +19,7 @@ from .const import (
     CONF_EVENT_CAPTURE,
     CONF_P2_REFERENCE_DISPLAY,
     CONF_PROFILE,
+    CONF_T300_CLOCK_MINUTE_QUALIFICATION,
     CONF_T300_LEGIONELLA_CONTROL,
     CONF_UNIT_ID,
     DEFAULT_PORT,
@@ -175,14 +176,15 @@ def _t300_acquiring(entry) -> bool:
 
 
 class T300OptionsFlow(OptionsFlow):
-    """Offer a single explicit D04 capability; calendar remains unverified."""
+    """Separate D04 operation from the bounded, opt-in minute qualification."""
 
     async def async_step_init(self, user_input=None) -> ConfigFlowResult:
         errors = {}
-        enabled = self.config_entry.options.get(CONF_T300_LEGIONELLA_CONTROL) is True
+        keys = (CONF_T300_LEGIONELLA_CONTROL, CONF_T300_CLOCK_MINUTE_QUALIFICATION)
+        enabled = {key: self.config_entry.options.get(key) is True for key in keys}
         if user_input is not None:
-            desired = user_input.get(CONF_T300_LEGIONELLA_CONTROL, enabled)
-            if type(desired) is not bool:
+            desired = {key: user_input.get(key, enabled[key]) for key in keys}
+            if any(type(value) is not bool for value in desired.values()):
                 errors["base"] = "invalid_input"
             elif desired != enabled and _t300_acquiring(self.config_entry):
                 errors["base"] = "t300_acquisition_active"
@@ -190,14 +192,15 @@ class T300OptionsFlow(OptionsFlow):
                 options = dict(self.config_entry.options)
                 # Preserve internal persistence markers and unrelated options.
                 # Merely inspecting/confirming the default requires no reload.
-                if desired or CONF_T300_LEGIONELLA_CONTROL in options:
-                    options[CONF_T300_LEGIONELLA_CONTROL] = desired
+                for key in keys:
+                    if desired[key] or key in options:
+                        options[key] = desired[key]
                 return self.async_create_entry(data=options)
         return self.async_show_form(
             step_id="t300",
             data_schema=self.add_suggested_values_to_schema(
-                vol.Schema({vol.Optional(CONF_T300_LEGIONELLA_CONTROL): bool}),
-                {CONF_T300_LEGIONELLA_CONTROL: enabled},
+                vol.Schema({vol.Optional(key): bool for key in keys}),
+                enabled,
             ),
             errors=errors,
         )

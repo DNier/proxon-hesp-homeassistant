@@ -118,3 +118,36 @@ reconcile_t300_command:
           min: 0
           max: 65533
           mode: box
+qualify_t300_clock_minute:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: proxon_hesp
+    expected_words:
+      required: true
+      selector:
+        object:
+    target_minute:
+      required: true
+      selector:
+        number:
+          min: 12
+          max: 52
+          mode: box
+reconcile_t300_clock_minute:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: proxon_hesp
+    operation_id:
+      required: true
+      selector:
+        text:
+    expected_words:
+      required: true
+      selector:
+        object:

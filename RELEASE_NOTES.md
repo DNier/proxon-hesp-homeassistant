@@ -3,6 +3,42 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.17.2b4 – Begrenzte T300-Minutenqualifikation
+
+**Unveröffentlichter Testkandidat für ein separat abgestimmtes Gerätefenster.**
+
+- Eine eigene, zunächst ausgeschaltete Option erlaubt ausschließlich die
+  Qualifikationsaktion für das Minutenwort H201. D04-Freigabe allein erlaubt
+  keine Minutenänderung. Die Aktion verlangt ein ausdrücklich gewähltes vollständiges
+  Sieben-Wort-Vorbild und als Ziel genau Minute +2 bei Ausgangsminute 10–50.
+  Format 1, gültiges Berliner Datum und ISO-Wochentag sind erforderlich;
+  mehrdeutige oder nicht existierende lokale Zeiten werden abgewiesen.
+- Frische doppelte Kalenderlesung, ein einziger FC06 auf H201 und vollständiges
+  Rücklesen teilen denselben exklusiven Verbindungsbesitzer, dieselbe
+  Operationssperre und denselben dauerhaften Guard wie D04. Andere Kalenderwörter
+  müssen unverändert bleiben. Es gibt keine Schreibwiederholung, Rückstellung,
+  FC16- oder H206-/DST-Schreibfunktion.
+- Unklare Ausgänge sperren alle weiteren Schreibversuche. Eine eigene,
+  ausdrücklich angeforderte Kalender-Reconciliation liest ausschließlich und
+  funktioniert auch ohne Schreibadapter, F17-Freigabe oder aktivierte
+  Schreiboptionen. Sie erfindet keine fehlende Quittung; Setup und Polling
+  lösen keine Unklarheit automatisch auf.
+- Bestehende D04-History der Version 1 bleibt unverändert erhalten. Neue
+  Clock-Ereignisse der Version 2 sind für den b3-Decoder nicht lesbar; ein
+  Rückweg mit aktivierter D04-Bedienung braucht einen kompatiblen Decoder.
+  History niemals löschen oder zurücksetzen. Der mögliche rein lesende Rückweg
+  mit ausgeschalteter Bedienung ist in den Abnahmegrenzen beschrieben.
+
+Diese Vorabversion bietet keine DateTime-Entität und bestätigt weder eine
+vollständige Kalenderprozedur noch automatische Sommerzeit. Veröffentlichung
+oder Installation autorisieren keinen physischen Minutentest: exaktes Vorbild,
+Ziel und Gerätefenster bleiben gesondert abzustimmen. Bestehende Entitätskennungen
+und die D04-Bedienung bleiben erhalten.
+
+Home Assistant ab **2026.12.0**. Laufende Aufnahmen vor einem freigegebenen Update
+abschließen und benötigte Daten sichern.
+[Minutenqualifikation und Downgrade-Grenzen](docs/T300_WRITE_ACCEPTANCE.md#unreleased-bounded-h201-minute-qualification)
+
 ## 0.17.2b3 – D04-Bedienung als Abnahmekandidat
 
 **Vorabversion zur gesondert abgestimmten D04-Geräteabnahme.**

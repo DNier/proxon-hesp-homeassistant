@@ -19,6 +19,7 @@ from pathlib import Path
 from homeassistant.const import CONF_HOST, CONF_PORT
 
 from .const import (
+    CONF_T300_CLOCK_MINUTE_QUALIFICATION,
     CONF_T300_CONTROL_GUARD_CREATED,
     CONF_T300_LEGIONELLA_CONTROL,
     CONF_UNIT_ID,
@@ -207,11 +208,15 @@ def _binding(entry, config):
 
 
 def _opted_in(entry, policy):
-    if (
-        "legionella_config" in policy.allowed_capabilities
-        and entry.options.get(CONF_T300_LEGIONELLA_CONTROL) is not True
+    for capability, option in (
+        ("legionella_config", CONF_T300_LEGIONELLA_CONTROL),
+        ("clock_minute_qualification", CONF_T300_CLOCK_MINUTE_QUALIFICATION),
     ):
-        _fail("t300_control_opt_in_required")
+        if (
+            capability in policy.allowed_capabilities
+            and entry.options.get(option) is not True
+        ):
+            _fail("t300_control_opt_in_required")
 
 
 @dataclass(frozen=True, slots=True)
@@ -259,6 +264,71 @@ class PreparedControlOwner:
     async def async_close(self):
         """Close this owner only; never modify its ledger or marker."""
         await _finish(self.port.close())
+
+
+async def async_load_control_guard(hass, entry):
+    """Load existing marked history for read-only reconciliation, never create it.
+
+    A disabled option does not discard an unresolved intent. Native read-only
+    setup keeps its current connection and does not construct a strict writer.
+    Missing, orphaned or corrupt history remains an error, never a fresh start.
+    """
+    if (
+        entry.domain != DOMAIN
+        or not isinstance(entry.entry_id, str)
+        or not _ENTRY.fullmatch(entry.entry_id)
+        or type(entry.options.get(CONF_T300_CONTROL_GUARD_CREATED, False)) is not bool
+        or hass.is_stopping
+    ):
+        _fail("invalid_t300_control_entry")
+    locks = hass.data.setdefault(_LOCKS_KEY, {})
+    async with locks.setdefault(entry.entry_id, asyncio.Lock()):
+        try:
+            config = StrictPortConfig(
+                entry.data[CONF_HOST].strip().lower(),
+                entry.data[CONF_PORT],
+                entry.data.get(CONF_UNIT_ID, DEFAULT_T300_UNIT_ID),
+            )
+            binding = _binding(entry, config)
+            marker_path = Path(
+                hass.config.path(
+                    DOMAIN, f"t300-write-guard-created-{entry.entry_id}.json"
+                )
+            )
+            ledger = Path(
+                hass.config.path(DOMAIN, f"t300-writes-{entry.entry_id}.jsonl")
+            )
+            expected = {
+                "format": 1,
+                "entry_id": entry.entry_id,
+                "binding": copy.deepcopy(binding),
+                "guard_created": True,
+            }
+            marker_present = await _finish(
+                hass.async_add_executor_job(_marker, marker_path, expected, True)
+            )
+            ledger_present = await _finish(hass.async_add_executor_job(_exists, ledger))
+            if not marker_present and not ledger_present:
+                if entry.options.get(CONF_T300_CONTROL_GUARD_CREATED) is True:
+                    _fail("t300_control_history_missing")
+                return None
+            if not marker_present or not ledger_present:
+                _fail("t300_control_history_missing")
+            guard = T300WriteGuard(
+                ledger,
+                entry.entry_id,
+                binding=binding,
+                executor=hass.async_add_executor_job,
+                require_existing=True,
+            )
+            await guard.initialize()
+            if hass.is_stopping or guard.binding != _binding(entry, config):
+                _fail("t300_control_owner_changed")
+            return guard
+        except ControlSetupError, WriteGuardError:
+            raise
+        except Exception:
+            raise ControlSetupError("t300_control_setup_failed") from None
 
 
 async def async_prepare_control_owner(hass, entry, policy):

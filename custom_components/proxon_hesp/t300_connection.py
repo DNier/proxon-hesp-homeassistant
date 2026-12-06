@@ -15,6 +15,7 @@ from modbus_connection import ModbusError, ModbusSerialParams
 
 from .const import (
     CONF_PROFILE,
+    CONF_T300_CLOCK_MINUTE_QUALIFICATION,
     CONF_T300_LEGIONELLA_CONTROL,
     CONF_UNIT_ID,
     DEFAULT_T300_UNIT_ID,
@@ -128,24 +129,46 @@ async def async_probe_t300(
 
 async def async_setup_t300_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Keep the shared reader default; an opted-in owner handles all T300 I/O."""
-    from .t300_control_setup import ControlSetupError, async_prepare_control_owner
-
-    enabled = entry.options.get(CONF_T300_LEGIONELLA_CONTROL, False)
-    if type(enabled) is not bool:
-        raise UpdateFailed("Invalid T300 control configuration")
-    policy = WritePolicy(
-        enabled=enabled,
-        allowed_capabilities=frozenset({"legionella_config"})
-        if enabled
-        else frozenset(),
+    from .t300_control_setup import (
+        ControlSetupError,
+        async_load_control_guard,
+        async_prepare_control_owner,
     )
+
+    controls = {
+        "legionella_config": entry.options.get(CONF_T300_LEGIONELLA_CONTROL, False),
+        "clock_minute_qualification": entry.options.get(
+            CONF_T300_CLOCK_MINUTE_QUALIFICATION, False
+        ),
+    }
+    if any(type(value) is not bool for value in controls.values()):
+        raise UpdateFailed("Invalid T300 control configuration")
+    capabilities = frozenset(key for key, enabled in controls.items() if enabled)
+    policy = WritePolicy(
+        enabled=bool(capabilities),
+        allowed_capabilities=capabilities,
+    )
+
+    def options_current():
+        return controls == {
+            "legionella_config": entry.options.get(CONF_T300_LEGIONELLA_CONTROL, False),
+            "clock_minute_qualification": entry.options.get(
+                CONF_T300_CLOCK_MINUTE_QUALIFICATION, False
+            ),
+        }
+
     try:
         owner = await async_prepare_control_owner(hass, entry, policy)
+        readonly_guard = (
+            await async_load_control_guard(hass, entry) if owner is None else None
+        )
     except ControlSetupError, WriteGuardError:
         raise ConfigEntryError("T300 control history requires investigation") from None
     coordinator = None
     unit = None
     try:
+        if not options_current():
+            raise UpdateFailed("T300 control configuration changed during setup")
         if owner is None:
             unit = async_get_unit(
                 hass,
@@ -161,7 +184,11 @@ async def async_setup_t300_entry(hass: HomeAssistant, entry: ConfigEntry) -> boo
         coordinator.control_owner = owner
         if owner is not None:
             coordinator.prepare_controls(owner.guard, owner.policy)
+        elif readonly_guard is not None:
+            coordinator.prepare_readonly_reconciliation(readonly_guard)
         await coordinator.async_config_entry_first_refresh()
+        if not options_current():
+            raise UpdateFailed("T300 control configuration changed during setup")
         entry.runtime_data = coordinator
         await hass.config_entries.async_forward_entry_setups(
             entry, _platforms(coordinator)

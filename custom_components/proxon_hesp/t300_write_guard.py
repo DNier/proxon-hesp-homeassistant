@@ -21,6 +21,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from .t300_clock_qualification import CAPABILITY as CLOCK_MINUTE
+from .t300_clock_qualification import calendar_words, minute_intent
+
 MAX_BYTES = 4 * 1024 * 1024
 MAX_EVENTS = 10_000
 MAX_LINE_BYTES = 4096
@@ -77,6 +80,23 @@ def _binding(value):
 
 
 def _intent(value):
+    if type(value) is dict and value.get("capability") == CLOCK_MINUTE:
+        if value.keys() != {
+            "capability",
+            "address",
+            "requested_raw",
+            "before_raw",
+            "source_id",
+            "expected_words",
+        }:
+            _fail("invalid_guard_clock_intent")
+        try:
+            checked = minute_intent(value["expected_words"], value["requested_raw"])
+        except ValueError:
+            _fail("invalid_guard_clock_intent")
+        if value != checked.guard_intent() or type(value["address"]) is not int:
+            _fail("invalid_guard_clock_intent")
+        return copy.deepcopy(value)
     if type(value) is not dict or value.keys() != {
         "capability",
         "address",
@@ -105,6 +125,31 @@ def _intent(value):
 
 
 def _result(value, pending, kind):
+    if pending["intent"]["capability"] == CLOCK_MINUTE:
+        if type(value) is not dict or value.keys() != {
+            "after_words",
+            "acknowledged",
+            "error_code",
+        }:
+            _fail("invalid_guard_clock_result")
+        try:
+            after = calendar_words(value["after_words"])
+        except ValueError:
+            _fail("invalid_guard_clock_result")
+        error = value["error_code"]
+        if type(value["acknowledged"]) is not bool or (
+            error is not None
+            and (not isinstance(error, str) or not _CODE.fullmatch(error))
+        ):
+            _fail("invalid_guard_clock_result")
+        if kind == "verified":
+            intent = pending["intent"]
+            expected = minute_intent(intent["expected_words"], intent["requested_raw"])
+            if after != expected.target_words or not value["acknowledged"] or error:
+                _fail("unverified_guard_clock_result")
+        elif value["acknowledged"] or error != "explicit_read_reconciliation":
+            _fail("invalid_guard_clock_reconciliation")
+        return copy.deepcopy(value)
     if type(value) is not dict or value.keys() != {
         "after_raw",
         "acknowledged",
@@ -174,7 +219,7 @@ def _replay(data, entry_id, binding, identity):
             _fail("invalid_guard_event")
         if (
             type(event["version"]) is not int
-            or event["version"] != 1
+            or event["version"] not in (1, 2)
             or type(event["sequence"]) is not int
             or event["sequence"] != sequence
             or event["entry_id"] != entry_id
@@ -192,8 +237,13 @@ def _replay(data, entry_id, binding, identity):
             _fail("invalid_guard_timestamp")
         kind, token = event["kind"], event["operation_id"]
         if sequence == 1:
-            if kind != "initialized" or any(
-                event[key] is not None for key in ("operation_id", "intent", "result")
+            if (
+                event["version"] != 1
+                or kind != "initialized"
+                or any(
+                    event[key] is not None
+                    for key in ("operation_id", "intent", "result")
+                )
             ):
                 _fail("missing_guard_initialization")
         elif kind == "pending":
@@ -201,6 +251,10 @@ def _replay(data, entry_id, binding, identity):
             if pending is not None or token in seen or event["result"] is not None:
                 _fail("invalid_guard_pending_transition")
             _intent(event["intent"])
+            if event["version"] != (
+                2 if event["intent"]["capability"] == CLOCK_MINUTE else 1
+            ):
+                _fail("invalid_guard_event_version")
             pending = event
             seen.add(token)
         elif kind in ("verified", "reconciled"):
@@ -210,6 +264,8 @@ def _replay(data, entry_id, binding, identity):
             if event["intent"] is not None:
                 _fail("invalid_guard_resolution_transition")
             _result(event["result"], pending, kind)
+            if event["version"] != pending["version"]:
+                _fail("invalid_guard_event_version")
             pending = None
         else:
             _fail("invalid_guard_transition")
@@ -410,8 +466,16 @@ class T300WriteGuard:
         return copy.deepcopy(self._state.pending) if self._state is not None else None
 
     def _event(self, kind, *, operation_id=None, intent=None, result=None):
+        previous = self.pending
+        version = (
+            2
+            if intent is not None and intent["capability"] == CLOCK_MINUTE
+            else previous["version"]
+            if result is not None and previous
+            else 1
+        )
         return {
-            "version": 1,
+            "version": version,
             "sequence": self._state.sequence + 1 if self._state else 1,
             "entry_id": self._entry_id,
             "binding": copy.deepcopy(self._binding),
