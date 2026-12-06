@@ -1,4 +1,6 @@
-"""Entry-scoped, bounded T300 acquisition actions; no device write services."""
+"""Bounded acquisition and explicit read-only command reconciliation."""
+
+from dataclasses import asdict
 
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntryState
@@ -8,6 +10,7 @@ from homeassistant.helpers import config_validation as cv
 
 from .const import CONF_PROFILE, DOMAIN, PROFILE_T300
 from .t300_acquisition import CANDIDATES
+from .t300_commands import CommandRejected
 
 
 def _integer(value):
@@ -108,6 +111,25 @@ def async_register_t300_services(hass: HomeAssistant) -> None:
                 translation_domain=DOMAIN, translation_key="t300_invalid_cursor"
             ) from err
 
+    async def reconcile(call: ServiceCall) -> dict:
+        coordinator = runtime(call)
+        commands = getattr(coordinator, "commands", None)
+        if commands is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="t300_control_unavailable"
+            )
+        try:
+            result = await commands.reconcile(
+                expected_raw=call.data["expected_raw"],
+                expected_operation_id=call.data["operation_id"],
+            )
+        except CommandRejected:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="t300_reconciliation_failed",
+            ) from None
+        return asdict(result)
+
     hass.services.async_register(
         DOMAIN,
         "start_t300_acquisition",
@@ -127,5 +149,22 @@ def async_register_t300_services(hass: HomeAssistant) -> None:
         "read_t300_acquisition",
         read,
         schema=READ_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "reconcile_t300_command",
+        reconcile,
+        schema=vol.Schema(
+            {
+                **ENTRY_SCHEMA,
+                vol.Required("operation_id"): vol.All(
+                    cv.string, vol.Match(r"^[0-9a-f]{32}$")
+                ),
+                vol.Required("expected_raw"): vol.All(
+                    _integer, vol.Range(min=0, max=65533)
+                ),
+            }
+        ),
         supports_response=SupportsResponse.ONLY,
     )

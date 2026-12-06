@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
@@ -17,6 +18,8 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.proxon_hesp.config_flow import ProxonConfigFlow
 from custom_components.proxon_hesp.const import (
     CONF_PROFILE,
+    CONF_T300_CONTROL_GUARD_CREATED,
+    CONF_T300_LEGIONELLA_CONTROL,
     CONF_UNIT_ID,
     DOMAIN,
     PROFILE,
@@ -185,13 +188,137 @@ async def test_t300_has_no_rooms_or_hesp_capture_options(hass):
         assert form["type"] is FlowResultType.FORM
         assert form["step_id"] == "t300"
         assert form["data_schema"]({}) == {}
-        assert form["data_schema"].schema == {}
+        assert list(form["data_schema"]({"t300_legionella_control": True})) == [
+            "t300_legionella_control"
+        ]
         result = await hass.config_entries.options.async_configure(form["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert entry.options == {}
     assert entry.subentries == {}
     t300_probe.assert_not_called()
     hesp_probe.assert_not_called()
+
+
+@pytest.mark.parametrize("recording", [False, True])
+async def test_t300_control_option_preserves_marker_and_never_opens_a_connection(
+    hass, recording
+):
+    original = {CONF_T300_CONTROL_GUARD_CREATED: True, "future_option": "keep"}
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="control-option-t300",
+        data={**INPUT, CONF_UNIT_ID: 20},
+        options=original,
+    )
+    entry.add_to_hass(hass)
+    entry.runtime_data = SimpleNamespace(
+        acquisition=SimpleNamespace(recording=recording)
+    )
+    with patch(T300_PROBE) as probe:
+        form = await hass.config_entries.options.async_init(entry.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            form["flow_id"], {CONF_T300_LEGIONELLA_CONTROL: True}
+        )
+    probe.assert_not_called()
+    if recording:
+        assert result["type"] is FlowResultType.FORM
+        assert result["errors"] == {"base": "t300_acquisition_active"}
+        assert entry.options == original
+    else:
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert entry.options == {**original, CONF_T300_LEGIONELLA_CONTROL: True}
+
+
+async def test_t300_disabling_control_retains_persistence_marker(hass):
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="disable-t300-control",
+        data=INPUT,
+        options={
+            CONF_T300_LEGIONELLA_CONTROL: True,
+            CONF_T300_CONTROL_GUARD_CREATED: True,
+        },
+    )
+    entry.add_to_hass(hass)
+    form = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        form["flow_id"], {CONF_T300_LEGIONELLA_CONTROL: False}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options == {
+        CONF_T300_LEGIONELLA_CONTROL: False,
+        CONF_T300_CONTROL_GUARD_CREATED: True,
+    }
+
+
+async def test_t300_reconfigure_during_acquisition_never_probes_or_saves(hass):
+    entry = MockConfigEntry(domain=DOMAIN, unique_id="busy-t300", data=INPUT)
+    entry.add_to_hass(hass)
+    entry.runtime_data = SimpleNamespace(acquisition=SimpleNamespace(recording=True))
+    with patch(T300_PROBE) as probe:
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={
+                "source": config_entries.SOURCE_RECONFIGURE,
+                "entry_id": entry.entry_id,
+            },
+            data={**INPUT, "host": "changed.test"},
+        )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "t300_acquisition_active"}
+    assert entry.data == INPUT
+    probe.assert_not_called()
+
+
+@pytest.mark.parametrize("endpoint_change", [{"host": "changed.test"}, {"port": 4197}])
+async def test_t300_reconfigure_rechecks_capture_started_during_probe(
+    hass, endpoint_change
+):
+    entry = MockConfigEntry(
+        domain=DOMAIN, title="Keep T300", unique_id="capture-probe-race", data=INPUT
+    )
+    entry.add_to_hass(hass)
+    acquisition = SimpleNamespace(recording=False)
+    entry.runtime_data = SimpleNamespace(acquisition=acquisition)
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def delayed_probe(*_args):
+        entered.set()
+        await release.wait()
+
+    with (
+        patch(T300_PROBE, side_effect=delayed_probe) as probe,
+        patch.object(hass.config_entries, "async_reload") as reload_entry,
+    ):
+        task = asyncio.create_task(
+            hass.config_entries.flow.async_init(
+                DOMAIN,
+                context={
+                    "source": config_entries.SOURCE_RECONFIGURE,
+                    "entry_id": entry.entry_id,
+                },
+                data={**INPUT, **endpoint_change, "name": "Changed T300"},
+            )
+        )
+        try:
+            await asyncio.wait_for(entered.wait(), 2)
+            acquisition.recording = True
+            release.set()
+            result = await asyncio.wait_for(task, 2)
+            await hass.async_block_till_done()
+        finally:
+            release.set()
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "t300_acquisition_active"}
+    assert entry.data == INPUT
+    assert entry.title == "Keep T300"
+    assert entry.unique_id == "capture-probe-race"
+    assert acquisition.recording is True
+    probe.assert_awaited_once()
+    reload_entry.assert_not_called()
 
 
 @pytest.mark.parametrize("service", ["mark_observation", "start_event_capture"])
@@ -249,7 +376,12 @@ async def test_real_t300_setup_routes_only_read_only_platforms_and_own_device(ha
         config_entry=entry,
         update_method=update,
     )
-    unit = Mock(spec=["require_timeout", "set_message_spacing"])
+    unit = Mock(
+        spec=["require_timeout", "set_message_spacing", "disconnect", "connected"]
+    )
+    unit.connected = False
+    unit.disconnect = AsyncMock()
+    coordinator.unit = unit
     coordinator.acquisition = T300Acquisition(hass)
     coordinator.operation_lock = asyncio.Lock()
     with (

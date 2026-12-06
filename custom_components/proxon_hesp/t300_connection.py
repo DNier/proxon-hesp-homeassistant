@@ -1,5 +1,6 @@
-"""Entry-scoped, read-only T300 setup using Home Assistant's shared Modbus API."""
+"""Entry-scoped T300 setup, with an explicit single-capability control opt-in."""
 
+import asyncio
 import hashlib
 import ipaddress
 import re
@@ -8,14 +9,57 @@ from homeassistant.components.modbus import async_get_temporary_unit, async_get_
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PORT, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers.update_coordinator import UpdateFailed
 from modbus_connection import ModbusError, ModbusSerialParams
 
-from .const import CONF_PROFILE, CONF_UNIT_ID, DEFAULT_T300_UNIT_ID, PROFILE_T300
+from .const import (
+    CONF_PROFILE,
+    CONF_T300_LEGIONELLA_CONTROL,
+    CONF_UNIT_ID,
+    DEFAULT_T300_UNIT_ID,
+    PROFILE_T300,
+)
 from .hesp.transport import NoSupportedData
 from .t300 import T300Coordinator
+from .t300_commands import WritePolicy
+from .t300_write_guard import WriteGuardError
 
 PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR]
+
+
+def _platforms(coordinator):
+    return (
+        [*PLATFORMS, Platform.SWITCH]
+        if "legionella_config" in getattr(coordinator, "control_capabilities", ())
+        else PLATFORMS
+    )
+
+
+async def _close_link(unit, owner=None) -> None:
+    """Finish releasing our old link before allowing a replacement setup.
+
+    The native HA unload callback has a timeout. Explicitly disconnect the
+    public unit while polling is revoked, then let that callback release its
+    bookkeeping. Cancellation cannot turn an unfinished close into a handover.
+    """
+    close = owner.async_close if owner is not None else unit.disconnect
+    task = asyncio.create_task(close())
+    cancelled = False
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            cancelled = True
+    task.result()
+    if unit.connected is not False:
+        raise UpdateFailed("T300 previous connection is not closed")
+    if cancelled:
+        raise asyncio.CancelledError
+
+
+async def _close_owner(coordinator) -> None:
+    await _close_link(coordinator.unit, getattr(coordinator, "control_owner", None))
 
 
 def connection_params(host: str, port: int) -> ModbusSerialParams:
@@ -83,21 +127,57 @@ async def async_probe_t300(
 
 
 async def async_setup_t300_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Register a separate device with only sensor and binary-sensor platforms."""
+    """Keep the shared reader default; an opted-in owner handles all T300 I/O."""
+    from .t300_control_setup import ControlSetupError, async_prepare_control_owner
+
+    enabled = entry.options.get(CONF_T300_LEGIONELLA_CONTROL, False)
+    if type(enabled) is not bool:
+        raise UpdateFailed("Invalid T300 control configuration")
+    policy = WritePolicy(
+        enabled=enabled,
+        allowed_capabilities=frozenset({"legionella_config"})
+        if enabled
+        else frozenset(),
+    )
     try:
-        unit = async_get_unit(
-            hass,
-            entry,
-            connection_params(entry.data[CONF_HOST], entry.data[CONF_PORT]),
-            entry.data.get(CONF_UNIT_ID, DEFAULT_T300_UNIT_ID),
+        owner = await async_prepare_control_owner(hass, entry, policy)
+    except ControlSetupError, WriteGuardError:
+        raise ConfigEntryError("T300 control history requires investigation") from None
+    coordinator = None
+    unit = None
+    try:
+        if owner is None:
+            unit = async_get_unit(
+                hass,
+                entry,
+                connection_params(entry.data[CONF_HOST], entry.data[CONF_PORT]),
+                entry.data.get(CONF_UNIT_ID, DEFAULT_T300_UNIT_ID),
+            )
+            configure_unit(unit)
+        else:
+            await owner.async_start()
+            unit = owner.port
+        coordinator = T300Coordinator(hass, entry, unit)
+        coordinator.control_owner = owner
+        if owner is not None:
+            coordinator.prepare_controls(owner.guard, owner.policy)
+        await coordinator.async_config_entry_first_refresh()
+        entry.runtime_data = coordinator
+        await hass.config_entries.async_forward_entry_setups(
+            entry, _platforms(coordinator)
         )
-        configure_unit(unit)
-    except ValueError as err:
-        raise UpdateFailed("Invalid T300 connection configuration") from err
-    coordinator = T300Coordinator(hass, entry, unit)
-    await coordinator.async_config_entry_first_refresh()
-    entry.runtime_data = coordinator
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    except BaseException as err:
+        if coordinator is not None:
+            coordinator.closing = True
+            if getattr(coordinator, "commands", None) is not None:
+                coordinator.commands.close()
+        if unit is not None:
+            await _close_link(unit, owner)
+        elif owner is not None:
+            await owner.async_close()
+        if isinstance(err, ValueError):
+            raise UpdateFailed("Invalid T300 connection configuration") from err
+        raise
     entry.async_on_unload(entry.add_update_listener(async_update_t300_entry))
     return True
 
@@ -122,7 +202,12 @@ async def async_unload_t300_entry(hass: HomeAssistant, entry: ConfigEntry) -> bo
         commands.close()
     async with entry.runtime_data.operation_lock:
         await entry.runtime_data.acquisition.stop("entry_unload")
-    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    unloaded = await hass.config_entries.async_unload_platforms(
+        entry, _platforms(entry.runtime_data)
+    )
+    if unloaded:
+        async with entry.runtime_data.operation_lock:
+            await _close_owner(entry.runtime_data)
     if not unloaded:
         entry.runtime_data.closing = False
     return unloaded

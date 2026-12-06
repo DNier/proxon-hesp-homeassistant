@@ -6,6 +6,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.exceptions import ServiceValidationError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.proxon_hesp import t300
@@ -20,6 +22,7 @@ from custom_components.proxon_hesp.t300_connection import (
     async_update_t300_entry,
     command_guard_binding,
 )
+from custom_components.proxon_hesp.t300_services import async_register_t300_services
 from custom_components.proxon_hesp.t300_write_guard import T300WriteGuard
 from custom_components.proxon_hesp.t300_write_plan import WriteRange, propose_d04
 from tests.test_t300 import WORDS
@@ -172,6 +175,8 @@ async def test_unload_revokes_queued_writes_before_waiting_for_a_poll(
     prepared, unloaded
 ):
     entry, coordinator, port, _guard = prepared
+    port.disconnect = AsyncMock()
+    port.connected = False
     # The real runtime lock is held; platform unload is the only substituted
     # HA lifecycle operation. There is no native connection in this fixture.
     with patch.object(
@@ -293,3 +298,64 @@ async def test_a_changed_port_configuration_cannot_use_an_old_guard(prepared):
     assert port.calls == before
     assert guard.pending is None
     assert port.writes == 0
+
+
+async def test_acquisition_blocks_device_writes_without_altering_existing_owner(
+    prepared,
+):
+    _entry, coordinator, port, _guard = prepared
+    await coordinator.acquisition.start(3600, [])
+    before = list(port.calls)
+    with pytest.raises(CommandRejected, match="write_readiness_unavailable"):
+        await coordinator.async_set_legionella(True)
+    assert port.calls == before
+    assert port.writes == 0
+    assert coordinator.acquisition.recording
+
+
+async def test_reconciliation_service_is_token_bound_and_sends_only_reads(prepared):
+    entry, coordinator, port, guard = prepared
+    port.mode = "lost_ack"
+    with pytest.raises(CommandUnconfirmed):
+        await coordinator.async_set_legionella(True)
+    token = guard.pending["operation_id"]
+    port.mode = "normal"
+    port.words[3, 39] = 0
+    async_register_t300_services(coordinator.hass)
+    entry._async_set_state(coordinator.hass, ConfigEntryState.LOADED, None)
+    try:
+        before = list(port.calls)
+        with pytest.raises(ServiceValidationError) as err:
+            await coordinator.hass.services.async_call(
+                "proxon_hesp",
+                "reconcile_t300_command",
+                {
+                    "config_entry_id": entry.entry_id,
+                    "operation_id": "0" * 32,
+                    "expected_raw": 1,
+                },
+                blocking=True,
+                return_response=True,
+            )
+        assert err.value.translation_key == "t300_reconciliation_failed"
+        assert port.calls == before
+        assert guard.pending["operation_id"] == token
+        result = await coordinator.hass.services.async_call(
+            "proxon_hesp",
+            "reconcile_t300_command",
+            {
+                "config_entry_id": entry.entry_id,
+                "operation_id": token,
+                "expected_raw": 1,
+            },
+            blocking=True,
+            return_response=True,
+        )
+        assert result["status"] == "explicitly_reconciled"
+        assert result["operation_id"] == token
+        assert result["write_attempted"] is False
+        assert port.calls[len(before) :] == [(4, 81), (3, 25)]
+        assert port.writes == 1
+        assert guard.pending is None
+    finally:
+        entry._async_set_state(coordinator.hass, ConfigEntryState.NOT_LOADED, None)

@@ -1,8 +1,8 @@
 """Preparation of durable, bounded single-register T300 command transactions.
 
-Production setup does not construct this controller or enable its control
-platforms. Passing the default native ModbusUnit directly fails before I/O;
-the prepared strict owner requires a separate exclusive setup handover. Clock
+Only explicit control setup constructs this controller. Passing the default
+native ModbusUnit directly fails before I/O; the strict owner requires a
+completed exclusive setup handover. Clock
 proposals are not executable. An initialized durable intent guard is required
 before any write can start.
 """

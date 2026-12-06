@@ -19,6 +19,7 @@ from .const import (
     CONF_EVENT_CAPTURE,
     CONF_P2_REFERENCE_DISPLAY,
     CONF_PROFILE,
+    CONF_T300_LEGIONELLA_CONTROL,
     CONF_UNIT_ID,
     DEFAULT_PORT,
     DEFAULT_T300_UNIT_ID,
@@ -97,6 +98,23 @@ class ProxonConfigFlow(ConfigFlow, domain=DOMAIN):
                     same_endpoint = entry and all(
                         data[key] == entry.data[key] for key in (CONF_HOST, CONF_PORT)
                     )
+                    t300_entry_changed = (
+                        entry
+                        and profile == PROFILE_T300
+                        and (
+                            data[CONF_NAME] != entry.title
+                            or any(
+                                data.get(key) != entry.data.get(key)
+                                for key in (CONF_HOST, CONF_PORT, CONF_UNIT_ID)
+                            )
+                        )
+                    )
+                    if t300_entry_changed and _t300_acquiring(entry):
+                        return self.async_show_form(
+                            step_id=step,
+                            data_schema=self._schema(defaults),
+                            errors={"base": "t300_acquisition_active"},
+                        )
                     if not same_endpoint:
                         if profile == PROFILE_T300:
                             from .t300_connection import async_probe_t300
@@ -114,6 +132,13 @@ class ProxonConfigFlow(ConfigFlow, domain=DOMAIN):
                 except OSError, TimeoutError:
                     errors["base"] = "cannot_connect"
                 else:
+                    # A reference capture may start while the probe is awaited.
+                    if t300_entry_changed and _t300_acquiring(entry):
+                        return self.async_show_form(
+                            step_id=step,
+                            data_schema=self._schema(defaults),
+                            errors={"base": "t300_acquisition_active"},
+                        )
                     title = data.pop(CONF_NAME)
                     if entry:
                         # The listener can start a reload while saving the entry.
@@ -142,13 +167,40 @@ class ProxonConfigFlow(ConfigFlow, domain=DOMAIN):
         return await self._step("reconfigure", user_input)
 
 
+def _t300_acquiring(entry) -> bool:
+    """Do not interrupt an opted-in reference recording via an options reload."""
+    runtime = getattr(entry, "runtime_data", None)
+    acquisition = getattr(runtime, "acquisition", None)
+    return acquisition is not None and acquisition.recording
+
+
 class T300OptionsFlow(OptionsFlow):
-    """Explain fixed read-only polling without offering HESP recording options."""
+    """Offer a single explicit D04 capability; calendar remains unverified."""
 
     async def async_step_init(self, user_input=None) -> ConfigFlowResult:
+        errors = {}
+        enabled = self.config_entry.options.get(CONF_T300_LEGIONELLA_CONTROL) is True
         if user_input is not None:
-            return self.async_create_entry(data=dict(self.config_entry.options))
-        return self.async_show_form(step_id="t300", data_schema=vol.Schema({}))
+            desired = user_input.get(CONF_T300_LEGIONELLA_CONTROL, enabled)
+            if type(desired) is not bool:
+                errors["base"] = "invalid_input"
+            elif desired != enabled and _t300_acquiring(self.config_entry):
+                errors["base"] = "t300_acquisition_active"
+            else:
+                options = dict(self.config_entry.options)
+                # Preserve internal persistence markers and unrelated options.
+                # Merely inspecting/confirming the default requires no reload.
+                if desired or CONF_T300_LEGIONELLA_CONTROL in options:
+                    options[CONF_T300_LEGIONELLA_CONTROL] = desired
+                return self.async_create_entry(data=options)
+        return self.async_show_form(
+            step_id="t300",
+            data_schema=self.add_suggested_values_to_schema(
+                vol.Schema({vol.Optional(CONF_T300_LEGIONELLA_CONTROL): bool}),
+                {CONF_T300_LEGIONELLA_CONTROL: enabled},
+            ),
+            errors=errors,
+        )
 
     async def async_step_t300(self, user_input=None) -> ConfigFlowResult:
         return await self.async_step_init(user_input)

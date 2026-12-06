@@ -1,27 +1,33 @@
 # T300 control preparation and device acceptance
 
-These components are unreleased preparations. Entry setup, options and services
-do not enable them. The 0.17.1 read-only acquisition candidate remains separate.
-No physical T300 write or display acceptance is implied by synthetic tests.
+Release 0.17.2b2 contains the dormant control foundation and the expanded
+read-only acquisition groups. This branch prepares explicit D04 setup and
+options on that release; it has not been published or installed. No physical
+T300 write or display acceptance is implied by synthetic tests.
 
 ## Prepared behavior
 
-Native HA entities represent the configured D04 selection, an explicitly bounded
-optional water-temperature target, and a future device date/time control. They
-use the existing entry's device identity. Unknown values stay unavailable;
+An explicit, disabled-by-default option adds a native switch for the configured
+D04 selection, using the existing entry's device identity. Target-temperature
+and calendar entities remain dormant foundations; setup offers neither.
+Unknown values stay unavailable;
 service calls do not optimistically change displayed state.
 
-The coordinator can bind an initialized command guard to its existing owner and
-operation lock. The ordinary setup does not call this binding. With no binding,
-the existing 17-register read plan and entity identities remain the baseline.
+The coordinator binds an initialized command guard only when D04 control is
+explicitly enabled. Without that option, the existing 17-register read plan and entity identities remain the baseline.
 Calendar proposals are not executable: no accepted direct clock-write procedure
 or automatic daylight-saving register is established for software `0038`.
 
 The prepared strict port uses the public `tmodbus` API with response retries and
 automatic reconnect disabled. It cannot run alongside the current HA owner.
-Before a future setup handover, the previous owner must be closed; polling,
+For a setup handover, the previous owner must be closed; polling,
 preflight reads, the single FC06 operation and readback must then all share the
-one replacement owner. The port is not currently connected by entry setup.
+one replacement owner. Successful native unload explicitly waits for the
+public unit disconnect and checks that it is no longer connected before a
+replacement setup can run. Setup failures likewise close the new owner.
+This covers this entry's prior owner; other masters and hostname/IP aliases
+cannot be discovered by the local reservation. A dedicated gateway remains a
+configuration precondition.
 Reconnection never replays a command or resolves an uncertain command outcome.
 
 ## Durable intent and lifecycle
@@ -39,21 +45,31 @@ errors leave later writes inhibited. Normal polls never clear pending intents.
 After restart, a pending intent establishes uncertainty about whether a write
 was attempted; it is not proof that a frame was transmitted.
 
-Explicit reconciliation names the pending operation ID and expected current raw
-value. It rereads through the same bound owner and saves its result; it sends
+The response-only `reconcile_t300_command` action names the pending operation
+ID and expected current raw value. It rereads through the same bound owner and
+saves its result; it sends
 neither a retry nor a rollback. A changed endpoint or unit cannot reconcile a
-previous device's pending intent. The caller must retain a separate creation
-marker and require an existing ledger on subsequent setups: file deletion and
-first use cannot be distinguished from an absent file alone.
+previous device's pending intent. Setup retains a separate creation marker and
+a monotonic internal entry
+option, requiring the existing ledger on subsequent setups. Missing or corrupt
+history never becomes a new empty ledger. Disabling D04 control preserves both
+markers and the ledger; reenabling it cannot resolve pending work. After a
+transport error, explicitly reload the entry before read-only reconciliation;
+there is no automatic command replay or rollback.
 
 Unload revokes the command owner before waiting for its operation lock. Policy
 generations prevent a queued request from reviving after disable/re-enable.
 A refused unload may resume reads, but it does not revive revoked writes.
+Changing control mode or connection settings in the UI is refused during an
+active acquisition. Device commands are also inhibited while a read acquisition
+is recording. Existing control entity registry entries are retained on disable
+and reused on reenable; existing sensors and user metadata keep their identities.
 
 ## Concrete first device window
 
-Actual deployment and the first device changes need the separately agreed
-window. The following is preparation for that agreement, not authorization.
+Deployment of this D04 candidate and the first device changes need the
+separately agreed window. The following is preparation for that agreement,
+not authorization.
 
 1. Retain the current entry/device/entity registry, a backup and the existing
    released installation. Present the exact candidate and its rollback path.

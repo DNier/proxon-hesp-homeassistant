@@ -9,7 +9,7 @@ from homeassistant.helpers.entity import DeviceInfo, EntityCategory
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.util import dt as dt_util
 
-from .const import CONF_AUTO_CLOCK_SYNC, DOMAIN
+from .const import CONF_AUTO_CLOCK_SYNC, CONF_PROFILE, DOMAIN, PROFILE_T300
 
 _LOGGER = logging.getLogger(__name__)
 _CHECK_HOUR = 4
@@ -18,6 +18,11 @@ _CLOCK_TOLERANCE = timedelta(minutes=2)
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
+    if entry.data.get(CONF_PROFILE) == PROFILE_T300:
+        from .t300_controls import async_setup_t300_switches
+
+        await async_setup_t300_switches(hass, entry, async_add_entities)
+        return
     async_add_entities([AutomaticClockSyncSwitch(entry)])
 
 

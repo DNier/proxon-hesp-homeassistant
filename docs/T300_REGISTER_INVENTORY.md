@@ -312,15 +312,16 @@ establish a count of physical transmissions.
 The prepared `t300_strict_port.py` uses the public `tmodbus` factory with Busy
 and failure retries disabled and a one-attempt response strategy. Synthetic
 loopback checks also cover lost ACKs, cancellation and malformed responses. It
-requires an exclusive owner handover; it is not connected by entry setup and
-never runs alongside the native owner. The earlier isolated dependency-patch
+requires an exclusive owner handover. The unreleased D04 opt-in candidate
+connects it only after the former owner is fully closed; it never runs alongside
+that entry's native owner. The earlier isolated dependency-patch
 experiment has been retained privately as historical evidence; no dependency
 patch or production override is shipped by this preparation.
 
-Native controls, the durable entry/endpoint-bound write guard and coordinator
-binding are prepared in code. The first setup handover, explicit per-function
-configuration, persistent guard-creation marker, clock-write procedure and
-device/display acceptance remain outstanding. See the concrete
+Native D04 controls, the entry/endpoint-bound guard, persistent creation marker
+and explicit setup option are prepared in an unreleased candidate. The clock
+write procedure, device/display acceptance and final deployment remain
+outstanding; published 0.17.2b2 retains its read-only setup. See the concrete
 [acceptance preparation](T300_WRITE_ACCEPTANCE.md).
 
 [I]: https://github.com/DNier/proxon-hesp-homeassistant/blob/6cc17760fdf3e041977466f85a8fc33b621c2feb/custom_components/proxon_hesp/t300.py#L21-L71

@@ -1,0 +1,351 @@
+"""Explicit strict-owner preparation; never enabled by read-only setup.
+
+Preparation performs local storage I/O only. The caller must unload the former
+owner before ``async_start`` and use the returned port for every read and write.
+Neither preparation, disabling controls nor closing an owner resolves a pending
+intent. The separate marker and monotonic config-entry option prevent silent
+ledger recreation; they are not protection against hostile storage changes.
+"""
+
+import asyncio
+import copy
+import json
+import os
+import re
+import stat
+from dataclasses import dataclass
+from pathlib import Path
+
+from homeassistant.const import CONF_HOST, CONF_PORT
+
+from .const import (
+    CONF_T300_CONTROL_GUARD_CREATED,
+    CONF_T300_LEGIONELLA_CONTROL,
+    CONF_UNIT_ID,
+    DEFAULT_T300_UNIT_ID,
+    DOMAIN,
+)
+from .t300_commands import WritePolicy
+from .t300_strict_port import StrictPortConfig, T300StrictPort
+from .t300_write_guard import T300WriteGuard, WriteGuardError
+from .t300_write_plan import WriteRange
+
+_LOCKS_KEY = f"{DOMAIN}.t300_control_setup_locks"
+_MAX_MARKER_BYTES = 16_384
+_ENTRY = re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
+
+
+class ControlSetupError(ValueError):
+    """A stable refusal code without private paths or backend exception text."""
+
+    def __init__(self, code):
+        self.code = code
+        super().__init__(code)
+
+
+def _fail(code):
+    raise ControlSetupError(code)
+
+
+async def _finish(awaitable):
+    """Drain owned disk/lifecycle work before propagating cancellation."""
+    task = asyncio.ensure_future(awaitable)
+    cancelled = False
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            cancelled = True
+    try:
+        result = task.result()
+    except Exception:
+        if cancelled:
+            raise asyncio.CancelledError from None
+        raise
+    if cancelled:
+        raise asyncio.CancelledError
+    return result
+
+
+def _pairs(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            _fail("invalid_t300_control_marker")
+        result[key] = value
+    return result
+
+
+def _invalid_constant(_value):
+    _fail("invalid_t300_control_marker")
+
+
+def _flags(mode):
+    if not hasattr(os, "O_NOFOLLOW"):
+        _fail("t300_control_nofollow_unavailable")
+    return mode | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0) | os.O_NONBLOCK
+
+
+def _sync_directories(path):
+    while True:
+        fd = os.open(path, _flags(os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)))
+        try:
+            if not stat.S_ISDIR(os.fstat(fd).st_mode):
+                _fail("unsafe_t300_control_directory")
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        if path.parent == path:
+            return
+        path = path.parent
+
+
+def _marker(path, expected, sync=False):
+    """Read only this integration's marker; never repair or move corruption."""
+    try:
+        fd = os.open(path, _flags(os.O_RDONLY))
+    except FileNotFoundError:
+        return False
+    try:
+        before = os.fstat(fd)
+        if (
+            not stat.S_ISREG(before.st_mode)
+            or stat.S_IMODE(before.st_mode) != 0o600
+            or not 1 <= before.st_size <= _MAX_MARKER_BYTES
+        ):
+            _fail("invalid_t300_control_marker")
+        with os.fdopen(fd, "rb", closefd=False) as handle:
+            raw = handle.read(_MAX_MARKER_BYTES + 1)
+        after = os.fstat(fd)
+        if len(raw) != before.st_size or (before.st_size, before.st_mtime_ns) != (
+            after.st_size,
+            after.st_mtime_ns,
+        ):
+            _fail("t300_control_marker_changed")
+        try:
+            value = json.loads(
+                raw, object_pairs_hook=_pairs, parse_constant=_invalid_constant
+            )
+        except ValueError, UnicodeError, RecursionError:
+            _fail("invalid_t300_control_marker")
+        if (
+            type(value) is not dict
+            or value != expected
+            or type(value.get("format")) is not int
+            or value.get("guard_created") is not True
+            or type(value.get("binding")) is not dict
+            or type(value["binding"].get("unit_id")) is not int
+        ):
+            _fail("t300_control_marker_mismatch")
+        if sync:
+            os.fsync(fd)
+            _sync_directories(path.parent.resolve())
+        return True
+    finally:
+        os.close(fd)
+
+
+def _exists(path):
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def _create_marker(path, data):
+    # A failed save leaves its partial file in place, never a fresh-start signal.
+    fd = os.open(path, _flags(os.O_WRONLY | os.O_CREAT | os.O_EXCL), 0o600)
+    try:
+        raw = (
+            json.dumps(data, ensure_ascii=True, separators=(",", ":")).encode() + b"\n"
+        )
+        offset = 0
+        while offset < len(raw):
+            written = os.write(fd, raw[offset:])
+            if written <= 0:
+                _fail("t300_control_marker_write_failed")
+            offset += written
+        os.fsync(fd)
+        _sync_directories(path.parent.resolve())
+    finally:
+        os.close(fd)
+
+
+def _checked_policy(policy):
+    if type(policy) is not WritePolicy:
+        _fail("invalid_t300_control_policy")
+    if not policy.enabled:
+        if policy.allowed_capabilities or policy.temperature_range is not None:
+            _fail("invalid_t300_control_policy")
+        return None
+    if not policy.allowed_capabilities:
+        _fail("empty_t300_control_policy")
+    limits = policy.temperature_range
+    if "target_temperature" in policy.allowed_capabilities:
+        if (
+            type(limits) is not WriteRange
+            or not 5 <= limits.minimum <= limits.maximum <= 80
+        ):
+            _fail("missing_accepted_t300_temperature_range")
+        limits = WriteRange(
+            limits.minimum, limits.maximum, limits.step, limits.source_id
+        )
+    elif limits is not None:
+        _fail("unused_t300_temperature_range")
+    return WritePolicy(True, policy.allowed_capabilities, limits)
+
+
+def _binding(entry, config):
+    # Local import avoids setup/coordinator import cycles.
+    from .t300_connection import command_guard_binding
+
+    original = command_guard_binding(entry)
+    if original != command_guard_binding(entry, port_config=config):
+        _fail("t300_control_endpoint_mismatch")
+    return original
+
+
+def _opted_in(entry, policy):
+    if (
+        "legionella_config" in policy.allowed_capabilities
+        and entry.options.get(CONF_T300_LEGIONELLA_CONTROL) is not True
+    ):
+        _fail("t300_control_opt_in_required")
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedControlOwner:
+    """A stopped strict port and its persisted guard, bound to one endpoint."""
+
+    port: T300StrictPort
+    guard: T300WriteGuard
+    policy: WritePolicy
+    config: StrictPortConfig
+    _hass: object
+    _entry: object
+    _marker_path: Path
+    _marker_data: dict
+
+    def _validate_current(self):
+        _opted_in(self._entry, self.policy)
+        if (
+            self._hass.is_stopping
+            or self.port.config != self.config
+            or self.guard.binding != _binding(self._entry, self.config)
+            or self._entry.options.get(CONF_T300_CONTROL_GUARD_CREATED) is not True
+            or not self.guard.ready
+        ):
+            _fail("t300_control_owner_changed")
+
+    async def async_start(self):
+        """Connect explicitly after the caller has unloaded the former owner."""
+        self._validate_current()
+        valid = await _finish(
+            self._hass.async_add_executor_job(
+                _marker, self._marker_path, self._marker_data, True
+            )
+        )
+        if not valid:
+            _fail("t300_control_marker_missing")
+        # Disk verification yields to options/reconfigure/stop callbacks.
+        self._validate_current()
+        try:
+            await self.port.start()
+        except BaseException:
+            await _finish(self.port.close())
+            raise
+
+    async def async_close(self):
+        """Close this owner only; never modify its ledger or marker."""
+        await _finish(self.port.close())
+
+
+async def async_prepare_control_owner(hass, entry, policy):
+    """Prepare only an explicitly opted-in owner, without any network I/O.
+
+    The internal option is monotonic and must be retained by every options flow.
+    A marker without that option is authoritative too (crash before entry save).
+    Any orphan, corruption or binding mismatch requires operator investigation;
+    this function never adopts, deletes, recreates or reconciles that history.
+    """
+    policy = _checked_policy(policy)
+    if policy is None:
+        return None
+    if (
+        entry.domain != DOMAIN
+        or not isinstance(entry.entry_id, str)
+        or not _ENTRY.fullmatch(entry.entry_id)
+        or type(entry.options.get(CONF_T300_CONTROL_GUARD_CREATED, False)) is not bool
+        or hass.is_stopping
+    ):
+        _fail("invalid_t300_control_entry")
+    _opted_in(entry, policy)
+    locks = hass.data.setdefault(_LOCKS_KEY, {})
+    lock = locks.setdefault(entry.entry_id, asyncio.Lock())
+    async with lock:
+        try:
+            config = StrictPortConfig(
+                entry.data[CONF_HOST].strip().lower(),
+                entry.data[CONF_PORT],
+                entry.data.get(CONF_UNIT_ID, DEFAULT_T300_UNIT_ID),
+            )
+            binding = _binding(entry, config)
+            marker_path = Path(
+                hass.config.path(
+                    DOMAIN, f"t300-write-guard-created-{entry.entry_id}.json"
+                )
+            )
+            ledger = Path(
+                hass.config.path(DOMAIN, f"t300-writes-{entry.entry_id}.jsonl")
+            )
+            data = {
+                "format": 1,
+                "entry_id": entry.entry_id,
+                "binding": copy.deepcopy(binding),
+                "guard_created": True,
+            }
+            marker_present = await _finish(
+                hass.async_add_executor_job(_marker, marker_path, data, True)
+            )
+            ledger_present = await _finish(hass.async_add_executor_job(_exists, ledger))
+            if marker_present != ledger_present or (
+                entry.options.get(CONF_T300_CONTROL_GUARD_CREATED) is True
+                and not marker_present
+            ):
+                _fail("t300_control_history_missing")
+            guard = T300WriteGuard(
+                ledger,
+                entry.entry_id,
+                binding=binding,
+                executor=hass.async_add_executor_job,
+                require_existing=marker_present,
+            )
+            await guard.initialize()
+            if not marker_present:
+                await _finish(
+                    hass.async_add_executor_job(_create_marker, marker_path, data)
+                )
+                if not await _finish(
+                    hass.async_add_executor_job(_marker, marker_path, data, True)
+                ):
+                    _fail("t300_control_marker_missing")
+            if entry.options.get(CONF_T300_CONTROL_GUARD_CREATED) is not True:
+                hass.config_entries.async_update_entry(
+                    entry,
+                    options={**entry.options, CONF_T300_CONTROL_GUARD_CREATED: True},
+                )
+            return PreparedControlOwner(
+                T300StrictPort(config),
+                guard,
+                policy,
+                config,
+                hass,
+                entry,
+                marker_path,
+                data,
+            )
+        except ControlSetupError, WriteGuardError:
+            raise
+        except Exception:
+            raise ControlSetupError("t300_control_setup_failed") from None

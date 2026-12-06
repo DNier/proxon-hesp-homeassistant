@@ -125,6 +125,9 @@ class T300Control(T300Entity):
             and callable(getattr(port, "write_register_once", None))
             and data.get("software") == "0038"
             and data.get("modbus_write_enabled") is True
+            and not getattr(
+                getattr(self.coordinator, "acquisition", None), "recording", False
+            )
         )
 
     async def _async_command(self, method: str, value: Any) -> None:
