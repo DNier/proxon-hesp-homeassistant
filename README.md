@@ -17,6 +17,9 @@ gewählte T300-Profil liest Modbus-Register im 30-Sekunden-Intervall.
 
 *Vorschau der optionalen Luftstromkarte mit simulierten Messwerten.*
 
+Vorlage für die Luftwege und die Anordnung der Bauteile ist das Schaubild von
+Zimmermann. [Luftstromschema in der PROXON-Bedienungsanleitung (PDF, Seite 2)](https://www.zimmermann-lueftung.de/fileadmin/user_upload/downloads/20200402-ZIM-Bedienung-PSerie-T300-V02.pdf#page=2).
+
 ## Voraussetzungen
 
 - **Home Assistant ab 2026.12.0** für Version 0.17.x.
@@ -131,6 +134,12 @@ Für Fehler und Kompatibilitätsberichte gibt es [Meldeformulare](https://github
 Teile bei Bedarf einen kurzen, bereinigten Auszug. Vollständige Diagnoseexporte,
 Mitschnitte und Fotos bleiben privat. Sicherheitslücken bitte
 [vertraulich melden](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/SECURITY.md).
+
+## Alternative PROXON-Integration
+
+Proxon Control von Olf1337 bindet kompatible Anlagen über dieselbe
+Netzwerkschnittstelle wie die Proxon-Control-App in Home Assistant ein.
+[Proxon Control auf GitHub](https://github.com/Olf1337/ha-proxon-control).
 
 ## Dokumentation
 
