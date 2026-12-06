@@ -5,7 +5,7 @@ GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
 ## 0.17.2b4 – Begrenzte T300-Minutenqualifikation
 
-**Unveröffentlichter Testkandidat für ein separat abgestimmtes Gerätefenster.**
+**Testkandidat für ein separat abgestimmtes Gerätefenster.**
 
 - Eine eigene, zunächst ausgeschaltete Option erlaubt ausschließlich die
   Qualifikationsaktion für das Minutenwort H201. D04-Freigabe allein erlaubt
