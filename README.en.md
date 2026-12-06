@@ -17,6 +17,9 @@ selected profile polls read-only Modbus registers every 30 seconds. See the
 
 *Preview of the optional airflow card with simulated readings.*
 
+The air paths and component layout are based on Zimmermann's drawing.
+[Airflow diagram in the PROXON operating manual (PDF, page 2)](https://www.zimmermann-lueftung.de/fileadmin/user_upload/downloads/20200402-ZIM-Bedienung-PSerie-T300-V02.pdf#page=2).
+
 ## Manufacturer information
 
 The HESP profile uses HESP directly and requires no Modbus module, MQTT broker or
@@ -137,6 +140,12 @@ for questions and ideas. Use the [issue forms](https://github.com/DNier/proxon-h
 for bugs and compatibility reports. Keep full diagnostic exports, recordings
 and photos private. Share a small sanitized excerpt if it helps explain a
 report. Report suspected vulnerabilities [privately](SECURITY.md).
+
+## Alternative PROXON integration
+
+Proxon Control by Olf1337 connects compatible units to Home Assistant through
+the same network interface as the Proxon Control app.
+[Proxon Control on GitHub](https://github.com/Olf1337/ha-proxon-control).
 
 ## Documentation and contributing
 
