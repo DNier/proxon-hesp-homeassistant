@@ -1,7 +1,7 @@
 """Prepared exclusive T300 owner using only public tmodbus APIs.
 
-Not wired into HA setup. A future handover must close the former owner before
-starting this port. The local reservation prevents duplicate instances for the
+Explicit control setup must close the former owner before starting this port.
+The local reservation prevents duplicate instances for the
 same configured endpoint; it cannot detect other masters or address aliases.
 Errors/cancellation close the connection. Only explicit reconnect may reopen it;
 neither reconnect nor this port clears an application's pending-write guard.

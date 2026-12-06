@@ -100,3 +100,21 @@ read_t300_acquisition:
           min: 1
           max: 1000
           mode: box
+reconcile_t300_command:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: proxon_hesp
+    operation_id:
+      required: true
+      selector:
+        text:
+    expected_raw:
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 65533
+          mode: box

@@ -3,6 +3,40 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.17.2b3 – D04-Bedienung als Abnahmekandidat
+
+**Vorabversion zur gesondert abgestimmten D04-Geräteabnahme.**
+
+- T300 bleibt standardmäßig rein lesend mit unveränderten 17 Entitäten. Erst
+  die ausdrückliche Option **Legionellenfunktion D04 bedienen** ergänzt einen
+  Schalter für die gespeicherte D04-Auswahl. Die Option ist zunächst aus;
+  Einrichtung und Update lösen keine D04-Änderung aus.
+- Bei aktivierter Option ersetzt ein exklusiver Verbindungsbesitzer den zuvor
+  vollständig geschlossenen Leser. Polling, frische Vorlesungen, D04-Schreiben
+  und Rücklesen teilen dieselbe Verbindung und Operationssperre. Pro
+  ausgeführter Änderung wird höchstens ein FC06-Schreibtelegramm gesendet;
+  Busy, Verbindungsfehler und Wiederverbinden lösen keine Wiederholung aus.
+- Vor dem Schreibversuch wird ein dauerhafter, an Eintrag und Endpunkt gebundener
+  Pending-Eintrag gespeichert. Fehlende Bestätigung, unpassendes Rücklesen,
+  Abbruch oder Speicherfehler sperren weitere Schreibversuche. Neustart oder
+  normales Polling heben diese Ungewissheit nicht auf. Ein ausdrücklich
+  angeforderter Abgleich liest nur; es gibt keine automatische Rückstellung.
+- Während einer aktiven T300-Aufnahme sind Geräte-Schreibbefehle gesperrt.
+  Änderungen an Name, Verbindung oder D04-Bedienmodus über die T300-Verbindungs-
+  und Optionsdialoge werden ebenfalls verhindert, wenn sie den Leser neu laden
+  würden. Vorhandene Diagnosegruppen, Entitätskennungen und Nutzermetadaten
+  bleiben erhalten.
+
+Die Geräte- und Displayabnahme steht noch aus. Die D04-Auswahl belegt weder
+einen ausgeführten Hygienezyklus noch dessen Temperatur oder Erfolg. Die erste
+Geräteänderung braucht einen separat vereinbarten Zielzustand und anschließende
+Displaybestätigung. Datum/Uhrzeit und Temperaturschreiben bleiben unverdrahtet;
+zusätzliche grafische Bedienelemente sind nicht Bestandteil dieser Vorabversion.
+
+Home Assistant ab **2026.12.0**. Laufende Aufnahmen vor einem freigegebenen Update
+abschließen und benötigte Daten sichern.
+[D04-Vorbereitung und Abnahmegrenzen](docs/T300_WRITE_ACCEPTANCE.md)
+
 ## 0.17.2b2 – T300-Leseplan und P2-Ventilanzeigen
 
 **Rein lesende Vorabversion zur Prüfung der Datenverfügbarkeit.**

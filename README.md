@@ -63,8 +63,9 @@ Das separate T300-Profil legt **17 Entitäten** an: **9 sind aktiviert**,
 **8 weitere Diagnosen sind standardmäßig deaktiviert**. Es zeigt Temperaturen,
 gemeldete Relaiszustände und ausgewählte Einstellungen. Die Einrichtung prüft
 das ausgewählte Profil am angegebenen Gateway und legt die Entitäten an;
-eine Netzwerksuche findet nicht statt. T300 bietet keine Stellglieder oder
-Schreibaktionen. [Umfang und Einrichtung](docs/T300.md)
+eine Netzwerksuche findet nicht statt. Eine zusätzliche D04-Bedienung wird
+als ausdrückliche Option vorbereitet; die veröffentlichte Version 0.17.2b2 bleibt lesend.
+[Umfang und Einrichtung](docs/T300.md)
 
 ## Installation und Updates
 

@@ -16,7 +16,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from modbus_connection import ModbusError, ModbusUnit
 
-from .const import CONF_UNIT_ID, DEFAULT_T300_UNIT_ID
+from .const import CONF_T300_LEGIONELLA_CONTROL, CONF_UNIT_ID, DEFAULT_T300_UNIT_ID
 from .t300_acquisition import INDEPENDENT_GROUPS, T300Acquisition
 from .t300_clock import decode_clock
 from .t300_commands import CommandRejected, CommandResult, T300Commands, WritePolicy
@@ -110,8 +110,8 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
         self.last_poll: dict = {}
         self._poll_id = 0
         self._timezone = ZoneInfo(hass.config.time_zone)
-        # No production setup enables these preparations. The released default
-        # remains the same 17 reads, without control platforms or a writer.
+        # The default remains the same 17 reads. An explicitly opted-in setup
+        # can bind one strict owner and its durable guard below.
         self.commands: T300Commands | None = None
         self.control_capabilities: frozenset[str] = frozenset()
         self.control_state: dict = {
@@ -126,9 +126,8 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
     ) -> None:
         """Bind only to this existing owner's independently verified port.
 
-        This entry point is not called by setup, config flow, a service or an
-        automation. It prepares the offline acceptance runtime; it neither
-        connects nor writes, and the calendar procedure remains unverified.
+        Explicit control setup calls this after its strict port is open. It
+        neither connects nor writes; the calendar procedure remains unverified.
         """
         if self.commands is not None or self.closing:
             raise ValueError("t300_controls_already_bound_or_closing")
@@ -170,6 +169,10 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             and not self.hass.is_stopping
             and self._entry is not None
             and getattr(self._entry, "runtime_data", None) is self
+            and (
+                getattr(self, "control_owner", None) is None
+                or self._entry.options.get(CONF_T300_LEGIONELLA_CONTROL) is True
+            )
         ):
             return False
         from .t300_connection import command_guard_binding
@@ -188,6 +191,7 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
     def _control_write_ready(self) -> bool:
         return (
             self.last_update_success
+            and not self.acquisition.recording
             and (self.data or {}).get("software") == "0038"
             and (self.data or {}).get("modbus_write_enabled") is True
         )

@@ -1,5 +1,7 @@
 """Diagnostics include raw payloads only after manual or automatic capture opt-in."""
 
+from dataclasses import asdict
+
 from homeassistant.core import HomeAssistant
 
 from . import ProxonConfigEntry
@@ -11,7 +13,7 @@ async def async_get_config_entry_diagnostics(
 ) -> dict:
     if entry.data.get(CONF_PROFILE) == PROFILE_T300:
         coordinator = entry.runtime_data
-        return {
+        result = {
             "profile": PROFILE_T300,
             "read_only": True,
             "last_update_success": coordinator.last_update_success,
@@ -23,6 +25,24 @@ async def async_get_config_entry_diagnostics(
                 else None
             ),
         }
+        commands = getattr(coordinator, "commands", None)
+        if commands is not None:
+            guard = commands.write_guard
+            result["read_only"] = not commands.policy.enabled
+            result["controls"] = {
+                "enabled": commands.policy.enabled,
+                "allowed_capabilities": sorted(commands.policy.allowed_capabilities),
+                "inhibited": commands.inhibited,
+                "guard_ready": guard is not None and guard.ready,
+                "pending": guard.pending if guard is not None else None,
+                "last_result": (
+                    asdict(commands.last_result) if commands.last_result else None
+                ),
+                "transport_state": getattr(coordinator.unit, "state", None),
+                "transport_connected": coordinator.unit.connected,
+                "runtime_proof": coordinator.unit.runtime_proof,
+            }
+        return result
     return {
         "profile": entry.data[CONF_PROFILE],
         **entry.runtime_data.diagnostics(),

@@ -34,7 +34,8 @@
       "cannot_connect": "Cannot connect.",
       "no_supported_data": "No supported HESP data or T300 V3.8 read responses received.",
       "invalid_input": "Host and name must not be empty.",
-      "profile_change_not_supported": "Add a new integration entry for a different device type."
+      "profile_change_not_supported": "Add a new integration entry for a different device type.",
+      "t300_acquisition_active": "T300 acquisition is running. Try again after it completes."
     },
     "abort": {
       "already_configured": "Already configured.",
@@ -462,12 +463,20 @@
         }
       },
       "t300": {
-        "title": "T300 – read only",
-        "description": "Known registers are read every 30 seconds. Connection failures make values unavailable. There are no write functions. Change host, port or unit ID through Reconfigure."
+        "title": "T300 controls",
+        "description": "Known registers are read every 30 seconds. Optional D04 control requires Modbus writes to be enabled at the device. Enabling this option does not change a device setting. Clock and temperature target remain read only. Change host, port or unit ID through Reconfigure.",
+        "data": {
+          "t300_legionella_control": "Control legionella setting D04"
+        },
+        "data_description": {
+          "t300_legionella_control": "Adds a switch for the configured D04 selection. Turning on that switch can enable the device’s high-temperature function. This option cannot be changed during an active acquisition."
+        }
       }
     },
     "error": {
-      "invalid_duration": "Enter a whole number between 30 and 600."
+      "invalid_duration": "Enter a whole number between 30 and 600.",
+      "invalid_input": "Enter a valid value.",
+      "t300_acquisition_active": "T300 acquisition is running. Try again after it completes."
     }
   },
   "config_subentries": {
@@ -613,6 +622,23 @@
           "description": "At most 1000 receipts per response."
         }
       }
+    },
+    "reconcile_t300_command": {
+      "name": "Reconcile pending T300 command by reading",
+      "description": "Rereads a pending operation’s current value and durably confirms it. Sends no write or rollback. After a connection failure, explicitly reload the entry first.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Integration entry"
+        },
+        "operation_id": {
+          "name": "Operation ID",
+          "description": "Exact ID from the pending T300 command diagnostics."
+        },
+        "expected_raw": {
+          "name": "Expected current raw value",
+          "description": "For D04: 0 = off, 1 = on. A different readback leaves the operation inhibited."
+        }
+      }
     }
   },
   "exceptions": {
@@ -675,6 +701,9 @@
     },
     "t300_control_outcome_unconfirmed": {
       "message": "The change could not be confirmed. Further changes are blocked. Check the device before explicitly reconciling its current state."
+    },
+    "t300_reconciliation_failed": {
+      "message": "The pending T300 command could not be reconciled by reading. Check the operation ID, current raw value and connection; no write was sent."
     }
   }
 }

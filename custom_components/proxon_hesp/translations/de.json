@@ -34,7 +34,8 @@
       "cannot_connect": "Verbindung fehlgeschlagen.",
       "no_supported_data": "Keine unterstützten HESP-Daten oder T300-V3.8-Antworten erhalten.",
       "invalid_input": "Host und Name dürfen nicht leer sein.",
-      "profile_change_not_supported": "Für einen anderen Gerätetyp einen neuen Integrationseintrag anlegen."
+      "profile_change_not_supported": "Für einen anderen Gerätetyp einen neuen Integrationseintrag anlegen.",
+      "t300_acquisition_active": "Der T300-Mitschnitt läuft. Nach dessen Abschluss erneut versuchen."
     },
     "abort": {
       "already_configured": "Bereits eingerichtet.",
@@ -462,12 +463,20 @@
         }
       },
       "t300": {
-        "title": "T300 – nur lesen",
-        "description": "Bekannte Register werden alle 30 Sekunden gelesen. Verbindungsfehler machen Werte nicht verfügbar. Es gibt keine Schreibfunktionen. Host, Port und Modbus-Adresse lassen sich über „Neu konfigurieren“ ändern."
+        "title": "T300 – Bedienung",
+        "description": "Bekannte Register werden alle 30 Sekunden gelesen. Die optionale D04-Bedienung benötigt die am Gerät freigegebene Modbus-Schreibfunktion. Sie ändert keine Einstellung beim Aktivieren. Uhrzeit und Solltemperatur bleiben lesend. Host, Port und Geräteadresse lassen sich über „Neu konfigurieren“ ändern.",
+        "data": {
+          "t300_legionella_control": "Legionellenfunktion D04 bedienen"
+        },
+        "data_description": {
+          "t300_legionella_control": "Fügt einen Schalter für die gespeicherte D04-Auswahl hinzu. Einschalten am Schalter kann die geräteeigene Hochtemperaturfunktion aktivieren. Diese Option kann während eines laufenden Mitschnitts nicht geändert werden."
+        }
       }
     },
     "error": {
-      "invalid_duration": "Eine ganze Zahl zwischen 30 und 600 eingeben."
+      "invalid_duration": "Eine ganze Zahl zwischen 30 und 600 eingeben.",
+      "invalid_input": "Bitte einen gültigen Wert eingeben.",
+      "t300_acquisition_active": "Der T300-Mitschnitt läuft. Nach dessen Abschluss erneut versuchen."
     }
   },
   "config_subentries": {
@@ -613,6 +622,23 @@
           "description": "Höchstens 1000 Quittungen pro Antwort."
         }
       }
+    },
+    "reconcile_t300_command": {
+      "name": "Offenen T300-Befehl lesend abgleichen",
+      "description": "Liest den aktuellen Wert eines offenen Vorgangs erneut und bestätigt ihn dauerhaft. Sendet keinen Schreibbefehl und setzt nichts zurück. Nach einem Verbindungsfehler die Integration zuvor ausdrücklich neu laden.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Integrationseintrag"
+        },
+        "operation_id": {
+          "name": "Vorgangs-ID",
+          "description": "Exakte ID aus der Diagnose des offenen T300-Befehls."
+        },
+        "expected_raw": {
+          "name": "Erwarteter aktueller Rohwert",
+          "description": "Für D04: 0 = aus, 1 = ein. Bei abweichendem Lesewert bleibt der Vorgang gesperrt."
+        }
+      }
     }
   },
   "exceptions": {
@@ -675,6 +701,9 @@
     },
     "t300_control_outcome_unconfirmed": {
       "message": "Die Änderung konnte nicht bestätigt werden. Weitere Änderungen sind gesperrt. Prüfe den Zustand am Gerät vor einem ausdrücklichen Leseabgleich."
+    },
+    "t300_reconciliation_failed": {
+      "message": "Der offene T300-Befehl konnte nicht lesend abgeglichen werden. Vorgangs-ID, aktuellen Rohwert und Verbindung prüfen; es wurde nichts geschrieben."
     }
   }
 }
