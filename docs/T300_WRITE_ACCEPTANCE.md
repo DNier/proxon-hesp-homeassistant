@@ -2,9 +2,11 @@
 
 Release 0.17.2b2 contains the dormant control foundation and the expanded
 read-only acquisition groups. Release 0.17.2b3 adds explicit, disabled-by-default
-D04 setup and options as a device-acceptance candidate. Physical T300 writes
-and display acceptance remain outstanding; publishing this candidate does not
-establish them.
+D04 setup and options as a device-acceptance candidate. Physical device and
+display acceptance are separate from publication and synthetic checks.
+
+The unreleased minute-qualification prototype below does not change the release
+version or qualify the complete date/time procedure.
 
 ## Prepared behavior
 
@@ -14,8 +16,11 @@ and calendar entities remain dormant foundations; setup offers neither.
 Unknown values stay unavailable;
 service calls do not optimistically change displayed state.
 
-The coordinator binds an initialized command guard only when D04 control is
-explicitly enabled. Without that option, the existing 17-register read plan and entity identities remain the baseline.
+The coordinator binds a strict owner only when D04 or the separate minute
+qualification option is explicitly enabled. Without either option, the existing
+17-register read plan and entity identities remain the baseline. Existing marked
+history can still be loaded for an explicit, read-only reconciliation; setup
+never creates or resolves an intent through that path.
 Calendar proposals are not executable: no accepted direct clock-write procedure
 or automatic daylight-saving register is established for software `0038`.
 
@@ -90,8 +95,9 @@ not authorization.
 5. Date/time comes next, after all seven read fields match the device. A possible
    first experiment is one minute field at a time away from an hour/day/DST
    boundary. Its exact before value, desired value, direct address and FC06
-   hypothesis must be presented before a device write. This experiment and its
-   execution path are not yet enabled. One successful minute update would not
+   hypothesis must be presented before a device write. The bounded prototype
+   below supplies an execution path that remains disabled by default. One
+   successful minute update would not
    validate year/month/day ordering, atomicity or automatic summer time.
 6. Only after a direct clock-write procedure is established should the native
    date/time entity become available. Verify complete calendar readback, weekday,
@@ -103,3 +109,60 @@ After acceptance, release the approved extension normally and install it through
 Marketplace. Preserve existing entities and user metadata. Synthetic transport,
 storage and entity tests remain evidence about the code, not a substitute for
 the display/device checks or the [actual reference-window review](T300_ANALYSIS.md).
+
+## Unreleased, bounded H201 minute qualification
+
+`t300_clock_minute_qualification` is a separate, disabled-by-default option.
+Enabling D04 never grants this capability. No DateTime entity, automatic clock
+sync or general raw-register writer is offered.
+
+The response-only `qualify_t300_clock_minute` action requires the selected entry,
+an explicit seven-word `expected_words` before-image and `target_minute` exactly
+two minutes larger. The before-minute must be 10–50. The words must decode as a
+valid, unambiguous `Europe/Berlin` calendar with a matching ISO weekday and format
+1. Twelve-hour mode, DST folds/gaps and unsupported calendars are rejected.
+Berlin is an explicit validation context, not a detected device timezone.
+
+The same strict owner, operation lock and global durable guard cover D04 and
+this action. The executor freshly reads firmware and F17, then all seven words
+twice and requires identical copies matching the selected before-image. After
+the pending intent is durable, lifecycle, policy, capture and freshness gates
+are checked again. The beginning of the last actual **H201** read request must
+be at most two seconds old before arming and at dispatch; a fresher H206 response
+does not replace this check. A slow durable save can therefore leave a
+pending intent without sending a frame; it cannot cause a late write.
+
+Exactly one FC06 may target **holding register 201**. There is no retry,
+reconnect, rollback, FC16, calendar-field write, H206 write or GLT-address
+translation. The 30-second transaction deadline includes waiting for the owner
+lock, reads, write and at most three complete double-calendar readbacks. Local
+durability work is drained on cancellation even if that exceeds the deadline;
+no late device write follows it. A matching ACK and full target readback must
+preserve H200 and H202–206 exactly. Natural minute advancement can make this
+deliberately strict experiment unconfirmed; it is not guessed away.
+
+Lost ACKs, Busy responses, changed preserved fields, readback failures,
+cancellation and unresolved persistence failures retain global inhibition for
+all writers. Old D04 events remain version1 in the same append-only ledger;
+typed clock events use version2 without rewriting earlier bytes. Once any
+version2 event is appended, the b3 version1 decoder rejects that history when
+loaded; b3 setup with D04 control enabled therefore fails closed. With D04
+explicitly disabled, b3 skips ledger loading and can retain read-only operation,
+but it cannot reconcile version2 history. Do not delete, reset or rewrite the
+guard to downgrade. Rollback requires a decoder-compatible build, or explicitly
+disabled controls with the complete history preserved for operator investigation;
+read-only recovery does not resolve an uncertain write.
+
+Only `reconcile_t300_clock_minute`, naming the pending operation and an explicit
+current seven-word image, can clear that clock uncertainty after fresh complete
+double reads. It requires no writer, F17 permission or enabled write option,
+and records `acknowledged=false`; it does not invent the missing original ACK.
+Setup and polling never reconcile automatically. The generic single-register
+reconciliation action cannot resolve a clock intent.
+
+Any first physical experiment still needs a separately agreed test release,
+exact before-image, target, time window and display confirmation. Success on
+H201 would qualify only that bounded observation. Full native DateTime remains
+open until calendar update order, partial-update handling, minute advancement,
+timezone and persistence are accepted independently. No DST-setting register
+has been established.

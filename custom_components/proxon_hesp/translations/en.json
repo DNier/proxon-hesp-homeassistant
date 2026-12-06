@@ -464,12 +464,14 @@
       },
       "t300": {
         "title": "T300 controls",
-        "description": "Known registers are read every 30 seconds. Optional D04 control requires Modbus writes to be enabled at the device. Enabling this option does not change a device setting. Clock and temperature target remain read only. Change host, port or unit ID through Reconfigure.",
+        "description": "Known registers are read every 30 seconds. D04 operation and bounded minute qualification have separate permissions; enabling either sends no write. Minute qualification is not a general date/time control. Use Reconfigure to change host, port or unit address.",
         "data": {
-          "t300_legionella_control": "Control legionella setting D04"
+          "t300_legionella_control": "Control legionella setting D04",
+          "t300_clock_minute_qualification": "Allow bounded device-clock minute qualification"
         },
         "data_description": {
-          "t300_legionella_control": "Adds a switch for the configured D04 selection. Turning on that switch can enable the device’s high-temperature function. This option cannot be changed during an active acquisition."
+          "t300_legionella_control": "Adds a switch for the configured D04 selection. Turning on that switch can enable the device’s high-temperature function. This option cannot be changed during an active acquisition.",
+          "t300_clock_minute_qualification": "Off by default. Allows only the explicitly invoked diagnostic action that advances the minute by two. Requires a fresh complete calendar baseline, 24-hour format, firmware 0038 and F17. D04 never grants this permission. Cannot be changed during an acquisition; no automatic time synchronization, date or DST change."
         }
       }
     },
@@ -637,6 +639,40 @@
         "expected_raw": {
           "name": "Expected current raw value",
           "description": "For D04: 0 = off, 1 = on. A different readback leaves the operation inhibited."
+        }
+      }
+    },
+    "qualify_t300_clock_minute": {
+      "name": "Qualify one T300 minute change",
+      "description": "Bounded qualification experiment: checks the explicit seven-word calendar baseline and attempts exactly one H201 write advancing the minute by two. Requires separate permission. Not a general clock/date setter; no retry or rollback. Uncertain outcomes durably inhibit every further write until explicit read-only reconciliation.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Integration entry"
+        },
+        "expected_words": {
+          "name": "Expected seven calendar words",
+          "description": "List in direct H200–206 order: hour, minute, ISO weekday, day, month, year offset from 2000, format. Qualification requires starting minute 10–50, an exact +2 target, and format 1."
+        },
+        "target_minute": {
+          "name": "Target minute",
+          "description": "Exactly two minutes after the supplied baseline; never calculated from the host clock."
+        }
+      }
+    },
+    "reconcile_t300_clock_minute": {
+      "name": "Read-only reconciliation of pending T300 minute qualification",
+      "description": "Reads a complete calendar for the exact pending minute-qualification operation and compares it with the supplied expected words. Does not require the device write permission and sends no write or rollback.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Integration entry"
+        },
+        "expected_words": {
+          "name": "Expected seven calendar words",
+          "description": "List in direct H200–206 order: hour, minute, ISO weekday, day, month, year offset from 2000, format. Qualification requires starting minute 10–50, an exact +2 target, and format 1."
+        },
+        "operation_id": {
+          "name": "Operation ID",
+          "description": "Exact ID of the pending minute qualification from diagnostics."
         }
       }
     }

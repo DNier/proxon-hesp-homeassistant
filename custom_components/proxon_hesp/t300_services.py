@@ -5,12 +5,12 @@ from dataclasses import asdict
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse, callback
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 
 from .const import CONF_PROFILE, DOMAIN, PROFILE_T300
 from .t300_acquisition import CANDIDATES
-from .t300_commands import CommandRejected
+from .t300_commands import CommandRejected, CommandUnconfirmed
 
 
 def _integer(value):
@@ -20,6 +20,13 @@ def _integer(value):
 
 
 ENTRY_SCHEMA = {vol.Required("config_entry_id"): cv.string}
+CLOCK_WORDS = vol.All(
+    [vol.All(_integer, vol.Range(min=0, max=65535))], vol.Length(min=7, max=7)
+)
+CLOCK_SCHEMA = {
+    **ENTRY_SCHEMA,
+    vol.Required("expected_words"): CLOCK_WORDS,
+}
 START_SCHEMA = vol.Schema(
     {
         **ENTRY_SCHEMA,
@@ -130,6 +137,43 @@ def async_register_t300_services(hass: HomeAssistant) -> None:
             ) from None
         return asdict(result)
 
+    async def qualify_clock_minute(call: ServiceCall) -> dict:
+        coordinator = runtime(call)
+        try:
+            result = await coordinator.async_qualify_clock_minute(
+                expected_words=call.data["expected_words"],
+                target_minute=call.data["target_minute"],
+            )
+        except CommandRejected:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="t300_control_unavailable"
+            ) from None
+        except CommandUnconfirmed:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="t300_control_outcome_unconfirmed",
+            ) from None
+        except ValueError:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="t300_invalid_control_value",
+            ) from None
+        return asdict(result)
+
+    async def reconcile_clock_minute(call: ServiceCall) -> dict:
+        coordinator = runtime(call)
+        try:
+            result = await coordinator.async_reconcile_clock_minute(
+                expected_words=call.data["expected_words"],
+                operation_id=call.data["operation_id"],
+            )
+        except CommandRejected, ValueError:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="t300_reconciliation_failed",
+            ) from None
+        return asdict(result)
+
     hass.services.async_register(
         DOMAIN,
         "start_t300_acquisition",
@@ -149,6 +193,34 @@ def async_register_t300_services(hass: HomeAssistant) -> None:
         "read_t300_acquisition",
         read,
         schema=READ_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "qualify_t300_clock_minute",
+        qualify_clock_minute,
+        schema=vol.Schema(
+            {
+                **CLOCK_SCHEMA,
+                vol.Required("target_minute"): vol.All(
+                    _integer, vol.Range(min=12, max=52)
+                ),
+            }
+        ),
+        supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "reconcile_t300_clock_minute",
+        reconcile_clock_minute,
+        schema=vol.Schema(
+            {
+                **CLOCK_SCHEMA,
+                vol.Required("operation_id"): vol.All(
+                    cv.string, vol.Match(r"^[0-9a-f]{32}$")
+                ),
+            }
+        ),
         supports_response=SupportsResponse.ONLY,
     )
     hass.services.async_register(

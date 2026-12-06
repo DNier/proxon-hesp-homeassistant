@@ -16,9 +16,15 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from modbus_connection import ModbusError, ModbusUnit
 
-from .const import CONF_T300_LEGIONELLA_CONTROL, CONF_UNIT_ID, DEFAULT_T300_UNIT_ID
+from .const import (
+    CONF_T300_CLOCK_MINUTE_QUALIFICATION,
+    CONF_T300_LEGIONELLA_CONTROL,
+    CONF_UNIT_ID,
+    DEFAULT_T300_UNIT_ID,
+)
 from .t300_acquisition import INDEPENDENT_GROUPS, T300Acquisition
 from .t300_clock import decode_clock
+from .t300_clock_qualification import ClockMinuteResult
 from .t300_commands import CommandRejected, CommandResult, T300Commands, WritePolicy
 from .t300_write_plan import propose_d04, propose_target_temperature
 
@@ -117,9 +123,37 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
         self.control_state: dict = {
             "legionella_config": None,
             "device_datetime": None,
+            "clock_words": None,
+            "clock_observation": None,
         }
         self._target_raw: int | None = None
         self._bound_control_binding: dict | None = None
+        self._readonly_reconciliation = False
+
+    def prepare_readonly_reconciliation(self, write_guard: T300WriteGuard) -> None:
+        """Use existing history and the current reader; never acquire a writer."""
+        from .t300_connection import command_guard_binding
+
+        if (
+            self.commands is not None
+            or self.closing
+            or self._entry is None
+            or not write_guard.ready
+            or write_guard.entry_id != self._entry.entry_id
+            or write_guard.binding != command_guard_binding(self._entry)
+        ):
+            raise ValueError("t300_write_guard_binding_mismatch")
+        self._readonly_reconciliation = True
+        self._bound_control_binding = write_guard.binding
+        self.commands = T300Commands(
+            self.unit,
+            self.operation_lock,
+            WritePolicy(),
+            write_guard=write_guard,
+            is_current=self._control_owner_current,
+            can_write=lambda: False,
+            on_result=self._control_result,
+        )
 
     def prepare_controls(
         self, write_guard: T300WriteGuard, policy: WritePolicy
@@ -169,24 +203,36 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             and not self.hass.is_stopping
             and self._entry is not None
             and getattr(self._entry, "runtime_data", None) is self
-            and (
-                getattr(self, "control_owner", None) is None
-                or self._entry.options.get(CONF_T300_LEGIONELLA_CONTROL) is True
-            )
+            and self._control_options_current()
         ):
             return False
         from .t300_connection import command_guard_binding
 
         try:
+            binding = command_guard_binding(self._entry)
+            if self._readonly_reconciliation:
+                return self._bound_control_binding == binding
             port_config = getattr(self.unit, "config", None)
             return (
                 port_config is not None
-                and self._bound_control_binding == command_guard_binding(self._entry)
+                and self._bound_control_binding == binding
                 and self._bound_control_binding
                 == command_guard_binding(self._entry, port_config=port_config)
             )
         except AttributeError, KeyError, TypeError, ValueError:
             return False
+
+    def _control_options_current(self) -> bool:
+        if getattr(self, "control_owner", None) is None:
+            return True
+        return all(
+            self._entry.options.get(option) is True
+            for capability, option in (
+                ("legionella_config", CONF_T300_LEGIONELLA_CONTROL),
+                ("clock_minute_qualification", CONF_T300_CLOCK_MINUTE_QUALIFICATION),
+            )
+            if capability in self.control_capabilities
+        )
 
     def _control_write_ready(self) -> bool:
         return (
@@ -196,9 +242,34 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             and (self.data or {}).get("modbus_write_enabled") is True
         )
 
-    def _control_result(self, result: CommandResult) -> None:
+    def _control_result(self, result: CommandResult | ClockMinuteResult) -> None:
         # Called while the same operation lock still serializes polls and the
         # full command. A later poll can never be overwritten by this readback.
+        if result.capability == "clock_minute_qualification":
+            self.control_state["clock_words"] = None
+            self.control_state["clock_observation"] = None
+            words = getattr(result, "after_words", None)
+            observations = getattr(result, "after_observations", ())
+            if (
+                result.status in ("readback_verified", "explicitly_reconciled")
+                and words is not None
+                and observations
+                and observations[-1].words == words
+                and len(observations[-1].requests) == 14
+            ):
+                observation = observations[-1]
+                first, last = observation.requests[0], observation.requests[-1]
+                self.control_state["clock_words"] = list(words)
+                self.control_state["clock_observation"] = {
+                    "words": list(words),
+                    "request_start_utc": first.start_utc,
+                    "request_end_utc": last.end_utc,
+                    "request_start_monotonic_ns": first.start_monotonic_ns,
+                    "request_end_monotonic_ns": last.end_monotonic_ns,
+                    "semantics": "last_confirmed_observation_not_a_ticking_clock",
+                }
+            self.async_update_listeners()
+            return
         if result.after_raw is None:
             return
         if result.capability == "legionella_config":
@@ -238,6 +309,25 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
     async def async_set_device_datetime(self, desired: datetime) -> None:
         # Native entity preparation is not evidence for a writable calendar.
         raise CommandRejected("t300_clock_write_procedure_unverified")
+
+    async def async_qualify_clock_minute(self, *, expected_words, target_minute):
+        """One explicitly requested experiment; never expose a DateTime control."""
+        if self.commands is None:
+            raise CommandRejected("t300_writes_disabled")
+        self.control_state["clock_words"] = None
+        self.control_state["clock_observation"] = None
+        self.async_update_listeners()
+        return await self.commands.qualify_clock_minute(
+            expected_words=expected_words, target_minute=target_minute
+        )
+
+    async def async_reconcile_clock_minute(self, *, expected_words, operation_id):
+        """Read and retain a complete calendar without a write or rollback."""
+        if self.commands is None:
+            raise CommandRejected("t300_durable_write_guard_unavailable")
+        return await self.commands.reconcile_clock_minute(
+            expected_words=expected_words, expected_operation_id=operation_id
+        )
 
     async def _read_controls(self) -> None:
         self.control_state["legionella_config"] = None

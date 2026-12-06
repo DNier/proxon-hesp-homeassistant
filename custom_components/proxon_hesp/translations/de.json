@@ -464,12 +464,14 @@
       },
       "t300": {
         "title": "T300 – Bedienung",
-        "description": "Bekannte Register werden alle 30 Sekunden gelesen. Die optionale D04-Bedienung benötigt die am Gerät freigegebene Modbus-Schreibfunktion. Sie ändert keine Einstellung beim Aktivieren. Uhrzeit und Solltemperatur bleiben lesend. Host, Port und Geräteadresse lassen sich über „Neu konfigurieren“ ändern.",
+        "description": "Bekannte Register werden alle 30 Sekunden gelesen. D04-Bedienung und die begrenzte Minutenprüfung haben getrennte Freigaben; Aktivieren sendet keinen Schreibbefehl. Die Minutenprüfung ist keine allgemeine Datum/Uhrzeit-Bedienung. Host, Port und Geräteadresse lassen sich über „Neu konfigurieren“ ändern.",
         "data": {
-          "t300_legionella_control": "Legionellenfunktion D04 bedienen"
+          "t300_legionella_control": "Legionellenfunktion D04 bedienen",
+          "t300_clock_minute_qualification": "Begrenzte Minutenprüfung der Geräteuhr freigeben"
         },
         "data_description": {
-          "t300_legionella_control": "Fügt einen Schalter für die gespeicherte D04-Auswahl hinzu. Einschalten am Schalter kann die geräteeigene Hochtemperaturfunktion aktivieren. Diese Option kann während eines laufenden Mitschnitts nicht geändert werden."
+          "t300_legionella_control": "Fügt einen Schalter für die gespeicherte D04-Auswahl hinzu. Einschalten am Schalter kann die geräteeigene Hochtemperaturfunktion aktivieren. Diese Option kann während eines laufenden Mitschnitts nicht geändert werden.",
+          "t300_clock_minute_qualification": "Standardmäßig aus. Gibt nur die ausdrücklich aufgerufene Diagnoseaktion für eine Änderung von Minute +2 frei. Erfordert ein frisches vollständiges Kalender-Vorbild, Format 24h, Firmware 0038 und F17. D04 erteilt diese Freigabe nicht. Nicht während einer Erfassung änderbar; keine automatische Zeitsynchronisation, Datums- oder DST-Änderung."
         }
       }
     },
@@ -637,6 +639,40 @@
         "expected_raw": {
           "name": "Erwarteter aktueller Rohwert",
           "description": "Für D04: 0 = aus, 1 = ein. Bei abweichendem Lesewert bleibt der Vorgang gesperrt."
+        }
+      }
+    },
+    "qualify_t300_clock_minute": {
+      "name": "T300-Minute einmalig prüfen",
+      "description": "Begrenztes Qualifikationsexperiment: prüft das ausdrücklich angegebene sieben Wörter lange Kalender-Vorbild und versucht genau einmal, H201 um zwei Minuten vorzustellen. Erfordert die separate Freigabe. Kein allgemeiner Uhr-/Datumssteller, keine Wiederholung oder Rückstellung. Unklare Ausgänge sperren alle weiteren Schreibvorgänge dauerhaft bis zum ausdrücklichen Leseabgleich.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Integrationseintrag"
+        },
+        "expected_words": {
+          "name": "Erwartete sieben Kalenderwörter",
+          "description": "Liste in direkter H200–206-Reihenfolge: Stunde, Minute, ISO-Wochentag, Tag, Monat, Jahroffset zu 2000, Format. Bei der Prüfung muss die Ausgangsminute 10–50 und das Ziel genau +2 sein; Format muss 1 sein."
+        },
+        "target_minute": {
+          "name": "Zielminute",
+          "description": "Genau zwei Minuten nach dem angegebenen Vorbild; keine automatische Berechnung aus der Hostuhr."
+        }
+      }
+    },
+    "reconcile_t300_clock_minute": {
+      "name": "Offene T300-Minutenprüfung lesend abgleichen",
+      "description": "Liest einen vollständigen Kalender für genau den offenen Minutenprüfvorgang und gleicht ihn mit dem angegebenen Vorbild ab. Benötigt keine Schreibfreigabe am Gerät und sendet weder Schreibbefehl noch Rückstellung.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Integrationseintrag"
+        },
+        "expected_words": {
+          "name": "Erwartete sieben Kalenderwörter",
+          "description": "Liste in direkter H200–206-Reihenfolge: Stunde, Minute, ISO-Wochentag, Tag, Monat, Jahroffset zu 2000, Format. Bei der Prüfung muss die Ausgangsminute 10–50 und das Ziel genau +2 sein; Format muss 1 sein."
+        },
+        "operation_id": {
+          "name": "Vorgangs-ID",
+          "description": "Exakte ID der offenen Minutenprüfung aus der Diagnose."
         }
       }
     }

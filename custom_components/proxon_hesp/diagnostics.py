@@ -40,7 +40,10 @@ async def async_get_config_entry_diagnostics(
                 ),
                 "transport_state": getattr(coordinator.unit, "state", None),
                 "transport_connected": coordinator.unit.connected,
-                "runtime_proof": coordinator.unit.runtime_proof,
+                "runtime_proof": getattr(coordinator.unit, "runtime_proof", None),
+                "clock_qualification_state": coordinator.control_state.get(
+                    "clock_observation"
+                ),
             }
         return result
     return {
