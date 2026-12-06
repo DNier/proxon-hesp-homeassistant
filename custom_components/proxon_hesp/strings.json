@@ -574,7 +574,7 @@
         },
         "candidates": {
           "name": "Additional register candidates",
-          "description": "Only selected named candidates add read requests. Without a selection, receipts cover the existing 17 reads."
+          "description": "Only explicitly selected groups add reads. New settings groups use hourly samples; new measurement/counter groups every 60–300 seconds. Existing groups retain their documented cadence. Results remain unconfirmed register diagnostics."
         },
         "replace": {
           "name": "Replace retained session view",

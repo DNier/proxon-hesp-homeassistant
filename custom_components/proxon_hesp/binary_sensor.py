@@ -294,7 +294,15 @@ class ProxonHeatCoolValve(ProxonBdeValve):
     _key = "heat_cool_valve"
     _bit = 9
     _observed_payloads = frozenset(
-        ("25000000", "27000000", "a7000000", "25020000", "27020000", "a7020000")
+        (
+            "25000000",
+            "27000000",
+            "a7000000",
+            "25020000",
+            "27020000",
+            "a7020000",
+            "27010000",
+        )
     )
 
 
@@ -303,4 +311,5 @@ class ProxonDefrostValve(ProxonBdeValve):
 
     _key = "defrost_valve"
     _bit = DEFROST_VALVE_BIT
-    _observed_payloads = DEFROST_VALVE_WORDS
+    # Display-only extension; preserve the separate heat-recovery qualification.
+    _observed_payloads = DEFROST_VALVE_WORDS | {"27010000"}

@@ -23,6 +23,8 @@ FRAMES = [
     # Display-backed startup words; only MV-Abtau has confirmed references.
     ("2240006c00000008e7000000d675", "unavailable"),
     ("2240006c00000008c700000056d3", "unavailable"),
+    # Submitted Aus/Aus display context; no general interpretation of bit 8.
+    ("2240006c0000000827010000336e", "off"),
 ]
 
 
@@ -45,13 +47,23 @@ def test_recorded_valve_frames_preserve_raw_at_every_split(raw, state):
         (
             "heat_cool_valve",
             9,
-            ("off", "off", "off", "on", "on", "on", "unavailable", "unavailable"),
+            (
+                "off",
+                "off",
+                "off",
+                "on",
+                "on",
+                "on",
+                "unavailable",
+                "unavailable",
+                "off",
+            ),
             3,
         ),
         (
             "defrost_valve",
             7,
-            ("off", "off", "on", "off", "off", "on", "on", "on"),
+            ("off", "off", "on", "off", "off", "on", "on", "on", "off"),
             2,
         ),
     ),
@@ -117,7 +129,16 @@ async def test_valve_lifecycle_and_independence(
         await hass.async_block_till_done()
         assert runtime.values["raw_006c"] == previous
         # Unknown but checksum-valid words invalidate the interpretation immediately.
-        for payload in ("00000000", "ffffffff", "25020100", "e7020000", "c7020000"):
+        for payload in (
+            "00000000",
+            "ffffffff",
+            "25020100",
+            "e7020000",
+            "c7020000",
+            "25010000",
+            "a7010000",
+            "27030000",
+        ):
             reader.feed_data(checked(good[:8] + bytes.fromhex(payload)))
             await hass.async_block_till_done()
             assert hass.states.get(entity_id).state == "unavailable"

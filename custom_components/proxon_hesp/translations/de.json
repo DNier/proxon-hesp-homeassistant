@@ -574,7 +574,7 @@
         },
         "candidates": {
           "name": "Zusätzliche Registerkandidaten",
-          "description": "Nur ausgewählte, benannte Kandidaten werden zusätzlich lesend abgefragt. Ohne Auswahl werden die bestehenden 17 Abfragen protokolliert."
+          "description": "Nur ausdrücklich gewählte Gruppen ergänzen den 17er-Leseplan. Neue Einstellungsgruppen werden stündlich, neue Mess-/Zählergruppen alle 60 bis 300 Sekunden gelesen. Bestehende Gruppen behalten ihren dokumentierten Abstand. Ergebnisse bleiben ungeprüfte Registerdiagnose."
         },
         "replace": {
           "name": "Neue Erfassung beginnen",

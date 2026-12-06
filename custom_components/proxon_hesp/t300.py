@@ -17,7 +17,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from modbus_connection import ModbusError, ModbusUnit
 
 from .const import CONF_UNIT_ID, DEFAULT_T300_UNIT_ID
-from .t300_acquisition import T300Acquisition
+from .t300_acquisition import INDEPENDENT_GROUPS, T300Acquisition
 from .t300_clock import decode_clock
 from .t300_commands import CommandRejected, CommandResult, T300Commands, WritePolicy
 from .t300_write_plan import propose_d04, propose_target_temperature
@@ -306,7 +306,17 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                     if not self.acquisition.recording:
                         error = "capture_ended_during_candidate"
                         break
-                    words.append(await self._read_word(function, address))
+                    try:
+                        word = await self._read_word(function, address)
+                    except ModbusError, OSError, UpdateFailed, ValueError:
+                        error = "candidate_read_failed"
+                        if key not in INDEPENDENT_GROUPS:
+                            break
+                        continue
+                    # Preserve the summary's ordered success prefix. Every later
+                    # attempt still has its own function/address/raw/error receipt.
+                    if error is None:
+                        words.append(word)
                 if error is None and key == "clock":
                     if words[:7] != words[7:] or time.monotonic() - started >= 60:
                         error = "clock_changed_during_read"

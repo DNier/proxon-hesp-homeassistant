@@ -14,9 +14,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 if __package__:
+    from .t300_coverage import analyze_coverage
     from .t300_cycles import analyze_receipts
     from .t300_journal import JournalError, load_journal
 else:
+    from t300_coverage import analyze_coverage
     from t300_cycles import analyze_receipts
     from t300_journal import JournalError, load_journal
 
@@ -77,6 +79,11 @@ def build_report(path: Path, *, max_gap_seconds: float = 90) -> dict:
             "stop_reason": footer["stop_reason"] if footer else None,
         },
         "observations": observations,
+        "register_coverage": analyze_coverage(
+            journal.receipts,
+            selected_groups=header.get("candidate_groups", []),
+            integrity_blocked=journal.coverage_blocked,
+        ),
         "reference_window": {
             "required_observed_span_seconds": REQUIRED_SPAN_SECONDS,
             "required_reported_cycles": REQUIRED_CYCLES,

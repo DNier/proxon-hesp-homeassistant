@@ -616,8 +616,11 @@ observations, not simultaneous readings. Together with the existing comparisons,
 they reinforce that this valve alone cannot identify heating or cooling activity.
 
 Only the display-backed payloads `25000000`, `27000000`, `a7000000`,
-`25020000`, `27020000`, and `a7020000` are interpreted. Other checksum-valid
-words remain raw diagnostics and immediately make this sensor unavailable.
+`25020000`, `27020000`, `a7020000`, and `27010000` are interpreted. The last
+word is the additional submitted P2 Off context documented in the
+[valve reference](BDE_DISPLAY_EVIDENCE.md#both-valve-indications-off-with-an-additional-006c-bit-set).
+Other checksum-valid words remain raw diagnostics and immediately make this
+sensor unavailable.
 Malformed frames cannot refresh it. It also becomes unavailable after 30 seconds
 without fresh accepted source data or on disconnect. Missing data never mean off.
 Attributes identify the source, bit, raw payload and observed-installation scope.
@@ -638,10 +641,12 @@ therefore concerns the individual valve indication. It does not confirm a
 complete physical defrost cycle or extend the mapping to untested hardware.
 
 Accepted full payloads are `25000000`, `27000000`, `a7000000`, `25020000`,
-`27020000`, `a7020000`, `e7000000` and `c7000000`. The last two are display-backed
-startup words for this valve only; the existing heating/cooling-valve allowlist
-is unchanged. Other structurally valid words immediately make MV-Abtau
-unavailable. Invalid frames do not refresh the source, and its existing
+`27020000`, `a7020000`, `e7000000`, `c7000000`, and `27010000`. The words
+`e7000000` and `c7000000` are display-backed startup words for this valve only.
+The additional `27010000` reference reports both valve indications Off; it
+extends these two display sensors only. The heat-recovery estimate retains its
+separate qualified source contexts. Other structurally valid words immediately
+make MV-Abtau unavailable. Invalid frames do not refresh the source, and its existing
 30-second freshness and immediate disconnect rules apply. Missing data never
 mean off. Attributes identify the bit, complete source identity, raw payload and
 observed-installation scope. No additional bus traffic is generated.
@@ -654,8 +659,9 @@ Both on and off transitions now agree during Eco Winter tests, and earlier
 Comfort references also agree. The contradictory display-on example occurred
 during cooling rundown after a higher setpoint; operating mode alone does not
 resolve it. Agreement in other phases does not remove that counterexample.
-MV-Vorwärme remains omitted until a positive display example and
-corresponding telegram evidence are available.
+MV-Vorwärme remains omitted. A submitted switching-state photo now shows it On
+while both valve indications above are Off, but the photo has no independent
+acquisition timestamp. This does not establish a general preheat-bit mapping.
 
 0208 bit 10 is not a copy of the heating/cooling valve indication: it can clear
 while that display still reads on. Bit 28 is absent during a display-confirmed cooling run. Neither
