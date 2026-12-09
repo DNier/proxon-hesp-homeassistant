@@ -265,6 +265,24 @@ class PreparedControlOwner:
         """Close this owner only; never modify its ledger or marker."""
         await _finish(self.port.close())
 
+    async def async_reconnect_for_read(self, is_current):
+        """Revalidate this owner and marker; reconnect without touching its guard."""
+        self._validate_current()
+        if not is_current():
+            _fail("t300_control_owner_changed")
+        valid = await _finish(
+            self._hass.async_add_executor_job(
+                _marker, self._marker_path, self._marker_data, True
+            )
+        )
+        self._validate_current()
+        if not valid or not is_current():
+            _fail("t300_control_owner_changed")
+        await self.port.reconnect_for_read(is_current)
+        self._validate_current()
+        if not is_current():
+            _fail("t300_control_owner_changed")
+
 
 async def async_load_control_guard(hass, entry):
     """Load existing marked history for read-only reconciliation, never create it.

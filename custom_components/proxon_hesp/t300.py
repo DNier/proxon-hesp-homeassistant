@@ -5,13 +5,15 @@ The supplied unit owns framing, addressing, timeouts and connection lifecycle.
 """
 
 import asyncio
+import copy
+import json
 import logging
 import time
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from modbus_connection import ModbusError, ModbusUnit
@@ -26,6 +28,15 @@ from .t300_acquisition import INDEPENDENT_GROUPS, T300Acquisition
 from .t300_clock import decode_clock
 from .t300_clock_qualification import ClockMinuteResult
 from .t300_commands import CommandRejected, CommandResult, T300Commands, WritePolicy
+from .t300_read_diagnostics import (
+    BACKEND_INVOKED,
+    LOCAL_REFUSAL,
+    UNKNOWN_IO,
+    ReadDiagnostics,
+    begin_read,
+    error_code,
+)
+from .t300_read_recovery import ReadRecovery
 from .t300_write_plan import propose_d04, propose_target_temperature
 
 if TYPE_CHECKING:
@@ -129,6 +140,26 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
         self._target_raw: int | None = None
         self._bound_control_binding: dict | None = None
         self._readonly_reconciliation = False
+        self._read_observations = ReadDiagnostics()
+        self._last_successful_poll = None
+        self._read_failure_logged = False
+        self._read_recovery = ReadRecovery()
+        self._read_recovery_supported = callable(
+            getattr(unit, "reconnect_for_read", None)
+        ) or callable(getattr(unit, "disconnect", None))
+        self._read_entry_configuration = (
+            (dict(entry.data), dict(entry.options)) if entry is not None else None
+        )
+
+    @property
+    def read_diagnostics(self) -> dict:
+        """Expose observations without polling or altering connection state."""
+        return {
+            "poll_reads": self._read_observations.snapshot(),
+            "transport": getattr(self.unit, "read_diagnostics", None),
+            "last_successful_poll": copy.deepcopy(self._last_successful_poll),
+            "recovery": self._read_recovery.snapshot(),
+        }
 
     def prepare_readonly_reconciliation(self, write_guard: T300WriteGuard) -> None:
         """Use existing history and the current reader; never acquire a writer."""
@@ -237,6 +268,9 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
     def _control_write_ready(self) -> bool:
         return (
             self.last_update_success
+            and getattr(self.unit, "connected", True) is True
+            and not self._read_recovery.pending
+            and not self._read_recovery.in_progress
             and not self.acquisition.recording
             and (self.data or {}).get("software") == "0038"
             and (self.data or {}).get("modbus_write_enabled") is True
@@ -339,18 +373,29 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             return
         try:
             await asyncio.sleep(INTER_READ_DELAY)
-            word = await self._read_word(3, 25)
+            word = await self._read_word(3, 25, stage="d04_control")
         except ModbusError, OSError, ValueError, UpdateFailed:
             return
         if word in (0, 1):
             self.control_state["legionella_config"] = bool(word)
 
-    async def _read_word(self, function: int, address: int) -> int:
+    async def _read_word(self, function: int, address: int, *, stage="core") -> int:
+        self._ensure_reading_allowed()
         recording_at_start = self.acquisition.recording
         started_utc = datetime.now(UTC)
         started_mono = time.monotonic_ns()
+        context = begin_read(
+            function,
+            address,
+            1,
+            stage,
+            poll_id=self._poll_id,
+            started_utc=started_utc,
+            started_monotonic_ns=started_mono,
+        )
         words = None
         error = None
+        response_received = False
         try:
             read = (
                 self.unit.read_input_registers
@@ -358,17 +403,25 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                 else self.unit.read_holding_registers
             )
             response = await read(address, 1)
+            response_received = True
             word = _single_word(response)
             words = [word]
+            self._read_observations.record(context, UNKNOWN_IO)
             return word
-        except asyncio.CancelledError:
+        except asyncio.CancelledError as err:
             error = "cancelled"
+            self._read_failure(context, err)
             raise
         except (ModbusError, OSError, ValueError, UpdateFailed) as err:
             error = (
                 "invalid_single_register_response"
                 if isinstance(err, UpdateFailed)
                 else type(err).__name__
+            )
+            self._read_failure(
+                context,
+                err,
+                validation=response_received and isinstance(err, UpdateFailed),
             )
             raise
         finally:
@@ -386,6 +439,163 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                     error=error,
                 )
 
+    def _read_failure(self, context, error, *, validation=False):
+        try:
+            state = getattr(error, "t300_read_io_state", UNKNOWN_IO)
+        except Exception:
+            state = UNKNOWN_IO
+        if state not in (BACKEND_INVOKED, LOCAL_REFUSAL):
+            state = UNKNOWN_IO
+        if validation:
+            context = dict(context, stage="response_validation:" + context["stage"])
+        observation = self._read_observations.record(
+            context,
+            state,
+            error=error,
+            code="invalid_single_register_response" if validation else None,
+        )
+        self._log_first_read_failure(observation)
+        if (
+            self._read_recovery_supported
+            and state != LOCAL_REFUSAL
+            and not validation
+            and not isinstance(error, asyncio.CancelledError)
+        ):
+            self._read_recovery.failed(error_code(error))
+
+    def _ensure_reading_allowed(self):
+        if (
+            self.closing
+            or self.hass.is_stopping
+            or (
+                self._entry is not None
+                and (
+                    self._entry.disabled_by is not None
+                    or (
+                        self._entry.state is not ConfigEntryState.SETUP_IN_PROGRESS
+                        and (
+                            getattr(self._entry, "runtime_data", self) is not self
+                            or (
+                                self._read_recovery_supported
+                                and getattr(self._entry, "runtime_data", None) is self
+                                and self._entry.state is not ConfigEntryState.LOADED
+                            )
+                        )
+                    )
+                    or self._read_entry_configuration
+                    != (dict(self._entry.data), dict(self._entry.options))
+                )
+            )
+            or (self._read_recovery.in_progress and not self._read_recovery_current())
+        ):
+            raise UpdateFailed("entry_unloading")
+
+    def _read_recovery_current(self):
+        entry = self._entry
+        return (
+            not self.closing
+            and not self.hass.is_stopping
+            and entry is not None
+            and entry.disabled_by is None
+            and entry.state is ConfigEntryState.LOADED
+            and getattr(entry, "runtime_data", None) is self
+            and self._read_entry_configuration
+            == (dict(entry.data), dict(entry.options))
+            and self._control_options_current()
+        )
+
+    def _revoke_read_recovery_intents(self):
+        if self.commands is not None:
+            self.commands.revoke_intents()
+
+    async def _close_read_recovery_link(self):
+        from .t300_connection import _close_link
+
+        await _close_link(self.unit, getattr(self, "control_owner", None))
+
+    async def _prepare_read_link(self):
+        if not self._read_recovery_supported or not self._read_recovery_current():
+            return
+        recovery = self._read_recovery
+        if getattr(self.unit, "connected", None) is False and not recovery.pending:
+            recovery.failed("connection_lost")
+            self._log_first_read_failure({"io_state": LOCAL_REFUSAL})
+        if not recovery.pending:
+            return
+        for attribute in ("cleanup_failed", "callback_failed"):
+            if getattr(self.unit, attribute, False):
+                recovery.block("transport_" + attribute)
+        if recovery.blocked_reason:
+            raise UpdateFailed("T300 read recovery requires investigation")
+        if not recovery.due:
+            raise UpdateFailed("T300 read recovery waiting")
+        self._revoke_read_recovery_intents()
+        recovery.begin()
+        try:
+            owner = getattr(self, "control_owner", None)
+            if owner is not None:
+                await owner.async_reconnect_for_read(self._read_recovery_current)
+            elif callable(getattr(self.unit, "reconnect_for_read", None)):
+                await self.unit.reconnect_for_read(self._read_recovery_current)
+            else:
+                # The public native ModbusUnit API reconnects on the next read.
+                # Recycle this existing unit, never acquire a second one.
+                try:
+                    await self._close_read_recovery_link()
+                except asyncio.CancelledError:
+                    raise
+                except Exception as error:
+                    # A failed close can leave a lost/untracked live socket.
+                    # It must never be treated as a retryable open failure.
+                    recovery.block("transport_cleanup_failed")
+                    raise UpdateFailed("T300 read recovery cleanup failed") from error
+            if not self._read_recovery_current():
+                raise ValueError("t300_read_recovery_owner_changed")
+            recovery.connected()
+        except asyncio.CancelledError:
+            recovery.block("cancelled")
+            await self._close_read_recovery_link()
+            raise
+        except (ModbusError, OSError) as error:
+            code = getattr(error, "error_code", None)
+            if code in {
+                "read_reconnect_not_allowed",
+                "unsupported_runtime_version",
+                "unsupported_factory_api",
+                "unsupported_client_api",
+                "endpoint_already_owned",
+            }:
+                recovery.block("transport_not_recoverable")
+            recovery.failed(error_code(error))
+            raise UpdateFailed("T300 read reconnect failed") from error
+        except ValueError as error:
+            recovery.block("owner_validation_failed")
+            await self._close_read_recovery_link()
+            raise UpdateFailed("T300 read recovery owner changed") from error
+
+    def _log_first_read_failure(self, observation):
+        """Retain one sanitized cause in the existing Core log across reloads."""
+        if self._read_failure_logged:
+            return
+        if observation["io_state"] == LOCAL_REFUSAL:
+            # An idle TCP loss may precede the next coordinator poll. Log its
+            # retained original event, never the subsequent local refusal.
+            transport = getattr(self.unit, "read_diagnostics", None)
+            observation = (transport or {}).get("last_failure")
+            if observation is None:
+                return
+            previous = self._last_successful_poll or {}
+            if observation.get("request_end_monotonic_ns", 0) <= previous.get(
+                "finished_monotonic_ns", 0
+            ):
+                return  # Never relabel a historical outage as a new one.
+            observation = dict(observation, observed_by_poll_id=self._poll_id)
+        self._read_failure_logged = True
+        _LOGGER.error(
+            "T300 first read failure: %s",
+            json.dumps(observation, sort_keys=True, separators=(",", ":")),
+        )
+
     async def _read_candidates(self) -> None:
         for key, reads in self.acquisition.due():
             words = []
@@ -401,7 +611,9 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                         error = "capture_ended_during_candidate"
                         break
                     try:
-                        word = await self._read_word(function, address)
+                        word = await self._read_word(
+                            function, address, stage="candidate:" + key
+                        )
                     except ModbusError, OSError, UpdateFailed, ValueError:
                         error = "candidate_read_failed"
                         if key not in INDEPENDENT_GROUPS:
@@ -456,22 +668,50 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
     async def _async_update_data(self) -> dict:
         # Also reserved for the complete future pre-read/write/readback operation.
         async with self.operation_lock:
-            if self.closing:
-                raise UpdateFailed("entry_unloading")
+            self._ensure_reading_allowed()
             self._poll_id += 1
             started = datetime.now(UTC)
             mono = time.monotonic_ns()
             successful = False
             try:
+                await self._prepare_read_link()
                 values = await self._poll()
+                self._ensure_reading_allowed()
                 successful = True
                 return values
+            except asyncio.CancelledError:
+                if self._read_recovery_supported:
+                    self._read_recovery.block("cancelled")
+                if self._read_recovery.in_progress:
+                    await self._close_read_recovery_link()
+                raise
             finally:
+                if self._read_recovery.in_progress:
+                    self._revoke_read_recovery_intents()
+                connected = getattr(self.unit, "connected", True) is True
+                if (
+                    self._read_recovery_supported
+                    and not connected
+                    and not self._read_recovery.pending
+                ):
+                    self._read_recovery.failed("connection_lost")
+                if self._read_recovery.finish(successful and connected):
+                    # Preserve original snapshots, but log the next outage too.
+                    self._read_failure_logged = False
+                finished_utc = datetime.now(UTC)
+                finished_mono = time.monotonic_ns()
                 self.last_poll = {
                     "poll_id": self._poll_id,
                     "started_at_utc": started.isoformat(),
-                    "finished_at_utc": datetime.now(UTC).isoformat(),
-                    "duration_ns": time.monotonic_ns() - mono,
+                    "finished_at_utc": finished_utc.isoformat(),
+                    "duration_ns": finished_mono - mono,
                     "success": successful,
                 }
+                if successful:
+                    self._last_successful_poll = {
+                        **self.last_poll,
+                        "started_monotonic_ns": mono,
+                        "finished_monotonic_ns": finished_mono,
+                        "semantics": "core_complete; optional_read_failures_separate",
+                    }
                 await self.acquisition.flush()
