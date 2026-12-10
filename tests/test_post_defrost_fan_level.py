@@ -146,10 +146,27 @@ def compressor(rpm=4532):
     return frame(0x051C, struct.pack("<f", rpm))
 
 
+def boost(active):
+    return frame(0x01F8, (0x40 if active else 0).to_bytes(4, "little"), "118000")
+
+
 RECOVERY_STATUS = "1a930090"
 DEFROST_ON = "a7000000"
 DEFROST_OFF = "27000000"
 DERIVED_STAGE_3 = (3, "derived_status_word")
+CONTINUITY_STAGE_3 = (3, "inferred_continuity")
+DERIVED_STAGE_4 = (4, "derived_status_word")
+
+
+def defrost_stage_3(rpm=4532):
+    return (
+        mode()
+        + curves()
+        + compressor(rpm)
+        + valve(DEFROST_ON)
+        + status(RECOVERY_STATUS)
+        + controls(5200, 5200)
+    )
 
 
 async def test_comfort_recovery_keeps_live_stage_separate_from_pre_defrost(hass):
@@ -286,3 +303,193 @@ async def test_next_pre_defrost_phase_cannot_reuse_completed_recovery(hass):
     assert runtime.controller_fan_level(15) == (3, "reported_status_word")
     cache(runtime, recovery, 16)
     assert runtime.controller_fan_level(16) == DERIVED_STAGE_3
+
+
+@pytest.mark.parametrize("controls_first", [False, True])
+async def test_defrost_exit_continuity_waits_for_both_followup_frames(
+    hass, controls_first
+):
+    runtime = ProxonRuntime(hass, "gateway.test", 4196, p2_reference_display=True)
+    runtime.connected = True
+    cache(runtime, boost(False) + defrost_stage_3(), 10)
+    assert runtime.controller_fan_level(10) == (3, "reported_status_word")
+
+    cache(runtime, valve(DEFROST_OFF), 10.2)
+    assert runtime.controller_fan_level(10.2) == CONTINUITY_STAGE_3
+
+    followup = (status(RECOVERY_STATUS), controls(5200, 5200))
+    if controls_first:
+        followup = followup[::-1]
+    cache(runtime, followup[0], 10.4)
+    assert runtime.controller_fan_level(10.4) == CONTINUITY_STAGE_3
+
+    cache(runtime, followup[1], 10.6)
+    assert runtime.controller_fan_level(10.6) == DERIVED_STAGE_3
+
+
+@pytest.mark.parametrize(
+    ("boost_frame", "rpm"),
+    [(b"", 4532), (boost(True), 4532), (boost(False), 0)],
+    ids=["boost missing", "boost active", "compressor stopped"],
+)
+async def test_defrost_exit_continuity_requires_boost_off_and_running_compressor(
+    hass, boost_frame, rpm
+):
+    runtime = ProxonRuntime(hass, "gateway.test", 4196, p2_reference_display=True)
+    runtime.connected = True
+    cache(runtime, boost_frame + defrost_stage_3(rpm), 10)
+    cache(runtime, valve(DEFROST_OFF), 10.2)
+
+    assert runtime.controller_fan_level(10.2) == (None, None)
+
+
+@pytest.mark.parametrize(
+    "pair",
+    [(5200, 6000), (0, 0), (float("nan"), 5200)],
+    ids=["split", "stopped", "invalid"],
+)
+async def test_defrost_exit_continuity_cannot_survive_conflicting_control_frame(
+    hass, pair
+):
+    runtime = ProxonRuntime(hass, "gateway.test", 4196, p2_reference_display=True)
+    runtime.connected = True
+    cache(runtime, boost(False) + defrost_stage_3(), 10)
+    cache(runtime, valve(DEFROST_OFF), 10.2)
+    assert runtime.controller_fan_level(10.2) == CONTINUITY_STAGE_3
+
+    cache(runtime, controls(*pair), 10.4)
+    assert runtime.controller_fan_level(10.4) == (None, None)
+
+    cache(runtime, controls(5200, 5200), 10.5)
+    assert runtime.controller_fan_level(10.5) == (None, None)
+    cache(runtime, status(RECOVERY_STATUS), 10.6)
+    assert runtime.controller_fan_level(10.6) == DERIVED_STAGE_3
+
+
+async def test_defrost_exit_continuity_expires_and_cannot_survive_disconnect(hass):
+    runtime = ProxonRuntime(hass, "gateway.test", 4196, p2_reference_display=True)
+    runtime.connected = True
+    cache(runtime, boost(False) + defrost_stage_3(), 10)
+    cache(runtime, valve(DEFROST_OFF), 10.2)
+    assert runtime.controller_fan_level(10.2) == CONTINUITY_STAGE_3
+
+    runtime._next_general_expiry = 20
+    notified = []
+    runtime.listen(lambda: notified.append(True))
+    with (
+        patch(
+            "custom_components.proxon_hesp.coordinator.time.monotonic",
+            return_value=11.3,
+        ),
+        patch.object(runtime, "_schedule_expiry"),
+    ):
+        runtime._expire()
+    assert notified == [True]
+    assert runtime.controller_fan_level(11.3) == (None, None)
+
+    cache(runtime, boost(False) + defrost_stage_3(), 12)
+    cache(runtime, valve(DEFROST_OFF), 12.2)
+    assert runtime.controller_fan_level(12.2) == CONTINUITY_STAGE_3
+    runtime.connected = False
+    assert runtime.controller_fan_level(12.3) == (None, None)
+    runtime.bde_display.reset()
+    runtime.values.clear()
+
+    runtime.connected = True
+    cache(
+        runtime,
+        boost(False)
+        + mode()
+        + curves()
+        + compressor()
+        + valve(DEFROST_OFF)
+        + status(RECOVERY_STATUS)
+        + controls(5200, 5200),
+        13,
+    )
+    assert runtime.controller_fan_level(13) == (None, None)
+
+
+@pytest.mark.parametrize(
+    ("boost_frame", "word", "pair", "expected"),
+    [
+        (boost(True), "22930080", (10000, 10000), DERIVED_STAGE_4),
+        (boost(False), "22930080", (10000, 10000), (None, None)),
+        (b"", "22930080", (10000, 10000), (None, None)),
+        (boost(True), "22930080", (10000, 5200), (None, None)),
+        (boost(True), "22930080", (10000, float("nan")), (None, None)),
+        (boost(True), "22930090", (10000, 10000), (None, None)),
+    ],
+    ids=["matching", "inactive", "missing", "split", "invalid", "unknown status"],
+)
+async def test_comfort_boost_derives_stage_4_from_matching_commands(
+    hass, boost_frame, word, pair, expected
+):
+    runtime = ProxonRuntime(hass, "gateway.test", 4196, p2_reference_display=True)
+    runtime.connected = True
+    cache(
+        runtime,
+        boost_frame
+        + mode()
+        + curves()
+        + compressor()
+        + valve(DEFROST_OFF)
+        + status(word)
+        + controls(*pair),
+        10,
+    )
+    assert runtime.controller_fan_level(10) == expected
+
+
+@pytest.mark.parametrize(
+    ("boost_frame", "expected"),
+    [
+        (boost(False), (3, "reported_status_word")),
+        (boost(True), (None, None)),
+        (b"", (None, None)),
+    ],
+    ids=["boost off", "boost on", "boost unknown"],
+)
+async def test_confirmed_comfort_defrost_stage_tolerates_eight_second_poll(
+    hass, boost_frame, expected
+):
+    runtime = ProxonRuntime(hass, "gateway.test", 4196, p2_reference_display=True)
+    runtime.connected = True
+    cache(
+        runtime,
+        mode() + boost_frame + compressor() + valve(DEFROST_ON) + status("1a130090"),
+        10,
+    )
+
+    assert runtime.controller_fan_level(16.9) == (3, "reported_status_word")
+    assert runtime.controller_fan_level(17.5) == expected
+    assert runtime.controller_fan_level(18.01) == (None, None)
+
+
+@pytest.mark.parametrize(
+    ("word", "rpm", "pair", "expected"),
+    [
+        ("1a110080", 0, (5200, 5200), DERIVED_STAGE_3),
+        ("1a120080", 0, (5200, 5200), DERIVED_STAGE_3),
+        ("1a120080", 0, (5200, 6000), (None, None)),
+        ("1a120080", 4532, (5200, 5200), (None, None)),
+    ],
+    ids=["stop 11", "stop 12", "mixed commands", "compressor running"],
+)
+async def test_comfort_standstill_derives_stage_3_from_matching_commands(
+    hass, word, rpm, pair, expected
+):
+    runtime = ProxonRuntime(hass, "gateway.test", 4196, p2_reference_display=True)
+    runtime.connected = True
+    cache(
+        runtime,
+        mode()
+        + boost(False)
+        + curves()
+        + compressor(rpm)
+        + valve(DEFROST_OFF)
+        + status(word)
+        + controls(*pair),
+        10,
+    )
+    assert runtime.controller_fan_level(10) == expected

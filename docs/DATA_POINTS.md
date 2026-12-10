@@ -333,6 +333,10 @@ The P2 reference also admits the exact Comfort stage-3 pairs documented in
 [the continuity comparison](BDE_DISPLAY_EVIDENCE.md#controller-fan-level-3-across-comfort-transitions).
 The table there specifies whether the compressor must be running or reporting
 zero. The same seven-second checks apply to the four received sources.
+With a fresh, explicit Intensive Ventilation Off indication, the two Comfort
+defrost-on pairs above get an eight-second source window to cover observed
+unchanged poll intervals. The seven-second default remains for other complete
+status contexts.
 
 ### P2 Comfort fan stage after defrost
 
@@ -340,10 +344,17 @@ From 0.16.37, with **P2 reference BDE display** enabled, the integration can
 report stage 3 for `0208=1a930090` after the observed `006C` transition from
 `a7000000` to `27000000` in Comfort. The current mode, status, valve, positive
 compressor speed and the two drives in `00D7` must all be fresh within seven
-seconds. The status and drive responses must follow the transition. The two
+seconds, or eight with fresh Intensive Ventilation Off. The status and drive
+responses must follow the transition. The two
 drives must each uniquely match stage 3 on their own fresh `00D2` or `00D3`
 curve. The next different status, valve change or mode change ends this
 recovery context.
+
+After a fresh stage-3 report in that exact `1a930090 / a7000000` context,
+the valve transition can carry stage 3 for up to one second while waiting for
+the post-edge responses. This requires fresh Intensive Ventilation Off and
+positive compressor speed. A rejected or conflicting drive pair withdraws the
+hold immediately. The Recorder showed subsecond gaps around these edges.
 
 Two complete recovery windows contain 20 matching drive responses each,
 at 52% in both directions. The normal stage-3 word returned about 98 seconds
@@ -351,9 +362,22 @@ after the drives matched. The same `1a930090/27000000` pair also occurs before
 defrost with split drives of 2000 and 6000. This counterexample is why the
 integration also requires the observed valve transition and current drives.
 
+Two other observed Comfort transitions can report derived stage 3 when both
+drives uniquely match stage 3, the compressor reports zero and Intensive
+Ventilation is explicitly Off. These use only the exact status words
+`1a110080` and `1a120080` with valve word `27000000`.
+
+The observed Comfort Intensive Ventilation word `22930080 / 27000000` can
+report derived stage 4 when fresh `118000 / 01F8 / 4` bit 6 confirms Intensive
+Ventilation and the two fresh drives each uniquely match stage 4. The
+Intensive Ventilation entity continues to report its request bit independently.
+An established stage-4 status word remains authoritative after that request
+ends.
+
 The integer state stays available to automations. `state_basis` indicates
 `reported_status_word` for the established status mappings and
-`derived_status_word` for the recovery inference. A native Home Assistant
+`derived_status_word` for corroborated inferences from status and drive
+feedback. The one-second hold uses `inferred_continuity`. A native Home Assistant
 tile can use `state_content: [state, state_basis]` to display the value and
 localized source together, for example `3 · aus Statuswort` in German.
 
@@ -749,8 +773,9 @@ extended November observation also admits the finite Eco Winter and Comfort
 status/valve combinations listed in
 [the complete comparison](BDE_DISPLAY_EVIDENCE.md#extended-observation-and-comfort-comparison).
 These include Comfort `1a930080 / 27000000` and `1a930090 / a7000000`, as well
-as the separately listed short valve-pulse contexts. All four required sources
-must actually arrive within eight seconds and RPM must be finite and positive.
+as the separately listed short valve-pulse contexts. A display reference from
+these complete contexts requires all four sources within eight seconds and
+finite positive RPM.
 The LED reports `display_reference`, without `assumed_state`; the observation
 is not treated as an inference. The apparent Comfort `1a930082` snapshot at the
 mode change is excluded because it retains the preceding Eco Winter status.
@@ -768,13 +793,10 @@ compressor speed also reports LED On for the selected P2 reference display.
 The same exact context has its own confirmed blank operating field.
 [Display evidence](BDE_DISPLAY_EVIDENCE.md#evidence-and-time-alignment).
 
-**From 0.16.18:** Both checksum-validated sources, `118000 / 020A / 2` for
-mode and `224000 / 0208 / 4` for status, must have arrived within the last
-eight seconds. This LED-only limit covers observed unchanged-source intervals
-up to 7.479 seconds. It can expose missing data up to two seconds later than
-the previous six-second limit. The operating-display and fan-level limits
-are unchanged. A mode change requires a new status receipt. The entity is
-disabled by default and uses the existing receive stream.
+**From 0.16.18:** The default freshness limit for the checksum-validated LED
+sources is eight seconds. Mode comes from `118000 / 020A / 2` and status
+from `224000 / 0208 / 4`. A mode change requires a new status receipt. The
+entity is disabled by default and uses the existing receive stream.
 
 An explicit **continuity assumption** fills two additional Eco Winter contexts:
 `0x9200131A` and `0x92001312`. They may continue an already admitted On state
@@ -784,9 +806,24 @@ complete words are not independently photographed LED references. The
 assumption is restricted by the exact context and freshness, with no fixed
 total duration cap while those conditions continue.
 
+For the P2 in Comfort, an existing On state can continue while all four
+receipts are within 12 seconds and the full `0208 / 006C` pair stays
+`1a930080 / 27000000`, `1a130080 / 27000000`, or
+`1a130090 / a7000000` with finite positive RPM. This covers observed equal-data
+receipt intervals of up to 11.112 seconds. After the ordinary reference
+deadline, the continuation is marked as inferred.
+
+An On reference in `1a130090 / 27000000` or `1a130090 / a7000000` may also
+continue through the exact valve words `47000000`, `67000000`, `c7000000`
+and `e7000000` while the status word stays `1a130090`, all four sources are
+within eight seconds and RPM remains finite and positive. The 11-second
+limit starts with the first pulse receipt. Further pulse words do not
+extend it. The observed pulses lasted about 9.7–9.8 seconds and remain
+continuity evidence rather than new optical LED references.
+
 The entity exposes `state_basis=display_reference` for the observed
 contexts and `state_basis=inferred_continuity` with Home Assistant's
-`assumed_state=true` for the two inferred contexts. Missing, invalid, expired
+`assumed_state=true` for the continuity cases. Missing, invalid, expired
 or unassigned data, an explicit Off context, a mode change or disconnect
 breaks continuity. Starting or reconnecting directly in a Bit-28 context
 cannot infer On. Fresh positive RPM alone cannot restore a lost anchor.

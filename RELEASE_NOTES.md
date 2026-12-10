@@ -3,6 +3,27 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.17.2b6 – BDE-LED und Luftstufe im Komfortbetrieb
+
+- Für das ausgewählte P2-Referenzgerät überbrückt die LED-Anzeige kurze
+  Empfangsschwankungen bei bekannten Rohwertpaaren und kurze, beobachtete
+  Ventilwortfolgen. Die Überbrückung erscheint als abgeleiteter Zustand.
+- Beim Ende der Abtauphase kann die zuletzt bestätigte Stufe 3 bis zu einer
+  Sekunde weiter angezeigt werden. Sobald neue Stellwerte vorliegen,
+  entscheidet ihr Abgleich mit den getrennten Lüfterkennlinien. Widersprüche
+  beenden die Überbrückung. Für beobachtete Stillstandsübergänge kann Stufe 3
+  aus den passenden Stellwerten abgeleitet werden.
+- Während der Intensivlüftung zeigt die Regleranzeige für den belegten
+  P2-Komfort-Kontext Stufe 4 als abgeleitet an, wenn das Intensivsignal aktiv
+  ist und beide Lüfterstellwerte zu Stufe 4 passen.
+- Verbindungsabbrüche beenden die Anzeigen sofort. Die Auswertung nutzt die
+  vorhandenen Empfangsdaten. Entitätskennungen und Einstellungen bleiben
+  erhalten.
+
+Home Assistant ab **2026.12.0**. Benötigte Aufnahmen vor dem Update sichern
+und Home Assistant nach der Marketplace-Installation neu starten.
+[Grenzen der Luftstufen-Ableitung](docs/DATA_POINTS.md#p2-comfort-fan-stage-after-defrost)
+
 ## 0.17.2b5 – T300-Lesewiederverbindung und Fehlerdiagnose
 
 - Nach einem Kommunikationsfehler kann der T300-Leser die Verbindung im normalen

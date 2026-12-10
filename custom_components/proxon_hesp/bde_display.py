@@ -14,9 +14,13 @@ SOURCE_KEYS = {
 MAX_SOURCE_AGE = 6.0
 # LED-only tolerance for observed unchanged source intervals below eight seconds.
 MAX_LED_SOURCE_AGE = 8.0
+MAX_COMFORT_LED_SOURCE_AGE = 12.0
+MAX_COMFORT_LED_VALVE_PULSE = 11.0
 # Bounded tolerance for observed Eco Winter poll intervals above six seconds.
 MAX_WINTER_SOURCE_AGE = 7.0
 MAX_COMPLETE_FAN_SOURCE_AGE = 7.0
+MAX_COMFORT_DEFROST_FAN_SOURCE_AGE = 8.0
+POST_DEFROST_FAN_HOLD_SECONDS = 1.0
 STABILITY_SECONDS = 15.0
 DISPLAY_STATES = (
     "heating",
@@ -113,6 +117,25 @@ CONTEXT_GREEN_LED_CONTEXTS = frozenset(
 INFERRED_GREEN_LED_CONTEXTS = frozenset(
     {("eco_winter", "1a130092"), ("eco_winter", "12130092")}
 )
+COMFORT_GREEN_LED_SOURCE_GRACE_CONTEXTS = frozenset(
+    {
+        ("comfort", "1a930080", "27000000"),
+        ("comfort", "1a130090", "a7000000"),
+        ("comfort", "1a130080", "27000000"),
+    }
+)
+COMFORT_GREEN_LED_PULSE_ANCHORS = frozenset(
+    {("comfort", "1a130090", "27000000"), ("comfort", "1a130090", "a7000000")}
+)
+COMFORT_GREEN_LED_PULSE_CONTEXTS = frozenset(
+    ("comfort", "1a130090", valve)
+    for valve in ("47000000", "67000000", "c7000000", "e7000000")
+)
+COMFORT_GREEN_LED_CONTINUITY_CONTEXTS = (
+    COMFORT_GREEN_LED_SOURCE_GRACE_CONTEXTS
+    | COMFORT_GREEN_LED_PULSE_ANCHORS
+    | COMFORT_GREEN_LED_PULSE_CONTEXTS
+)
 MODE_STATUS_SOURCE_KEYS = ("operating_mode", "raw_0208")
 FAN_FEEDBACK_SIZES = {"fan_controls": 2, "fan_supply_curve": 4, "fan_extract_curve": 4}
 # Exact P2 references requiring a fresh preceding Eco Winter mode receipt.
@@ -140,6 +163,9 @@ P2_FAN_MODE_STATUS = frozenset(
     {("eco_winter", status) for status in P2_CONTROLLER_FAN_LEVELS}
     | {(mode, status) for mode, status, _, _ in P2_CONTEXT_CONTROLLER_FAN_LEVELS}
 )
+COMFORT_DEFROST_FAN_WORDS = frozenset({"1a930090", "1a130090"})
+COMFORT_STOP_TRANSITION_WORDS = frozenset({"1a110080", "1a120080"})
+COMFORT_BOOST_WORD = "22930080"
 
 
 class BdeDisplay:
@@ -162,12 +188,18 @@ class BdeDisplay:
         self._source_expiry: float | None = None
         self._green_led: tuple[bool, float, float] | None = None
         self._green_led_basis: str | None = None
+        self._green_led_reference_expiry: float | None = None
+        self._comfort_green_led_context: tuple[str, str, str] | None = None
+        self._comfort_green_led_pulse_expiry: float | None = None
         self._led_on_continuity = False
         self._led_status_current = False
         self._fan_level_status_confirmed = False
         self._fan_feedback: dict[str, tuple[tuple[float, ...], float]] = {}
+        self._boost: tuple[bool, float] | None = None
         self._post_defrost_since: float | None = None
+        self._post_defrost_fan_hold_until: float | None = None
         self.post_defrost_fan_expires_at: float | None = None
+        self._comfort_fan: tuple[int, str, float] | None = None
         self._context: tuple[str, int, int] | None = None
         self._since: float | None = None
         self._qualified = False
@@ -188,12 +220,18 @@ class BdeDisplay:
         self._reset_stability()
         self._green_led = None
         self._green_led_basis = None
+        self._green_led_reference_expiry = None
+        self._comfort_green_led_context = None
+        self._comfort_green_led_pulse_expiry = None
         self._led_on_continuity = False
         self._led_status_current = False
         self._fan_level_status_confirmed = False
         self._fan_feedback.clear()
+        self._boost = None
         self._post_defrost_since = None
+        self._post_defrost_fan_hold_until = None
         self.post_defrost_fan_expires_at = None
+        self._comfort_fan = None
 
     def _reset_stability(self) -> None:
         self._context = None
@@ -202,6 +240,22 @@ class BdeDisplay:
 
     def observe(self, source: str, readings: list[Reading], now: float) -> bool:
         """Accept one exact checksum-validated source frame in wire order."""
+        if self._p2_reference and source == "intensive_ventilation":
+            boost = next(
+                (r.value for r in readings if r.key == "intensive_ventilation"), None
+            )
+            previous_boost = self._boost
+            self._boost = (
+                (boost, now)
+                if type(boost) is bool
+                and (previous_boost is None or now >= previous_boost[1])
+                else None
+            )
+            if not self._boost_is(False, now):
+                self._post_defrost_fan_hold_until = None
+            recovery_changed = self._update_post_defrost_fan_level(now)
+            comfort_changed = self._update_comfort_fan(now)
+            return recovery_changed or comfort_changed
         if self._p2_reference and source in FAN_FEEDBACK_SIZES:
             previous_feedback = self._fan_feedback.pop(source, None)
             if len(readings) == FAN_FEEDBACK_SIZES[source]:
@@ -209,11 +263,21 @@ class BdeDisplay:
                     tuple(item.value for item in readings),
                     now,
                 )
+            if source not in self._fan_feedback or (
+                source == "fan_controls"
+                and self._post_defrost_fan_hold_until is not None
+                and not self._fan_feedback_matches(3, self._sources["raw_0208"][1], now)
+            ):
+                # Contradictory post-edge feedback revokes the short hold.
+                self._post_defrost_fan_hold_until = None
             # Fully rejected feedback must withdraw the corroboration even
             # when the receive loop has no new typed readings to publish.
             changed = self._update_post_defrost_fan_level(now)
-            return changed or (
-                previous_feedback is not None and source not in self._fan_feedback
+            comfort_changed = self._update_comfort_fan(now)
+            return (
+                changed
+                or comfort_changed
+                or (previous_feedback is not None and source not in self._fan_feedback)
             )
         key = SOURCE_KEYS.get(source)
         if key is None:
@@ -247,7 +311,7 @@ class BdeDisplay:
                 self._sources_since_mode_change.clear()
             if mode_changed or not 0 <= now - previous[1] < STALE_SECONDS:
                 self._fan_feedback.pop("fan_controls", None)
-                self._post_defrost_since = None
+                self._clear_post_defrost_phase()
         if reading is None:
             # A valid frame with a rejected mode/RPM invalidates the old value.
             self._sources.pop(key, None)
@@ -262,15 +326,24 @@ class BdeDisplay:
                 self._sources_since_mode_change.add(key)
         if self._p2_reference and key == "raw_006c":
             self._update_post_defrost_phase(
-                previous if previous_from_current_mode else None, reading, now
+                previous if previous_from_current_mode else None,
+                reading,
+                now,
+                confirmed_stage_three=(
+                    previous_fan_level == 3
+                    and self._sources["raw_0208"][0].value == "1a930090"
+                ),
             )
         if (
             key == "raw_0208"
             and self._post_defrost_since is not None
             and (reading is None or reading.value != "1a930090")
         ):
-            self._post_defrost_since = None
+            self._clear_post_defrost_phase()
+        if key == "compressor_rpm" and (reading is None or reading.value <= 0):
+            self._post_defrost_fan_hold_until = None
         post_defrost_changed = self._update_post_defrost_fan_level(now)
+        comfort_fan_changed = self._update_comfort_fan(now)
         context, reason = self._evaluate_context(now)
         if reading is not None:
             if context is None:
@@ -311,13 +384,20 @@ class BdeDisplay:
             or self._green_led_basis != previous_led_basis
             or self.fan_level(now) != previous_fan_level
             or post_defrost_changed
+            or comfort_fan_changed
         )
+
+    def _clear_post_defrost_phase(self) -> None:
+        self._post_defrost_since = None
+        self._post_defrost_fan_hold_until = None
 
     def _update_post_defrost_phase(
         self,
         previous: tuple[Reading, float] | None,
         reading: Reading | None,
         now: float,
+        *,
+        confirmed_stage_three: bool,
     ) -> None:
         if (
             reading is None
@@ -325,11 +405,18 @@ class BdeDisplay:
             or previous is None
             or not 0 <= now - previous[1] <= MAX_COMPLETE_FAN_SOURCE_AGE
         ):
-            self._post_defrost_since = None
+            self._clear_post_defrost_phase()
         elif previous[0].value == "a7000000":
             self._post_defrost_since = now
+            # The valve reply can precede both responses needed to join the
+            # new phase. Keep the just-confirmed stage while that batch arrives.
+            self._post_defrost_fan_hold_until = (
+                now + POST_DEFROST_FAN_HOLD_SECONDS
+                if confirmed_stage_three and self._boost_is(False, now)
+                else None
+            )
         elif previous[0].value != "27000000":
-            self._post_defrost_since = None
+            self._clear_post_defrost_phase()
 
     def _update_post_defrost_fan_level(self, now: float) -> bool:
         deadline = self.post_defrost_fan_expires_at
@@ -338,7 +425,11 @@ class BdeDisplay:
 
     def _post_defrost_fan_deadline(self, now: float) -> float | None:
         since = self._post_defrost_since
-        if since is None or len(self._sources) != len(SOURCE_KEYS):
+        if (
+            since is None
+            or len(self._sources) != len(SOURCE_KEYS)
+            or self._boost_is(True, now)
+        ):
             return None
         mode, _ = self._sources["operating_mode"]
         status, status_at = self._sources["raw_0208"]
@@ -359,7 +450,7 @@ class BdeDisplay:
         ):
             return None
         receipts = [stamp for _, stamp in self._sources.values()] + [controls[1]]
-        control_deadline = min(receipts) + MAX_COMPLETE_FAN_SOURCE_AGE
+        control_deadline = self._comfort_defrost_fan_source_deadline(min(receipts))
         curve_deadline = (
             min(
                 self._fan_feedback[key][1]
@@ -369,6 +460,101 @@ class BdeDisplay:
         )
         deadline = min(control_deadline, curve_deadline)
         return deadline if max(receipts) <= now <= deadline else None
+
+    def _boost_is(self, active: bool, now: float) -> bool:
+        return (
+            self._boost is not None
+            and self._boost[0] is active
+            and 0 <= now - self._boost[1] < STALE_SECONDS
+        )
+
+    def _comfort_defrost_fan_source_deadline(self, oldest: float) -> float:
+        deadline = oldest + MAX_COMPLETE_FAN_SOURCE_AGE
+        if self._boost is not None and not self._boost[0]:
+            return max(
+                deadline,
+                min(
+                    oldest + MAX_COMFORT_DEFROST_FAN_SOURCE_AGE,
+                    self._boost[1] + STALE_SECONDS,
+                ),
+            )
+        return deadline
+
+    def _comfort_fan_candidate(self, now: float) -> tuple[int, str, float] | None:
+        """Corroborate only the recorded Comfort words and the bounded exit."""
+        if (
+            not self._p2_reference
+            or self._boost is None
+            or not self._boost_is(self._boost[0], now)
+            or len(self._sources) != len(SOURCE_KEYS)
+            or not {"raw_0208", "raw_006c", "compressor_rpm"}
+            <= self._sources_since_mode_change
+        ):
+            return None
+        mode, _ = self._sources["operating_mode"]
+        status, status_at = self._sources["raw_0208"]
+        valve, _ = self._sources["raw_006c"]
+        rpm, _ = self._sources["compressor_rpm"]
+        if mode.value != "comfort" or valve.value != "27000000":
+            return None
+        receipts = [stamp for _, stamp in self._sources.values()]
+        deadline = min(
+            min(receipts) + MAX_COMPLETE_FAN_SOURCE_AGE, self._boost[1] + STALE_SECONDS
+        )
+        if not max(receipts) <= now <= deadline:
+            return None
+        if self._boost[0] and status.value == COMFORT_BOOST_WORD:
+            level = 4
+        elif (
+            not self._boost[0]
+            and status.value in COMFORT_STOP_TRANSITION_WORDS
+            and rpm.value == 0
+        ):
+            level = 3
+        elif (
+            not self._boost[0]
+            and status.value == "1a930090"
+            and 0 < rpm.value <= 10000
+            and self._post_defrost_fan_hold_until is not None
+            and now <= self._post_defrost_fan_hold_until
+        ):
+            return (
+                3,
+                "inferred_continuity",
+                min(deadline, self._post_defrost_fan_hold_until),
+            )
+        else:
+            return None
+        if not self._fan_feedback_matches(level, status_at, now):
+            return None
+        deadline = min(
+            deadline,
+            self._fan_feedback["fan_controls"][1] + MAX_COMPLETE_FAN_SOURCE_AGE,
+            *(
+                self._fan_feedback[key][1] + STALE_SECONDS
+                for key in ("fan_supply_curve", "fan_extract_curve")
+            ),
+        )
+        return (level, "derived_status_word", deadline) if now <= deadline else None
+
+    def _update_comfort_fan(self, now: float) -> bool:
+        previous = (
+            self._comfort_fan[:2] if self._comfort_fan is not None else (None, None)
+        )
+        self._comfort_fan = self._comfort_fan_candidate(now)
+        return self.comfort_fan_level(now) != previous
+
+    @property
+    def comfort_fan_expires_at(self) -> float | None:
+        return self._comfort_fan[2] if self._comfort_fan is not None else None
+
+    def comfort_fan_level(self, now: float) -> tuple[int | None, str | None]:
+        """Return the additional P2 stage and how it was inferred while fresh."""
+        if self._comfort_fan is not None:
+            stage, basis, deadline = self._comfort_fan
+            if now <= deadline:
+                return stage, basis
+        return None, None
 
     def post_defrost_fan_level(self, now: float) -> int | None:
         """Return the corroborated recovery stage during the fresh context."""
@@ -392,23 +578,31 @@ class BdeDisplay:
                 reading is not None
                 and mode is not None
                 and (mode[0].value, reading.value) in P2_FAN_MODE_STATUS
-                and 0 <= now - mode[1] <= self._fan_level_source_max_age()
+                and 0 <= now - mode[1] <= self._fan_level_source_max_age(now)
             )
         elif key == "operating_mode" and (
             reading is None
             or previous is None
             or reading.value != previous[0].value
-            or not 0 <= now - previous[1] <= self._fan_level_source_max_age()
+            or not 0 <= now - previous[1] <= self._fan_level_source_max_age(now)
         ):
             self._fan_level_status_confirmed = False
 
-    def _fan_level_source_max_age(self) -> float:
-        status = self._sources.get("raw_0208")
+    def _is_comfort_defrost_fan_context(self) -> bool:
         return (
-            MAX_COMPLETE_FAN_SOURCE_AGE
-            if status is not None and status[0].value in P2_CONTEXT_FAN_WORDS
-            else MAX_SOURCE_AGE
+            self._sources["operating_mode"][0].value == "comfort"
+            and self._sources["raw_0208"][0].value in COMFORT_DEFROST_FAN_WORDS
+            and (valve := self._sources.get("raw_006c")) is not None
+            and valve[0].value == "a7000000"
         )
+
+    def _fan_level_source_max_age(self, now: float) -> float:
+        status = self._sources.get("raw_0208")
+        if status is None or status[0].value not in P2_CONTEXT_FAN_WORDS:
+            return MAX_SOURCE_AGE
+        if self._boost_is(False, now) and self._is_comfort_defrost_fan_context():
+            return MAX_COMFORT_DEFROST_FAN_SOURCE_AGE
+        return MAX_COMPLETE_FAN_SOURCE_AGE
 
     def _is_heating_context(self, context: tuple[str, int, int] | None) -> bool:
         return context in HEATING_CONTEXTS or (
@@ -519,6 +713,14 @@ class BdeDisplay:
         reading: Reading | None,
         now: float,
     ) -> None:
+        old_context = (
+            self._comfort_green_led_context if self.green_led(now) is True else None
+        )
+        old_reference = self.green_led_basis(now) == "display_reference"
+        old_pulse_expiry = self._comfort_green_led_pulse_expiry
+        self._green_led_reference_expiry = None
+        self._comfort_green_led_context = None
+        self._comfort_green_led_pulse_expiry = None
         # A mode change must be followed by a new status receipt. In
         # particular, switching back cannot revive the old mode's LED state.
         if key == "raw_0208":
@@ -590,9 +792,73 @@ class BdeDisplay:
             )
         else:
             self._led_on_continuity = False
+        if context[0] == "comfort":
+            self._continue_comfort_green_led(
+                old_context, old_reference, old_pulse_expiry, now
+            )
+
+    def _continue_comfort_green_led(
+        self,
+        old_context: tuple[str, str, str] | None,
+        old_reference: bool,
+        old_pulse_expiry: float | None,
+        now: float,
+    ) -> None:
+        if len(self._sources) != len(SOURCE_KEYS):
+            return
+        mode, mode_at = self._sources["operating_mode"]
+        status, status_at = self._sources["raw_0208"]
+        valves, valves_at = self._sources["raw_006c"]
+        rpm, rpm_at = self._sources["compressor_rpm"]
+        if type(rpm.value) not in (int, float) or not 0 < rpm.value <= 10000:
+            return
+        context = (mode.value, status.value, valves.value)
+        if context not in COMFORT_GREEN_LED_CONTINUITY_CONTEXTS:
+            return
+        latest = max(mode_at, status_at, valves_at, rpm_at)
+        oldest = min(mode_at, status_at, valves_at, rpm_at)
+        fresh = latest <= now <= oldest + MAX_LED_SOURCE_AGE
+        if context in COMFORT_GREEN_LED_PULSE_CONTEXTS:
+            # A different pulse word or a repeated receipt cannot restart the
+            # grace period. A stopped compressor or lost source clears it.
+            if old_context in COMFORT_GREEN_LED_PULSE_ANCHORS and old_reference:
+                pulse_expiry = valves_at + MAX_COMFORT_LED_VALVE_PULSE
+            elif old_context in COMFORT_GREEN_LED_PULSE_CONTEXTS:
+                pulse_expiry = old_pulse_expiry
+            else:
+                return
+            if not fresh or pulse_expiry is None or now > pulse_expiry:
+                return
+            self._comfort_green_led_pulse_expiry = pulse_expiry
+            self._comfort_green_led_context = context
+            deadline = min(oldest + MAX_LED_SOURCE_AGE, pulse_expiry)
+            self._green_led = True, latest, deadline
+            self._green_led_basis = "inferred_continuity"
+            return
+
+        if fresh and self._green_led is not None and self._green_led[0] is True:
+            self._comfort_green_led_context = context
+        if context not in COMFORT_GREEN_LED_SOURCE_GRACE_CONTEXTS:
+            return
+        grace_expiry = oldest + MAX_COMFORT_LED_SOURCE_AGE
+        if not (latest <= now <= grace_expiry):
+            return
+        if self._comfort_green_led_context is None and old_context != context:
+            return
+        if self._green_led is not None:
+            reference_expiry = self._green_led[2]
+            if reference_expiry >= grace_expiry:
+                return
+            self._green_led_reference_expiry = reference_expiry
+        else:
+            self._green_led_basis = "inferred_continuity"
+        self._comfort_green_led_context = context
+        self._green_led = True, latest, grace_expiry
 
     @property
     def green_led_expires_at(self) -> float | None:
+        if self._green_led_reference_expiry is not None:
+            return self._green_led_reference_expiry
         return self._green_led[2] if self._green_led is not None else None
 
     def green_led(self, now: float) -> bool | None:
@@ -605,7 +871,14 @@ class BdeDisplay:
 
     def green_led_basis(self, now: float) -> str | None:
         """Keep continuity assumptions distinguishable from display references."""
-        return self._green_led_basis if self.green_led(now) is not None else None
+        if self.green_led(now) is None:
+            return None
+        if (
+            self._green_led_reference_expiry is not None
+            and now > self._green_led_reference_expiry
+        ):
+            return "inferred_continuity"
+        return self._green_led_basis
 
     @property
     def fan_level_expires_at(self) -> float | None:
@@ -617,10 +890,10 @@ class BdeDisplay:
                 return None
             if self._complete_fan_level() is None:
                 return None
-            return (
-                min(stamp for _, stamp in self._sources.values())
-                + MAX_COMPLETE_FAN_SOURCE_AGE
-            )
+            oldest = min(stamp for _, stamp in self._sources.values())
+            if self._is_comfort_defrost_fan_context():
+                return self._comfort_defrost_fan_source_deadline(oldest)
+            return oldest + MAX_COMPLETE_FAN_SOURCE_AGE
         return (
             min(self._sources[key][1] for key in MODE_STATUS_SOURCE_KEYS)
             + MAX_SOURCE_AGE
@@ -646,7 +919,8 @@ class BdeDisplay:
     def uses_fan_level_context(self, status: str) -> bool:
         """Keep the established Eco Winter path and scope Comfort to P2."""
         return ("eco_winter", status) in P2_FAN_MODE_STATUS or (
-            self._p2_reference and status in P2_CONTEXT_FAN_WORDS
+            self._p2_reference
+            and (status in P2_CONTEXT_FAN_WORDS or status == COMFORT_BOOST_WORD)
         )
 
     def _complete_fan_level(self) -> int | None:
@@ -705,9 +979,18 @@ class BdeDisplay:
         if display_expired:
             self._reset_stability()
         led_expired = self._green_led is not None and self.green_led(now) is None
+        led_reference_expired = (
+            self._green_led_reference_expiry is not None
+            and now > self._green_led_reference_expiry
+        )
+        if led_reference_expired:
+            self._green_led_reference_expiry = None
+            self._green_led_basis = "inferred_continuity"
         if led_expired:
             self._green_led = None
             self._green_led_basis = None
+            self._comfort_green_led_context = None
+            self._comfort_green_led_pulse_expiry = None
             self._led_on_continuity = False
         fan_expired = self._fan_level_status_confirmed and not self.fan_level_confirmed(
             now
@@ -720,10 +1003,18 @@ class BdeDisplay:
         )
         if post_defrost_expired:
             self.post_defrost_fan_expires_at = None
+        comfort_fan_expired = (
+            self.comfort_fan_expires_at is not None
+            and now > self.comfort_fan_expires_at
+        )
+        if comfort_fan_expired:
+            self._comfort_fan = None
         return (
             sources_expired
             or display_expired
             or led_expired
+            or led_reference_expired
             or fan_expired
             or post_defrost_expired
+            or comfort_fan_expired
         )
