@@ -22,13 +22,15 @@ REFERENCE_RANGES = (
 )
 REFERENCE_SOURCE_COMMIT = "074af63b6e975bf26c7a71a1c0127bb3b06e6e6d"
 REFERENCE_ESPHOME_VERSION = "2026.5.0"
-# Host-side journals showed Home Assistant stalls of up to 2.6 s at full
-# minutes. 0.25 s therefore only marks a slow response; it no longer fails one.
+# Journals showed longer host-side API durations near full UTC minutes, not
+# wire timings or a localized cause. API duration includes work outside the
+# SDK's response wait. This timeout and the slow-call threshold are separate.
 REFERENCE_TIMEOUT_SECONDS = 2.0
 REFERENCE_SLOW_RESPONSE_SECONDS = 0.25
 REFERENCE_SPACING_SECONDS = 0.1
-# Isolated timeouts did not disturb the device in a 13.7 h journal. Only a
-# controller that stays silent for consecutive cycles latches the stop.
+# Isolated journal timeouts were followed by successful API reads; this does
+# not prove uninterrupted controller health. Consecutive failed cycles latch
+# the stop. Physical acceptance of this policy remains pending.
 REFERENCE_STOP_AFTER_FAILED_CYCLES = 3
 
 

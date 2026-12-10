@@ -1,10 +1,10 @@
 """Keep T300 requests away from the start of each wall-clock minute.
 
-Host-side read journals showed that 78 % of requests starting in second :00
-(UTC) took longer than 250 ms, against 0.2 % in every other second. Responses
-that exceeded the configured timeout were still accepted, so the delay was in
-the Home Assistant host, not in the controller. Waiting is cheaper than a
-timeout that closes the strict connection.
+Host-side read journals showed longer API durations clustered around full UTC
+minutes. Their time brackets include work outside the SDK's response wait;
+successful calls exceeding its timeout do not locate the delay in the host,
+gateway or controller. The pause is a proposed mitigation for that correlation,
+with physical T300 acceptance still pending.
 """
 
 from datetime import datetime

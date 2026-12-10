@@ -106,8 +106,23 @@ part of this offline grouping proof. A bounded read-only appliance comparison
 must preserve the integration's durable write guard and user identities, issue
 no writes, keep additional diagnostic queries disabled and never repeat a
 request. Since 0.17.2b8 a cycle without a valid answer fails on its own; three
-consecutive failed cycles latch the stop. Two host-side journals of the
-reference installation showed isolated timeouts about every two hours, each
-followed by a successful request, and Home Assistant host stalls at full UTC
-minutes. The 250 ms value therefore only marks a slow response; the TCP round
-trip limit is 2 s and requests do not start between seconds 57 and 3.
+consecutive failed cycles latch the stop. Invalid protocol replies, failed
+transport cleanup and failed lifecycle callbacks latch immediately, retaining
+the original read error and transport-fault flags in diagnostics. The saved
+stop remains set even if final cleanup also fails.
+
+Two host-side journals of the reference installation showed longer API durations
+clustered around full UTC minutes. The longer journal recorded seven timeouts
+in 13.7 hours, each
+followed by a successful API read. These host-side time brackets include work
+outside the SDK's internal response wait. Successful calls exceeding the
+configured 2 s response timeout do not prove an event-loop stall or exclude
+controller/gateway delay. No wire timestamps were recorded, so the location of
+that delay remains open.
+
+The 250 ms threshold now only records slow successful API calls; the SDK's
+response timeout is 2 s, and reads within seconds 57 to 3 wait until second 3.
+The journals used single-register requests and do not establish the failure
+rate or mean test duration of the new block plan. The minute pause and
+failed-cycle policy still require a separately agreed, observed physical T300
+test.

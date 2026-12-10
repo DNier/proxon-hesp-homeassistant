@@ -66,6 +66,7 @@ _REFERENCE_FATAL_CODES = frozenset(
         "endpoint_already_owned",
         "explicit_reconnect_required",
         "invalid_register_response",
+        "invalid_response",
         "port_closing",
         "port_not_started",
         "read_reconnect_not_allowed",
@@ -871,6 +872,15 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
 
     def _reference_cycle_failed(self, error):
         """Count silent cycles; latch on the third in a row or any other fault."""
+        # A failed invalidation may preserve the original timeout while its
+        # socket or lifecycle callback is no longer trustworthy. Persist the
+        # stop before cleanup, even if the resulting error is a local refusal.
+        cleanup_failed = bool(getattr(self.unit, "cleanup_failed", False))
+        callback_failed = bool(getattr(self.unit, "callback_failed", False))
+        if cleanup_failed or callback_failed:
+            self._reference_cleanup_failed |= cleanup_failed
+            self._stop_reference_reading(error)
+            return
         if isinstance(error, _ReadingNotAllowed):
             return
         if not _countable_reference_error(error):
@@ -917,6 +927,12 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                 "code": error_code(error),
                 "consecutive_failed_cycles": (
                     self._reference_consecutive_failed_cycles
+                ),
+                "transport_cleanup_failed": bool(
+                    getattr(self.unit, "cleanup_failed", False)
+                ),
+                "transport_callback_failed": bool(
+                    getattr(self.unit, "callback_failed", False)
                 ),
             }
             self.update_interval = None
