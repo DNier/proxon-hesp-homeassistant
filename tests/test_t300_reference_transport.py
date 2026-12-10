@@ -177,3 +177,57 @@ async def test_reference_rejects_malformed_decoded_word_lists(socket_enabled, re
             assert port.state == "failed"
         finally:
             await port.close()
+
+
+async def test_reference_reopens_only_a_link_it_invalidated(socket_enabled):
+    async with peer_scope("silent") as peer:
+        port = strict.T300StrictPort(config(peer), reference_read_only=True)
+        try:
+            await port.start()
+            assert await port.read_input_registers(81, 1) == [38]
+            with pytest.raises(strict.StrictPortTimeoutError):
+                await port.read_holding_registers(0, 4)
+            assert port.state == "failed" and not port.connected
+            # The failed request is never repeated by the reopen itself.
+            requests = len(peer.requests)
+            peer.mode = "normal"
+            await port.reopen_after_failed_cycle(lambda: True)
+            assert port.connected and peer.connections == 2
+            assert len(peer.requests) == requests
+            # A new connection allows one more firmware check, not two.
+            assert await port.read_input_registers(81, 1) == [38]
+            with pytest.raises(
+                strict.StrictPortError, match="reference_firmware_already_read"
+            ):
+                await port.read_input_registers(81, 1)
+            assert await port.read_holding_registers(0, 4) == [3000, 3001, 3002, 3003]
+            proof = port.runtime_proof
+            assert proof["reopen_after_failed_cycle"] is True
+            assert proof["firmware_request_limit_scope"] == "per_connection"
+        finally:
+            await port.close()
+        with pytest.raises(strict.StrictPortError, match="read_reconnect_not_allowed"):
+            await port.reopen_after_failed_cycle(lambda: True)
+        assert peer.connections == 2
+
+
+async def test_reopen_refuses_open_links_stale_owners_and_standard_ports(
+    socket_enabled,
+):
+    async with peer_scope() as peer:
+        port = strict.T300StrictPort(config(peer), reference_read_only=True)
+        standard = strict.T300StrictPort(config(peer))
+        try:
+            await port.start()
+            with pytest.raises(
+                strict.StrictPortError, match="read_reconnect_not_allowed"
+            ):
+                await port.reopen_after_failed_cycle(lambda: True)
+            with pytest.raises(
+                strict.StrictPortError, match="reference_reopen_not_allowed"
+            ):
+                await standard.reopen_after_failed_cycle(lambda: True)
+            assert peer.connections == 1 and peer.requests == []
+        finally:
+            await port.close()
+            await standard.close()

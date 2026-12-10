@@ -3,6 +3,41 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.17.2b8 – T300-Lesen abseits der vollen Minute, robustere Stoppregel
+
+- T300-Leseanfragen beginnen nicht mehr zwischen Sekunde 57 und Sekunde 3 einer
+  Minute (UTC-Uhr des HA-Hosts). Lesejournale einer Referenzinstallation
+  zeigten dort fast alle langsamen Antworten: 78 % der Anfragen mit Start in
+  Sekunde 0 brauchten über 250 ms, in allen anderen Sekunden 0,2 %. Antworten
+  oberhalb der eigenen 2-s-Grenze, die dennoch als Erfolg galten, deuten auf
+  eine Verzögerung im HA-Host statt im T300-Regler. Gilt für Standard- und
+  Referenzprofil.
+- Referenzprofil: Antwortzeitgrenze 2 s statt 250 ms. Antworten über 250 ms
+  werden nur gezählt und in der Diagnose mit Adresse und Dauer festgehalten.
+- Referenzprofil: Ein Zyklus ohne gültige Antwort endet sofort, ohne
+  Wiederholung einer Anfrage, und seine Entitäten sind bis zum nächsten
+  Erfolg nicht verfügbar. Eine vom Leser geschlossene Verbindung wird im
+  nächsten Zyklus einmal neu geöffnet. Erst drei fehlgeschlagene Zyklen in
+  Folge setzen die gespeicherte Fehlersperre. Ungültige Antwortinhalte, eine
+  abweichende Softwarekennung, lokale Ablehnungen und ein Fehler beim
+  Einrichten stoppen weiterhin sofort.
+- Die Diagnose zeigt Fehlerserie, letzte gescheiterte Zyklen, Neuöffnungen,
+  langsame Antworten und die Wartevorgänge an der Minutengrenze.
+- Dokumentation: T300 als eigenes Profil in der Kompatibilitätsübersicht,
+  D04-Feldprüfung an der Referenzanlage, bekanntes offenes Problem mit
+  Ausfällen der T300-Steuerung während des Lesebetriebs.
+
+Mit der bisherigen Regel endete ein Referenztest rechnerisch im Mittel nach
+etwa 15 Minuten, ausgelöst durch die Verzögerung an der Minutengrenze. Die neue
+Regel trennt einzelne Zeitüberschreitungen von einer Steuerung, die über
+mehrere Zyklen nicht mehr antwortet. Sie belegt keine Verträglichkeit mit dem
+physischen T300-Regler; der begleitete Gerätetest steht aus.
+
+Home Assistant ab **2026.12.0**. Eine gespeicherte Fehlersperre aus 0.17.2b7
+bleibt bestehen und wird wie bisher nur bei deaktiviertem Eintrag
+ausdrücklich zurückgesetzt. Den T300-Eintrag erst für den vereinbarten Test
+aktivieren. [T300-Referenzprofil](docs/T300.md#esphome-referenzprofil)
+
 ## 0.17.2b7 – Rein lesender T300-Referenzvergleich
 
 - Optionale Lesestrategie im bestehenden T300-Eintrag: sieben fest erlaubte

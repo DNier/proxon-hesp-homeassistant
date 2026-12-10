@@ -104,5 +104,10 @@ identical electrical timing.
 The reference's retry, write and retained-state availability behavior are not
 part of this offline grouping proof. A bounded read-only appliance comparison
 must preserve the integration's durable write guard and user identities, issue
-no writes, keep additional diagnostic queries disabled and stop after the first
-communication failure instead of silently retrying the device.
+no writes, keep additional diagnostic queries disabled and never repeat a
+request. Since 0.17.2b8 a cycle without a valid answer fails on its own; three
+consecutive failed cycles latch the stop. Two host-side journals of the
+reference installation showed isolated timeouts about every two hours, each
+followed by a successful request, and Home Assistant host stalls at full UTC
+minutes. The 250 ms value therefore only marks a slow response; the TCP round
+trip limit is 2 s and requests do not start between seconds 57 and 3.

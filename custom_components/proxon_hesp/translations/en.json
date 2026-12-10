@@ -465,7 +465,7 @@
       },
       "t300": {
         "title": "T300 reading and controls",
-        "description": "The read strategy is separate from the device profile and saved write permissions. The ESPHome reference reads every 30 seconds, blocks all writes and stops on the first error. The stop survives a restart. Changing these options does not enable a disabled entry.",
+        "description": "The read strategy is separate from the device profile and saved write permissions. The ESPHome reference reads every 30 seconds, blocks all writes and stops only after three consecutive failed read cycles. The stop survives a restart. Changing these options does not enable a disabled entry.",
         "data": {
           "t300_legionella_control": "Control legionella setting D04",
           "t300_clock_minute_qualification": "Allow bounded device-clock minute qualification",

@@ -5,6 +5,14 @@ read-only acquisition groups. Release 0.17.2b3 adds explicit, disabled-by-defaul
 D04 setup and options as a device-acceptance candidate. Physical device and
 display acceptance are separate from publication and synthetic checks.
 
+A supervised field check on the reference installation (software 0038,
+December 2026) switched D04 from off to on and back to off, one explicit
+request each. Both writes returned their FC06 echo and matched the readback,
+and the display confirmed the change. While D04 was on, the controller reported its heat-rod relay on
+for about 95 seconds. This establishes the D04 write path on that device; it
+does not establish the device's high-temperature schedule, its temperature
+or other firmware.
+
 The unreleased minute-qualification prototype below does not change the release
 version or qualify the complete date/time procedure.
 
