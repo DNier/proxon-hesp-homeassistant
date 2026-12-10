@@ -121,6 +121,13 @@ class T300Control(T300Entity):
             and isinstance(allowed, frozenset)
             and capability in allowed
             and getattr(commands, "inhibited", True) is False
+            and getattr(port, "connected", True) is True
+            and not getattr(
+                getattr(self.coordinator, "_read_recovery", None), "pending", False
+            )
+            and not getattr(
+                getattr(self.coordinator, "_read_recovery", None), "in_progress", False
+            )
             and getattr(port, "single_frame_writes_verified", False) is True
             and callable(getattr(port, "write_register_once", None))
             and data.get("software") == "0038"

@@ -3,8 +3,9 @@
 Explicit control setup must close the former owner before starting this port.
 The local reservation prevents duplicate instances for the
 same configured endpoint; it cannot detect other masters or address aliases.
-Errors/cancellation close the connection. Only explicit reconnect may reopen it;
-neither reconnect nor this port clears an application's pending-write guard.
+Errors/cancellation close the connection. SDK auto-reconnect stays disabled;
+the caller may recover a failed link through the restricted read lifecycle.
+Neither reconnect nor this port clears an application's pending-write guard.
 """
 
 import asyncio
@@ -35,6 +36,14 @@ from tmodbus.exceptions import (
     ModbusResponseError,
 )
 from tmodbus.pdu import WriteSingleRegisterPDU
+
+from .t300_read_diagnostics import (
+    BACKEND_INVOKED,
+    LOCAL_REFUSAL,
+    ReadDiagnostics,
+    begin_read,
+    mark_backend,
+)
 
 REQUIRED_VERSIONS = {"tmodbus": "1.1.0", "modbus-connection": "4.12.8"}
 _OWNERS: dict[tuple[str, int], weakref.ReferenceType] = {}
@@ -223,6 +232,8 @@ class T300StrictPort:
         self.callback_failed = False
         self.cleanup_failed = False
         self.generation = 0
+        self._read_observations = ReadDiagnostics()
+        self._active_read = None
 
     @property
     def config(self) -> StrictPortConfig:
@@ -249,6 +260,10 @@ class T300StrictPort:
     def runtime_proof(self) -> dict:
         return copy.deepcopy(self._proof)
 
+    @property
+    def read_diagnostics(self) -> dict:
+        return self._read_observations.snapshot()
+
     def _state_changed(self, state):
         if state == self._state:
             return
@@ -261,6 +276,13 @@ class T300StrictPort:
 
     def _connection_lost(self, _error):
         if not self._closing and self._state in {"opening", "open"}:
+            context = (
+                dict(self._active_read)
+                if self._active_read
+                else begin_read(None, None, None, "connection_lost")
+            )
+            context["stage"] = "connection_lost"
+            self._read_observations.connection_lost(context, _error)
             self._state_changed("failed")
 
     def _claim(self):
@@ -292,10 +314,12 @@ class T300StrictPort:
             self.cleanup_failed = True
             return False
 
-    async def _open_locked(self):
+    async def _open_locked(self, is_current=None):
         self._runtime_ok = False
-        self._proof = _runtime_proof()
+        self._proof = await asyncio.to_thread(_runtime_proof)
         self._runtime_ok = True
+        if self._closing or (is_current is not None and not is_current()):
+            raise StrictPortError("port_closing")
         self._claim()
         self._close_task = None
         self._state_changed("opening")
@@ -378,9 +402,29 @@ class T300StrictPort:
         if cancelled:
             raise asyncio.CancelledError
 
+    async def disconnect(self):
+        """Use the native read-unit cleanup shape without enabling reconnection."""
+        await self.close()
+
     async def reconnect(self):
         """Explicitly replace a closed link; never repeat any prior operation."""
+        await self._reconnect()
+
+    async def reconnect_for_read(self, is_current=None):
+        """Recover a failed live owner, never a deliberately closed connection."""
+        await self._reconnect(read_recovery=True, is_current=is_current)
+
+    async def _reconnect(self, *, read_recovery=False, is_current=None):
         async with self._lifecycle_lock:
+            if read_recovery and (
+                self._closing
+                or self.cleanup_failed
+                or self.callback_failed
+                or self._state not in {"open", "failed"}
+                or self.connected
+                or (is_current is not None and not is_current())
+            ):
+                raise StrictPortError("read_reconnect_not_allowed")
             if self._state == "new":
                 raise StrictPortError("port_not_started")
             revision = self._close_revision
@@ -402,8 +446,10 @@ class T300StrictPort:
                     raise asyncio.CancelledError
                 if revision != self._close_revision:
                     raise StrictPortError("port_closing")
+                if is_current is not None and not is_current():
+                    raise StrictPortError("port_closing")
                 self._closing = False
-                await self._open_locked()
+                await self._open_locked(is_current)
 
     def _require_open(self):
         if not self.connected:
@@ -429,13 +475,19 @@ class T300StrictPort:
     async def _read(self, function, address, count):
         _integer(address, 0, 65535, "address")
         _integer(count, 1, 1, "count")
+        context = begin_read(function, address, count, "register_read")
+        backend_invoked = False
 
         async def read(client):
+            nonlocal backend_invoked
             method = (
                 client.read_input_registers
                 if function == 4
                 else client.read_holding_registers
             )
+            backend_invoked = True
+            mark_backend(context)
+            self._active_read = context
             words = await method(address, count)
             if (
                 not isinstance(words, list)
@@ -446,7 +498,22 @@ class T300StrictPort:
                 raise StrictPortError("invalid_register_response")
             return list(words)
 
-        return await self._execute(read)
+        try:
+            words = await self._execute(read)
+        except BaseException as error:
+            io_state = BACKEND_INVOKED if backend_invoked else LOCAL_REFUSAL
+            self._read_observations.record(context, io_state, error=error)
+            try:
+                error.t300_read_io_state = io_state
+            except AttributeError, TypeError:
+                pass  # A non-extensible exception must still propagate intact.
+            raise
+        else:
+            self._read_observations.record(context, BACKEND_INVOKED)
+            return words
+        finally:
+            if self._active_read is context:
+                self._active_read = None
 
     async def read_input_registers(self, address: int, count: int) -> list[int]:
         return await self._read(4, address, count)

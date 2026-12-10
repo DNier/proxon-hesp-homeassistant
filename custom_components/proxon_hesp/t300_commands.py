@@ -180,6 +180,10 @@ class T300Commands:
         self._closed = True
         self._generation += 1
 
+    def revoke_intents(self) -> None:
+        """Discard queued requests without changing policy or write uncertainty."""
+        self._generation += 1
+
     def _confirmed(
         self, result: CommandResult | ClockMinuteResult
     ) -> CommandResult | ClockMinuteResult:

@@ -13,6 +13,7 @@ import importlib.util
 import json
 import sys
 import time
+import types
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime
@@ -290,7 +291,13 @@ def load_port():
         Path(__file__).resolve().parents[1]
         / "custom_components/proxon_hesp/t300_strict_port.py"
     )
-    spec = importlib.util.spec_from_file_location("proxon_strict_port_offline", path)
+    # Give the standalone port its own package for pure sibling diagnostics;
+    # importing the integration package would initialize HA dependencies.
+    package_name = "proxon_strict_port_offline"
+    package = types.ModuleType(package_name)
+    package.__path__ = [str(path.parent)]
+    sys.modules[package_name] = package
+    spec = importlib.util.spec_from_file_location(package_name + ".port", path)
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)

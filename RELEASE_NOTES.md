@@ -3,6 +3,41 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.17.2b5 – T300-Lesewiederverbindung und Fehlerdiagnose
+
+- Nach einem Kommunikationsfehler kann der T300-Leser die Verbindung im normalen
+  Abfragezyklus automatisch wiederherstellen. Der erste Versuch wartet mindestens
+  30 Sekunden, weitere erfolglose Versuche 60, 120, 240 und höchstens 300 Sekunden.
+  Erst ein vollständiger erfolgreicher Lesezyklus stellt die Verfügbarkeit wieder
+  her. Es gibt keine unmittelbare Wiederholung einer fehlgeschlagenen Anfrage.
+- Die Wiederverbindung nutzt den vorhandenen Verbindungsbesitzer und die bereits
+  gewählten Einzelregister. Sie wiederholt keinen Schreibauftrag und löst keine
+  unbestätigten Schreibvorgänge auf. Während der Wiederverbindung wartende
+  Schreibaufträge werden verworfen. Ein späterer neuer Auftrag benötigt weiterhin
+  die bisherigen Freigaben, frische Lesewerte und einen unverändert gültigen Guard.
+- Deaktivierte, entladene oder ersetzte Einträge werden nicht automatisch
+  aktiviert. Geänderte Verbindungseinstellungen, nicht bestätigtes Schließen einer
+  alten Verbindung und fehlgeschlagene Sicherheitsprüfungen sperren die
+  automatische Wiederverbindung. Eine abweichende Softwarekennung wird nicht
+  durch erneutes Verbinden umgangen.
+- Die Diagnose behält den ursprünglichen Lesefehler, Anfrageadresse und Funktion,
+  Zeitklammern, den letzten vollständigen Lesezyklus sowie den
+  Wiederverbindungsstatus. Lokale Ablehnungen eines bereits geschlossenen Ports
+  überschreiben die ursprüngliche Ursache nicht. Der erste Lesefehler eines
+  Ausfallfensters wird zusätzlich bereinigt im HA-Protokoll festgehalten.
+  Ohne geladene Laufzeit liefert die Diagnose ausdrücklich unbekannte Werte
+  statt eines Fehlers beim Diagnoseabruf.
+
+Bestehende Entitätskennungen, Einstellungen und gespeicherte Schreibhistorien
+bleiben erhalten. Das Update fügt keine Schreibfunktion hinzu und aktiviert
+keinen deaktivierten T300-Eintrag. Die Änderung verbessert die Erholung von HA
+nach Kommunikationsfehlern; sie belegt keine Behebung eines physischen
+Display- oder Controllerfehlers.
+
+Home Assistant ab **2026.12.0**. Benötigte Aufnahmen vor dem Update sichern und
+Home Assistant nach der Marketplace-Installation neu starten.
+[T300-Wiederverbindung und Grenzen](docs/T300.md#wiederverbindung-nach-lesefehlern)
+
 ## 0.17.2b4 – Begrenzte T300-Minutenqualifikation
 
 **Testkandidat für ein separat abgestimmtes Gerätefenster.**

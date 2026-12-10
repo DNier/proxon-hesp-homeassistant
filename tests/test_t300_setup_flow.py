@@ -347,6 +347,7 @@ async def test_t300_diagnostics_are_separate_and_read_only(hass):
         "last_update_success": True,
         "values": SAMPLE,
         "last_poll": {},
+        "read_diagnostics": None,
         "acquisition": None,
     }
 

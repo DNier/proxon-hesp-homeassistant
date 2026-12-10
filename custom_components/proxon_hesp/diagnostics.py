@@ -12,13 +12,24 @@ async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: ProxonConfigEntry
 ) -> dict:
     if entry.data.get(CONF_PROFILE) == PROFILE_T300:
-        coordinator = entry.runtime_data
+        coordinator = getattr(entry, "runtime_data", None)
+        if coordinator is None:
+            return {
+                "profile": PROFILE_T300,
+                "runtime_available": False,
+                "entry_state": entry.state.value,
+                "read_only": None,
+                "last_update_success": None,
+                "read_diagnostics": None,
+                "diagnostic_limit": "first_refresh_cause_unavailable_without_runtime",
+            }
         result = {
             "profile": PROFILE_T300,
             "read_only": True,
             "last_update_success": coordinator.last_update_success,
             "values": coordinator.data,
             "last_poll": getattr(coordinator, "last_poll", {}),
+            "read_diagnostics": getattr(coordinator, "read_diagnostics", None),
             "acquisition": (
                 coordinator.acquisition.summary()
                 if hasattr(coordinator, "acquisition")
