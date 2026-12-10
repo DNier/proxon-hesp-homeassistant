@@ -1,0 +1,579 @@
+"""Reference reading uses the real HA lifecycle with synthetic local owners only."""
+
+import asyncio
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
+
+import pytest
+from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from modbus_connection import ModbusError
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.proxon_hesp import t300, t300_control_setup
+from custom_components.proxon_hesp.const import (
+    CONF_PROFILE,
+    CONF_T300_CLOCK_MINUTE_QUALIFICATION,
+    CONF_T300_CONTROL_GUARD_CREATED,
+    CONF_T300_LEGIONELLA_CONTROL,
+    CONF_T300_READ_STRATEGY,
+    CONF_T300_REFERENCE_RESET,
+    CONF_T300_REFERENCE_STOPPED,
+    DOMAIN,
+    PROFILE_T300,
+    T300_READ_ESPHOME_REFERENCE,
+    T300_READ_STANDARD,
+)
+from custom_components.proxon_hesp.t300_connection import (
+    async_update_t300_entry,
+    command_guard_binding,
+)
+from custom_components.proxon_hesp.t300_reference import REFERENCE_RANGES
+from custom_components.proxon_hesp.t300_write_guard import T300WriteGuard
+from tests.test_t300 import WORDS, FakeUnit
+from tests.test_t300_write_guard import INTENT
+
+BASE = {
+    CONF_PROFILE: PROFILE_T300,
+    "host": "synthetic.test",
+    "port": 4196,
+    "unit_id": 20,
+}
+STRICT = "custom_components.proxon_hesp.t300_strict_port.T300StrictPort"
+NATIVE = "custom_components.proxon_hesp.t300_connection.async_get_unit"
+PREPARE = "custom_components.proxon_hesp.t300_control_setup.async_prepare_control_owner"
+LOAD_GUARD = "custom_components.proxon_hesp.t300_control_setup.async_load_control_guard"
+
+
+@pytest.fixture
+async def reference_state(hass, monkeypatch):
+    monkeypatch.setattr(t300, "INTER_READ_DELAY", 0)
+    state = SimpleNamespace(
+        entries=[],
+        ports=[],
+        fail_start=False,
+        fail_read=False,
+        fail_close=False,
+        start_entered=asyncio.Event(),
+        start_release=asyncio.Event(),
+        hold_start=False,
+        real_load_guard=t300_control_setup.async_load_control_guard,
+    )
+    state.start_release.set()
+    words = {
+        **WORDS,
+        (3, 3): 430,
+        (3, 9): 10,
+        (3, 10): 0,
+        (3, 25): 0,
+        (4, 23): 430,
+        (4, 59): 100,
+        (4, 60): 20,
+    }
+
+    class ReferencePort:
+        def __init__(self, config, *, reference_read_only=False):
+            assert reference_read_only is True
+            self.config = config
+            self.reference_read_only = True
+            self.connected = False
+            self.calls = []
+            self.disconnect_calls = 0
+            state.ports.append(self)
+
+        async def start(self):
+            state.start_entered.set()
+            if state.hold_start:
+                await state.start_release.wait()
+            if state.fail_start:
+                raise OSError("synthetic start failure")
+            assert not any(p.connected for p in state.ports if p is not self)
+            self.connected = True
+
+        async def disconnect(self):
+            self.disconnect_calls += 1
+            self.connected = False
+            if state.fail_close:
+                raise OSError("synthetic close failure")
+
+        async def _read(self, function, address, count):
+            self.calls.append((function, address, count))
+            await asyncio.sleep(0)
+            if state.fail_read:
+                raise ModbusError("synthetic read failure")
+            return [words[function, address + offset] for offset in range(count)]
+
+        async def read_input_registers(self, address, count):
+            return await self._read(4, address, count)
+
+        async def read_holding_registers(self, address, count):
+            return await self._read(3, address, count)
+
+        async def write_register_once(self, *_args):
+            raise AssertionError("reference setup dispatched a write")
+
+    def entry(*, disabled=False, options=None):
+        item = MockConfigEntry(
+            domain=DOMAIN,
+            title="Synthetic T300",
+            unique_id="synthetic-reference-" + str(len(state.entries)),
+            data=BASE,
+            options={
+                CONF_T300_LEGIONELLA_CONTROL: True,
+                CONF_T300_CLOCK_MINUTE_QUALIFICATION: True,
+                CONF_T300_READ_STRATEGY: T300_READ_ESPHOME_REFERENCE,
+                **(options or {}),
+            },
+            disabled_by=ConfigEntryDisabler.USER if disabled else None,
+        )
+        item.add_to_hass(hass)
+        state.entries.append(item)
+        return item
+
+    state.entry = entry
+    with (
+        patch(STRICT, side_effect=ReferencePort) as strict,
+        patch(NATIVE, side_effect=AssertionError("native reader requested")) as native,
+        patch(PREPARE, side_effect=AssertionError("writer prepared")) as prepare,
+        patch(LOAD_GUARD, return_value=None) as load_guard,
+    ):
+        state.strict, state.native = strict, native
+        state.prepare, state.load_guard = prepare, load_guard
+        yield state
+        state.fail_close = False
+        state.start_release.set()
+        for item in state.entries:
+            if item.state is ConfigEntryState.LOADED:
+                await hass.config_entries.async_unload(item.entry_id)
+        await hass.async_block_till_done()
+
+
+async def test_disabled_options_select_reference_without_probe_reload_or_activation(
+    hass,
+):
+    original = {
+        CONF_T300_LEGIONELLA_CONTROL: True,
+        CONF_T300_CLOCK_MINUTE_QUALIFICATION: True,
+        CONF_T300_CONTROL_GUARD_CREATED: True,
+        "unrelated_option": "keep",
+    }
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="T300",
+        unique_id="disabled-reference-options",
+        data=BASE,
+        options=original,
+        disabled_by=ConfigEntryDisabler.USER,
+    )
+    entry.add_to_hass(hass)
+    before = entry.entry_id, entry.unique_id, dict(entry.data), entry.disabled_by
+    with (
+        patch(
+            "custom_components.proxon_hesp.t300_connection.async_probe_t300"
+        ) as probe,
+        patch(NATIVE) as native,
+        patch(STRICT) as strict,
+        patch.object(
+            hass.config_entries, "async_reload", new_callable=AsyncMock
+        ) as reload,
+    ):
+        form = await hass.config_entries.options.async_init(entry.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            form["flow_id"], {CONF_T300_READ_STRATEGY: T300_READ_ESPHOME_REFERENCE}
+        )
+        await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options == {
+        **original,
+        CONF_T300_READ_STRATEGY: T300_READ_ESPHOME_REFERENCE,
+    }
+    assert before == (
+        entry.entry_id,
+        entry.unique_id,
+        dict(entry.data),
+        entry.disabled_by,
+    )
+    assert entry.state is ConfigEntryState.NOT_LOADED
+    probe.assert_not_called()
+    native.assert_not_called()
+    strict.assert_not_called()
+    reload.assert_not_called()
+
+
+async def test_reference_options_cannot_change_during_an_acquisition(hass):
+    entry = MockConfigEntry(domain=DOMAIN, data=BASE)
+    entry.add_to_hass(hass)
+    entry.runtime_data = SimpleNamespace(acquisition=SimpleNamespace(recording=True))
+    form = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        form["flow_id"], {CONF_T300_READ_STRATEGY: T300_READ_ESPHOME_REFERENCE}
+    )
+    assert result["errors"] == {"base": "t300_acquisition_active"}
+    assert entry.options == {}
+
+
+async def test_reference_setup_ignores_saved_write_optins_and_owns_only_reader(
+    hass, reference_state
+):
+    entry = reference_state.entry()
+    original = dict(entry.options)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    runtime = entry.runtime_data
+    port = runtime.unit
+    assert runtime.reference_read_only
+    assert runtime.commands is None and runtime.control_capabilities == frozenset()
+    assert runtime.control_owner is None
+    assert entry.options == original
+    assert port.config.timeout_seconds == 0.25
+    assert port.config.message_spacing_seconds == 0.1
+    assert port.calls == [(4, 81, 1), *REFERENCE_RANGES]
+    await runtime.async_refresh()
+    assert port.calls == [(4, 81, 1), *REFERENCE_RANGES, *REFERENCE_RANGES]
+    reference_state.native.assert_not_called()
+    reference_state.prepare.assert_not_called()
+    reference_state.load_guard.assert_awaited_once_with(hass, entry)
+    entities = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
+    assert len(entities) == 17
+    assert {item.domain for item in entities} == {"sensor", "binary_sensor"}
+    assert len({item.device_id for item in entities}) == 1
+    assert (
+        len(dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)) == 1
+    )
+
+
+@pytest.mark.parametrize("failure", ["start", "read", "read_and_close"])
+async def test_reference_setup_failure_is_terminal_and_releases_port(
+    hass, reference_state, failure
+):
+    entry = reference_state.entry()
+    reference_state.fail_start = failure == "start"
+    reference_state.fail_read = failure != "start"
+    reference_state.fail_close = failure == "read_and_close"
+    assert not await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert len(reference_state.ports) == 1
+    assert entry.options[CONF_T300_REFERENCE_STOPPED] is True
+    assert reference_state.ports[0].connected is False
+    assert reference_state.ports[0].disconnect_calls >= 1
+    assert reference_state.ports[0].calls == (
+        [] if failure == "start" else [(4, 81, 1)]
+    )
+    assert reference_state.prepare.call_count == 0
+
+
+@pytest.mark.parametrize("strategy", [T300_READ_STANDARD, T300_READ_ESPHOME_REFERENCE])
+@pytest.mark.parametrize("marker", [True, 1, None, "true"])
+async def test_stored_stop_or_invalid_marker_blocks_all_setup_before_io(
+    hass, reference_state, strategy, marker
+):
+    entry = reference_state.entry(
+        options={CONF_T300_READ_STRATEGY: strategy, CONF_T300_REFERENCE_STOPPED: marker}
+    )
+    assert not await hass.config_entries.async_setup(entry.entry_id)
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert entry.options[CONF_T300_REFERENCE_STOPPED] is marker
+    reference_state.load_guard.assert_not_called()
+    reference_state.strict.assert_not_called()
+    reference_state.native.assert_not_called()
+    reference_state.prepare.assert_not_called()
+
+
+async def test_disabled_reset_is_explicit_has_no_io_and_retains_all_other_options(hass):
+    original = {
+        CONF_T300_READ_STRATEGY: T300_READ_STANDARD,
+        CONF_T300_REFERENCE_STOPPED: True,
+        CONF_T300_LEGIONELLA_CONTROL: True,
+        CONF_T300_CLOCK_MINUTE_QUALIFICATION: True,
+        CONF_T300_CONTROL_GUARD_CREATED: True,
+        "unrelated_option": "keep",
+    }
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="disabled-reset",
+        data=BASE,
+        options=original,
+        disabled_by=ConfigEntryDisabler.USER,
+    )
+    entry.add_to_hass(hass)
+    with (
+        patch(NATIVE) as native,
+        patch(STRICT) as strict,
+        patch(PREPARE) as prepare,
+        patch(LOAD_GUARD) as load_guard,
+        patch.object(
+            hass.config_entries, "async_reload", new_callable=AsyncMock
+        ) as reload,
+    ):
+        form = await hass.config_entries.options.async_init(entry.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            form["flow_id"], {CONF_T300_REFERENCE_RESET: True}
+        )
+        await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options == {**original, CONF_T300_REFERENCE_STOPPED: False}
+    assert CONF_T300_REFERENCE_RESET not in entry.options
+    assert entry.disabled_by is ConfigEntryDisabler.USER
+    assert entry.state is ConfigEntryState.NOT_LOADED
+    for action in (native, strict, prepare, load_guard, reload):
+        action.assert_not_called()
+
+
+@pytest.mark.parametrize("disabled,stopped", [(False, True), (True, False)])
+async def test_reset_requires_a_disabled_entry_with_a_stored_stop(
+    hass, disabled, stopped
+):
+    original = {CONF_T300_REFERENCE_STOPPED: stopped}
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=BASE,
+        options=original,
+        disabled_by=ConfigEntryDisabler.USER if disabled else None,
+    )
+    entry.add_to_hass(hass)
+    form = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        form["flow_id"], {CONF_T300_REFERENCE_RESET: True}
+    )
+    assert result["errors"] == {"base": "t300_reference_reset_requires_disabled"}
+    assert entry.options == original
+
+
+async def test_stopped_reference_is_not_revived_by_options_reload_or_setup_retry(
+    hass, reference_state
+):
+    entry = reference_state.entry()
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    runtime = entry.runtime_data
+    reference_state.fail_read = True
+    with patch.object(
+        hass.config_entries, "async_reload", new_callable=AsyncMock
+    ) as reload:
+        await runtime.async_refresh()
+        await hass.async_block_till_done()
+        assert runtime.reference_stopped
+        assert entry.options[CONF_T300_REFERENCE_STOPPED] is True
+        calls = list(runtime.unit.calls)
+        hass.config_entries.async_update_entry(
+            entry,
+            options={**entry.options, CONF_T300_READ_STRATEGY: T300_READ_STANDARD},
+        )
+        await hass.async_block_till_done()
+        reload.assert_not_called()
+        assert entry.runtime_data is runtime
+        assert runtime.unit.calls == calls
+    reference_state.fail_read = False
+    # A new owner (including one after a Core restart) receives the saved
+    # marker and cannot pass setup merely because the strategy was edited.
+    assert not await hass.config_entries.async_reload(entry.entry_id)
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert len(reference_state.ports) == 1
+    assert reference_state.load_guard.await_count == 1
+    assert entry.options[CONF_T300_REFERENCE_STOPPED] is True
+
+
+@pytest.mark.parametrize("change", ["strategy", "endpoint"])
+async def test_reference_rechecks_configuration_after_awaited_start(
+    hass, reference_state, change
+):
+    entry = reference_state.entry()
+    reference_state.hold_start = True
+    reference_state.start_release.clear()
+    task = asyncio.create_task(hass.config_entries.async_setup(entry.entry_id))
+    await asyncio.wait_for(reference_state.start_entered.wait(), 1)
+    if change == "strategy":
+        hass.config_entries.async_update_entry(
+            entry,
+            options={**entry.options, CONF_T300_READ_STRATEGY: T300_READ_STANDARD},
+        )
+    else:
+        hass.config_entries.async_update_entry(entry, data={**entry.data, "port": 4197})
+    reference_state.start_release.set()
+    assert not await task
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert reference_state.ports[0].calls == []
+    assert reference_state.ports[0].connected is False
+
+
+async def test_existing_pending_history_is_retained_without_a_command_owner(
+    hass, reference_state
+):
+    entry = reference_state.entry()
+    binding = command_guard_binding(entry)
+    ledger = Path(hass.config.path(DOMAIN, f"t300-writes-{entry.entry_id}.jsonl"))
+    marker = Path(
+        hass.config.path(DOMAIN, f"t300-write-guard-created-{entry.entry_id}.json")
+    )
+    guard = T300WriteGuard(
+        ledger, entry.entry_id, binding=binding, executor=hass.async_add_executor_job
+    )
+    await guard.initialize()
+    token = await guard.arm(INTENT)
+    await hass.async_add_executor_job(
+        t300_control_setup._create_marker,
+        marker,
+        {
+            "format": 1,
+            "entry_id": entry.entry_id,
+            "binding": binding,
+            "guard_created": True,
+        },
+    )
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, CONF_T300_CONTROL_GUARD_CREATED: True}
+    )
+    before = await asyncio.to_thread(lambda: (ledger.read_bytes(), marker.read_bytes()))
+    with patch(LOAD_GUARD, side_effect=reference_state.real_load_guard):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.runtime_data.commands is None
+    assert entry.runtime_data.reference_guard.pending["operation_id"] == token
+    after = await asyncio.to_thread(lambda: (ledger.read_bytes(), marker.read_bytes()))
+    assert after == before
+
+
+async def test_unknown_strategy_never_constructs_a_transport(hass, reference_state):
+    entry = reference_state.entry(options={CONF_T300_READ_STRATEGY: "unknown"})
+    assert not await hass.config_entries.async_setup(entry.entry_id)
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    reference_state.load_guard.assert_not_called()
+    reference_state.strict.assert_not_called()
+    reference_state.native.assert_not_called()
+    reference_state.prepare.assert_not_called()
+
+
+async def test_missing_marked_guard_stops_before_connecting(hass, reference_state):
+    entry = reference_state.entry(options={CONF_T300_CONTROL_GUARD_CREATED: True})
+    with patch(LOAD_GUARD, side_effect=reference_state.real_load_guard):
+        assert not await hass.config_entries.async_setup(entry.entry_id)
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert entry.options[CONF_T300_CONTROL_GUARD_CREATED] is True
+    reference_state.strict.assert_not_called()
+    reference_state.native.assert_not_called()
+    reference_state.prepare.assert_not_called()
+
+
+async def test_strategy_roundtrip_keeps_entities_device_and_user_metadata(
+    hass, reference_state
+):
+    class StandardUnit(FakeUnit):
+        def __init__(self):
+            super().__init__()
+            self.connected = True
+
+        def require_timeout(self, _seconds):
+            pass
+
+        def set_message_spacing(self, _seconds):
+            pass
+
+        async def disconnect(self):
+            self.connected = False
+
+    entry = reference_state.entry(
+        options={
+            CONF_T300_READ_STRATEGY: T300_READ_STANDARD,
+            CONF_T300_LEGIONELLA_CONTROL: False,
+            CONF_T300_CLOCK_MINUTE_QUALIFICATION: False,
+        }
+    )
+    registry = er.async_get(hass)
+
+    def metadata():
+        return {
+            item.unique_id: (
+                item.id,
+                item.entity_id,
+                item.device_id,
+                item.name,
+                item.icon,
+                item.disabled_by,
+                item.hidden_by,
+            )
+            for item in er.async_entries_for_config_entry(registry, entry.entry_id)
+        }
+
+    async def no_writer(_hass, _entry, policy):
+        assert not policy.enabled
+        return None
+
+    with (
+        patch(NATIVE, side_effect=lambda *_args: StandardUnit()),
+        patch(PREPARE, side_effect=no_writer),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        original_entry_id, original_unique_id = entry.entry_id, entry.unique_id
+        tank = next(
+            item
+            for item in er.async_entries_for_config_entry(registry, entry.entry_id)
+            if item.unique_id.endswith("_tank_middle")
+        )
+        registry.async_update_entity(tank.entity_id, name="User tank", icon="mdi:water")
+        before = metadata()
+        hass.config_entries.async_update_entry(
+            entry,
+            options={
+                **entry.options,
+                CONF_T300_READ_STRATEGY: T300_READ_ESPHOME_REFERENCE,
+            },
+        )
+        await hass.async_block_till_done()
+        assert entry.state is ConfigEntryState.LOADED
+        assert entry.runtime_data.reference_read_only
+        assert metadata() == before
+        hass.config_entries.async_update_entry(
+            entry,
+            options={**entry.options, CONF_T300_READ_STRATEGY: T300_READ_STANDARD},
+        )
+        await hass.async_block_till_done()
+        assert entry.state is ConfigEntryState.LOADED
+        assert not entry.runtime_data.reference_read_only
+        assert metadata() == before
+        assert (
+            entry.entry_id == original_entry_id
+            and entry.unique_id == original_unique_id
+        )
+        assert (
+            len(dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id))
+            == 1
+        )
+
+
+@pytest.mark.parametrize(
+    "state", [ConfigEntryState.NOT_LOADED, ConfigEntryState.UNLOAD_IN_PROGRESS]
+)
+async def test_stale_update_listener_never_reloads_an_unloaded_entry(hass, state):
+    entry = MockConfigEntry(domain=DOMAIN, data=BASE)
+    entry.add_to_hass(hass)
+    entry.runtime_data = SimpleNamespace(closing=False, commands=None)
+    entry._async_set_state(hass, state, None)
+    with patch.object(
+        hass.config_entries, "async_reload", new_callable=AsyncMock
+    ) as reload:
+        await async_update_t300_entry(hass, entry)
+    reload.assert_not_called()
+    assert entry.runtime_data.closing is False
+
+
+async def test_disabled_update_listener_never_touches_a_still_loaded_runtime(hass):
+    entry = MockConfigEntry(
+        domain=DOMAIN, data=BASE, disabled_by=ConfigEntryDisabler.USER
+    )
+    entry.add_to_hass(hass)
+    runtime = SimpleNamespace(closing=False, commands=Mock())
+    entry.runtime_data = runtime
+    entry._async_set_state(hass, ConfigEntryState.LOADED, None)
+    with patch.object(
+        hass.config_entries, "async_reload", new_callable=AsyncMock
+    ) as reload:
+        await async_update_t300_entry(hass, entry)
+    reload.assert_not_called()
+    runtime.commands.close.assert_not_called()
+    assert runtime.closing is False
+    entry._async_set_state(hass, ConfigEntryState.NOT_LOADED, None)

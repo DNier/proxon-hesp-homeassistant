@@ -464,22 +464,27 @@
         }
       },
       "t300": {
-        "title": "T300 controls",
-        "description": "Known registers are read every 30 seconds. D04 operation and bounded minute qualification have separate permissions; enabling either sends no write. Minute qualification is not a general date/time control. Use Reconfigure to change host, port or unit address.",
+        "title": "T300 reading and controls",
+        "description": "The read strategy is separate from the device profile and saved write permissions. The ESPHome reference reads every 30 seconds, blocks all writes and stops on the first error. The stop survives a restart. Changing these options does not enable a disabled entry.",
         "data": {
           "t300_legionella_control": "Control legionella setting D04",
-          "t300_clock_minute_qualification": "Allow bounded device-clock minute qualification"
+          "t300_clock_minute_qualification": "Allow bounded device-clock minute qualification",
+          "t300_read_strategy": "Read strategy",
+          "t300_reference_reset": "Reset the error stop for a new reference test"
         },
         "data_description": {
           "t300_legionella_control": "Adds a switch for the configured D04 selection. Turning on that switch can enable the device’s high-temperature function. This option cannot be changed during an active acquisition.",
-          "t300_clock_minute_qualification": "Off by default. Allows only the explicitly invoked diagnostic action that advances the minute by two. Requires a fresh complete calendar baseline, 24-hour format, firmware 0038 and F17. D04 never grants this permission. Cannot be changed during an acquisition; no automatic time synchronization, date or DST change."
+          "t300_clock_minute_qualification": "Off by default. Allows only the explicitly invoked diagnostic action that advances the minute by two. Requires a fresh complete calendar baseline, 24-hour format, firmware 0038 and F17. D04 never grants this permission. Cannot be changed during an acquisition; no automatic time synchronization, date or DST change.",
+          "t300_read_strategy": "Standard keeps the existing read plan. The reference reproduces the ESPHome2026.5 request plan with one initial firmware check. Saved write permissions remain stored but have no effect in this mode. Cannot be changed during an acquisition. Enable a disabled entry only for the agreed device test.",
+          "t300_reference_reset": "Only explicitly for the next agreed test. This entry must be disabled and have a stored reference error stop. Resetting starts no connection and does not enable the entry. All other settings and write history are retained."
         }
       }
     },
     "error": {
       "invalid_duration": "Enter a whole number between 30 and 600.",
       "invalid_input": "Enter a valid value.",
-      "t300_acquisition_active": "T300 acquisition is running. Try again after it completes."
+      "t300_acquisition_active": "T300 acquisition is running. Try again after it completes.",
+      "t300_reference_reset_requires_disabled": "Disable the entry before resetting an existing reference error stop."
     }
   },
   "config_subentries": {
@@ -741,6 +746,17 @@
     },
     "t300_reconciliation_failed": {
       "message": "The pending T300 command could not be reconciled by reading. Check the operation ID, current raw value and connection; no write was sent."
+    },
+    "t300_reference_read_only": {
+      "message": "The reference profile does not allow writes, reconciliation reads or additional diagnostic groups."
+    }
+  },
+  "selector": {
+    "t300_read_strategy": {
+      "options": {
+        "standard": "Standard",
+        "esphome_reference_2026_5": "ESPHome reference 2026.5 — read only"
+      }
     }
   }
 }

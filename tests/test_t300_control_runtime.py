@@ -268,6 +268,7 @@ async def test_reconfiguration_cannot_release_an_old_queued_write(prepared, chan
 
 async def test_update_listener_revokes_commands_before_reload_can_wait(prepared):
     entry, coordinator, port, _guard = prepared
+    entry.mock_state(coordinator.hass, ConfigEntryState.LOADED)
     reload_entered, release_reload = asyncio.Event(), asyncio.Event()
 
     async def hold_reload(_entry_id):

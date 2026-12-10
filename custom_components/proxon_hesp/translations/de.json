@@ -464,22 +464,27 @@
         }
       },
       "t300": {
-        "title": "T300 – Bedienung",
-        "description": "Bekannte Register werden alle 30 Sekunden gelesen. D04-Bedienung und die begrenzte Minutenprüfung haben getrennte Freigaben; Aktivieren sendet keinen Schreibbefehl. Die Minutenprüfung ist keine allgemeine Datum/Uhrzeit-Bedienung. Host, Port und Geräteadresse lassen sich über „Neu konfigurieren“ ändern.",
+        "title": "T300 – Lesen und Bedienung",
+        "description": "Die Lesestrategie ist vom Anlagenprofil und den gespeicherten Schreibfreigaben getrennt. Das ESPHome-Referenzprofil liest alle 30 Sekunden, sperrt alle Schreibaktionen und stoppt beim ersten Fehler. Die Fehlersperre bleibt nach einem Neustart erhalten. Eine Änderung hier aktiviert keinen deaktivierten Eintrag.",
         "data": {
           "t300_legionella_control": "Legionellenfunktion D04 bedienen",
-          "t300_clock_minute_qualification": "Begrenzte Minutenprüfung der Geräteuhr freigeben"
+          "t300_clock_minute_qualification": "Begrenzte Minutenprüfung der Geräteuhr freigeben",
+          "t300_read_strategy": "Lesestrategie",
+          "t300_reference_reset": "Fehlersperre für neuen Referenztest zurücksetzen"
         },
         "data_description": {
           "t300_legionella_control": "Fügt einen Schalter für die gespeicherte D04-Auswahl hinzu. Einschalten am Schalter kann die geräteeigene Hochtemperaturfunktion aktivieren. Diese Option kann während eines laufenden Mitschnitts nicht geändert werden.",
-          "t300_clock_minute_qualification": "Standardmäßig aus. Gibt nur die ausdrücklich aufgerufene Diagnoseaktion für eine Änderung von Minute +2 frei. Erfordert ein frisches vollständiges Kalender-Vorbild, Format 24h, Firmware 0038 und F17. D04 erteilt diese Freigabe nicht. Nicht während einer Erfassung änderbar; keine automatische Zeitsynchronisation, Datums- oder DST-Änderung."
+          "t300_clock_minute_qualification": "Standardmäßig aus. Gibt nur die ausdrücklich aufgerufene Diagnoseaktion für eine Änderung von Minute +2 frei. Erfordert ein frisches vollständiges Kalender-Vorbild, Format 24h, Firmware 0038 und F17. D04 erteilt diese Freigabe nicht. Nicht während einer Erfassung änderbar; keine automatische Zeitsynchronisation, Datums- oder DST-Änderung.",
+          "t300_read_strategy": "Standard ist der bisherige Leseplan. Das Referenzprofil verwendet den nachgebildeten ESPHome-2026.5-Ablauf mit einer einmaligen Firmwareprüfung. Gespeicherte Schreibfreigaben bleiben erhalten, sind dort aber wirkungslos. Während eines Mitschnitts nicht änderbar. Einen deaktivierten Eintrag erst für den vereinbarten Gerätetest aktivieren.",
+          "t300_reference_reset": "Nur ausdrücklich für den nächsten gemeinsam vereinbarten Test. Zum Zurücksetzen muss dieser Eintrag deaktiviert sein und eine gespeicherte Fehlersperre vorliegen. Die Aktion startet keine Verbindung und aktiviert den Eintrag nicht. Alle anderen Einstellungen und die Schreibhistorie bleiben erhalten."
         }
       }
     },
     "error": {
       "invalid_duration": "Eine ganze Zahl zwischen 30 und 600 eingeben.",
       "invalid_input": "Bitte einen gültigen Wert eingeben.",
-      "t300_acquisition_active": "Der T300-Mitschnitt läuft. Nach dessen Abschluss erneut versuchen."
+      "t300_acquisition_active": "Der T300-Mitschnitt läuft. Nach dessen Abschluss erneut versuchen.",
+      "t300_reference_reset_requires_disabled": "Zum Zurücksetzen muss der Eintrag deaktiviert sein und eine gespeicherte Referenz-Fehlersperre vorliegen."
     }
   },
   "config_subentries": {
@@ -741,6 +746,17 @@
     },
     "t300_reconciliation_failed": {
       "message": "Der offene T300-Befehl konnte nicht lesend abgeglichen werden. Vorgangs-ID, aktuellen Rohwert und Verbindung prüfen; es wurde nichts geschrieben."
+    },
+    "t300_reference_read_only": {
+      "message": "Das Referenzprofil erlaubt keine Schreibaktionen, Abgleich-Abfragen oder zusätzlichen Diagnosegruppen."
+    }
+  },
+  "selector": {
+    "t300_read_strategy": {
+      "options": {
+        "standard": "Standard",
+        "esphome_reference_2026_5": "ESPHome-Referenz 2026.5 – nur lesen"
+      }
     }
   }
 }

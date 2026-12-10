@@ -21,8 +21,10 @@ from modbus_connection import ModbusError, ModbusUnit
 from .const import (
     CONF_T300_CLOCK_MINUTE_QUALIFICATION,
     CONF_T300_LEGIONELLA_CONTROL,
+    CONF_T300_REFERENCE_STOPPED,
     CONF_UNIT_ID,
     DEFAULT_T300_UNIT_ID,
+    T300_READ_ESPHOME_REFERENCE,
 )
 from .t300_acquisition import INDEPENDENT_GROUPS, T300Acquisition
 from .t300_clock import decode_clock
@@ -37,6 +39,12 @@ from .t300_read_diagnostics import (
     error_code,
 )
 from .t300_read_recovery import ReadRecovery
+from .t300_reference import (
+    REFERENCE_ESPHOME_VERSION,
+    REFERENCE_RANGES,
+    REFERENCE_SOURCE_COMMIT,
+    read_strategy,
+)
 from .t300_write_plan import propose_d04, propose_target_temperature
 
 if TYPE_CHECKING:
@@ -115,6 +123,18 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
         )
         self.unit = unit
         self._entry = entry
+        self.reference_read_only = (
+            read_strategy(entry.options if entry is not None else {})
+            == T300_READ_ESPHOME_REFERENCE
+        )
+        self.reference_guard = None
+        self._reference_software = None
+        self._reference_firmware_observation = None
+        self._reference_failure = None
+        self._reference_cleanup_failed = False
+        self._reference_current_reads = []
+        self._reference_complete_reads = []
+        self._reference_raw = {}
         self.closing = False
         self.operation_lock = asyncio.Lock()
         self.acquisition = T300Acquisition(
@@ -123,6 +143,7 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             unit_id=(entry.data if entry is not None else {}).get(
                 CONF_UNIT_ID, DEFAULT_T300_UNIT_ID
             ),
+            reference_read_only=self.reference_read_only,
         )
         self.last_poll: dict = {}
         self._poll_id = 0
@@ -144,29 +165,70 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
         self._last_successful_poll = None
         self._read_failure_logged = False
         self._read_recovery = ReadRecovery()
-        self._read_recovery_supported = callable(
-            getattr(unit, "reconnect_for_read", None)
-        ) or callable(getattr(unit, "disconnect", None))
+        self._read_recovery_supported = not self.reference_read_only and (
+            callable(getattr(unit, "reconnect_for_read", None))
+            or callable(getattr(unit, "disconnect", None))
+        )
         self._read_entry_configuration = (
             (dict(entry.data), dict(entry.options)) if entry is not None else None
         )
 
     @property
+    def reference_stopped(self) -> bool:
+        return self.reference_read_only and (
+            self._reference_failure is not None
+            or (
+                self._entry is not None
+                and self._entry.options.get(CONF_T300_REFERENCE_STOPPED) is True
+            )
+        )
+
+    @property
     def read_diagnostics(self) -> dict:
         """Expose observations without polling or altering connection state."""
-        return {
+        result = {
             "poll_reads": self._read_observations.snapshot(),
             "transport": getattr(self.unit, "read_diagnostics", None),
             "last_successful_poll": copy.deepcopy(self._last_successful_poll),
             "recovery": self._read_recovery.snapshot(),
         }
+        if self.reference_read_only:
+            guard = self.reference_guard
+            result["reference"] = {
+                "strategy": T300_READ_ESPHOME_REFERENCE,
+                "source_commit": REFERENCE_SOURCE_COMMIT,
+                "esphome_version": REFERENCE_ESPHOME_VERSION,
+                "ranges": [list(item) for item in REFERENCE_RANGES],
+                "initial_firmware_check": copy.deepcopy(
+                    self._reference_firmware_observation
+                ),
+                "first_failure": copy.deepcopy(self._reference_failure),
+                "stopped": self.reference_stopped,
+                "saved_stop": (
+                    self._entry is not None
+                    and self._entry.options.get(CONF_T300_REFERENCE_STOPPED) is True
+                ),
+                "cleanup_failed": self._reference_cleanup_failed,
+                "automatic_reconnect": False,
+                "last_attempt_reads": copy.deepcopy(self._reference_current_reads),
+                "last_complete_poll_reads": copy.deepcopy(
+                    self._reference_complete_reads
+                ),
+                "last_complete_raw_words": dict(self._reference_raw),
+                "guard_history_present": guard is not None,
+                "guard_ready": guard.ready if guard is not None else None,
+                "pending": copy.deepcopy(guard.pending) if guard is not None else None,
+                "timing_semantics": "host_API_observations_not_electrical_timestamps",
+            }
+        return result
 
     def prepare_readonly_reconciliation(self, write_guard: T300WriteGuard) -> None:
         """Use existing history and the current reader; never acquire a writer."""
         from .t300_connection import command_guard_binding
 
         if (
-            self.commands is not None
+            self.reference_read_only
+            or self.commands is not None
             or self.closing
             or self._entry is None
             or not write_guard.ready
@@ -194,7 +256,7 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
         Explicit control setup calls this after its strict port is open. It
         neither connects nor writes; the calendar procedure remains unverified.
         """
-        if self.commands is not None or self.closing:
+        if self.reference_read_only or self.commands is not None or self.closing:
             raise ValueError("t300_controls_already_bound_or_closing")
         if getattr(
             self.unit, "single_frame_writes_verified", False
@@ -230,7 +292,8 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
 
     def _control_owner_current(self) -> bool:
         if not (
-            not self.closing
+            not self.reference_read_only
+            and not self.closing
             and not self.hass.is_stopping
             and self._entry is not None
             and getattr(self._entry, "runtime_data", None) is self
@@ -267,7 +330,8 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
 
     def _control_write_ready(self) -> bool:
         return (
-            self.last_update_success
+            not self.reference_read_only
+            and self.last_update_success
             and getattr(self.unit, "connected", True) is True
             and not self._read_recovery.pending
             and not self._read_recovery.in_progress
@@ -380,6 +444,11 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             self.control_state["legionella_config"] = bool(word)
 
     async def _read_word(self, function: int, address: int, *, stage="core") -> int:
+        return (await self._read_words(function, address, 1, stage=stage))[0]
+
+    async def _read_words(
+        self, function: int, address: int, count: int, *, stage="core"
+    ) -> list[int]:
         self._ensure_reading_allowed()
         recording_at_start = self.acquisition.recording
         started_utc = datetime.now(UTC)
@@ -387,7 +456,7 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
         context = begin_read(
             function,
             address,
-            1,
+            count,
             stage,
             poll_id=self._poll_id,
             started_utc=started_utc,
@@ -402,19 +471,34 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                 if function == 4
                 else self.unit.read_holding_registers
             )
-            response = await read(address, 1)
+            response = await read(address, count)
             response_received = True
-            word = _single_word(response)
-            words = [word]
+            if count == 1:
+                words = [_single_word(response)]
+            elif (
+                not isinstance(response, list)
+                or len(response) != count
+                or any(
+                    type(word) is not int or not 0 <= word <= 0xFFFF
+                    for word in response
+                )
+            ):
+                raise UpdateFailed("invalid_register_response")
+            else:
+                words = list(response)
             self._read_observations.record(context, UNKNOWN_IO)
-            return word
+            return words
         except asyncio.CancelledError as err:
             error = "cancelled"
             self._read_failure(context, err)
             raise
         except (ModbusError, OSError, ValueError, UpdateFailed) as err:
             error = (
-                "invalid_single_register_response"
+                (
+                    "invalid_single_register_response"
+                    if count == 1
+                    else "invalid_register_response"
+                )
                 if isinstance(err, UpdateFailed)
                 else type(err).__name__
             )
@@ -425,11 +509,22 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             )
             raise
         finally:
+            if self.reference_read_only:
+                self._reference_current_reads.append(
+                    {
+                        **context,
+                        "request_end_utc": datetime.now(UTC).isoformat(),
+                        "request_end_monotonic_ns": time.monotonic_ns(),
+                        "words": list(words) if words is not None else None,
+                        "error": error,
+                    }
+                )
+                self._reference_current_reads = self._reference_current_reads[-8:]
             if recording_at_start:
                 self.acquisition.recorder.record(
                     function=function,
                     address=address,
-                    count=1,
+                    count=count,
                     words=words,
                     poll_id=self._poll_id,
                     request_start_utc=started_utc,
@@ -440,6 +535,8 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                 )
 
     def _read_failure(self, context, error, *, validation=False):
+        if self.reference_read_only:
+            self._stop_reference_reading(error)
         try:
             state = getattr(error, "t300_read_io_state", UNKNOWN_IO)
         except Exception:
@@ -464,6 +561,8 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             self._read_recovery.failed(error_code(error))
 
     def _ensure_reading_allowed(self):
+        if self.reference_stopped:
+            raise UpdateFailed("T300 reference reading stopped after its first error")
         if (
             self.closing
             or self.hass.is_stopping
@@ -476,7 +575,10 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                         and (
                             getattr(self._entry, "runtime_data", self) is not self
                             or (
-                                self._read_recovery_supported
+                                (
+                                    self._read_recovery_supported
+                                    or self.reference_read_only
+                                )
                                 and getattr(self._entry, "runtime_data", None) is self
                                 and self._entry.state is not ConfigEntryState.LOADED
                             )
@@ -649,7 +751,64 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                 error = "candidate_read_failed"
             self.acquisition.candidate_result(key, words, error)
 
+    def _stop_reference_reading(self, error):
+        """Latch before closing: queued/manual refreshes must never add I/O."""
+        if self._reference_failure is None:
+            self._reference_failure = {
+                "observed_utc": datetime.now(UTC).isoformat(),
+                "observed_monotonic_ns": time.monotonic_ns(),
+                "code": error_code(error),
+            }
+            self.update_interval = None
+            entry = self._entry
+            if (
+                entry is not None
+                and self.hass.config_entries.async_get_entry(entry.entry_id) is entry
+                and entry.options.get(CONF_T300_REFERENCE_STOPPED) is not True
+            ):
+                self.hass.config_entries.async_update_entry(
+                    entry,
+                    options={**entry.options, CONF_T300_REFERENCE_STOPPED: True},
+                )
+
+    async def _poll_reference(self) -> dict:
+        self._reference_current_reads = []
+        checked_firmware = self._reference_software is None
+        if checked_firmware:
+            word = await self._read_word(4, 81, stage="reference_firmware")
+            self._reference_firmware_observation = copy.deepcopy(
+                self._reference_current_reads[-1]
+            )
+            self._reference_software = _value(word, "software")
+        raw = {}
+        for index, (function, address, count) in enumerate(REFERENCE_RANGES):
+            if index or checked_firmware:
+                await asyncio.sleep(INTER_READ_DELAY)
+            words = await self._read_words(
+                function, address, count, stage="reference_range"
+            )
+            raw.update(
+                ((function, address + offset), word)
+                for offset, word in enumerate(words)
+            )
+        self._ensure_reading_allowed()
+        values = {"software": self._reference_software}
+        for function, address, key, interpretation in READ_PLAN:
+            if (function, address) in raw:
+                values[key] = _value(raw[function, address], interpretation)
+        self._target_raw = (
+            raw[3, 0] if values.get("target_temperature") is not None else None
+        )
+        self.control_state["legionella_config"] = _value(raw[3, 25], "flag")
+        self._reference_raw = {
+            f"{function}:{address}": word for (function, address), word in raw.items()
+        }
+        self._reference_complete_reads = copy.deepcopy(self._reference_current_reads)
+        return values
+
     async def _poll(self) -> dict:
+        if self.reference_read_only:
+            return await self._poll_reference()
         values = {}
         for index, (function, address, key, interpretation) in enumerate(READ_PLAN):
             if index:
@@ -680,12 +839,27 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                 successful = True
                 return values
             except asyncio.CancelledError:
+                if self.reference_read_only:
+                    self._stop_reference_reading(asyncio.CancelledError())
                 if self._read_recovery_supported:
                     self._read_recovery.block("cancelled")
                 if self._read_recovery.in_progress:
                     await self._close_read_recovery_link()
                 raise
+            except Exception as error:
+                if self.reference_read_only:
+                    self._stop_reference_reading(error)
+                raise
             finally:
+                reference_cleanup_error = None
+                if self.reference_read_only and self._reference_failure is not None:
+                    try:
+                        await self._close_read_recovery_link()
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as error:
+                        self._reference_cleanup_failed = True
+                        reference_cleanup_error = error
                 if self._read_recovery.in_progress:
                     self._revoke_read_recovery_intents()
                 connected = getattr(self.unit, "connected", True) is True
@@ -712,6 +886,17 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                         **self.last_poll,
                         "started_monotonic_ns": mono,
                         "finished_monotonic_ns": finished_mono,
-                        "semantics": "core_complete; optional_read_failures_separate",
+                        "semantics": (
+                            "reference_complete; no_optional_reads"
+                            if self.reference_read_only
+                            else "core_complete; optional_read_failures_separate"
+                        ),
                     }
+                if self.reference_read_only and self._reference_failure is not None:
+                    if self.acquisition.recording:
+                        await self.acquisition.stop("reference_error")
                 await self.acquisition.flush()
+                if reference_cleanup_error is not None:
+                    raise UpdateFailed(
+                        "T300 reference cleanup failed"
+                    ) from reference_cleanup_error

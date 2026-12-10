@@ -611,3 +611,217 @@ class _Analysis:
                 "no goal completion is asserted.",
             ],
         }
+
+
+def analyze_reference_receipts(
+    receipts: Iterable[dict],
+    *,
+    max_gap_seconds: float = 90,
+    integrity_blocked: bool = False,
+) -> dict:
+    """Keep block requests intact; summarize reference polls and raw-word coverage.
+
+    This is deliberately separate from the 17-single-word cycle model. Word
+    coverage describes the words contained in the original backend response,
+    with one unchanged API interval for the entire block. It creates no synthetic
+    single-word receipts, per-word sequence numbers or cycle/physical claims.
+    """
+    # The journal module mirrors the runtime allowlist without importing HA.
+    if __package__:
+        from .t300_journal import REFERENCE_RANGES, REFERENCE_READ_STRATEGY
+    else:
+        from t300_journal import REFERENCE_RANGES, REFERENCE_READ_STRATEGY
+
+    if (
+        type(integrity_blocked) is not bool
+        or isinstance(max_gap_seconds, bool)
+        or not isinstance(max_gap_seconds, (int, float))
+        or not math.isfinite(max_gap_seconds)
+        or max_gap_seconds <= 0
+    ):
+        raise ValueError("invalid_reference_analysis_options")
+    expected_words = {
+        (function, address)
+        for function, start, count in REFERENCE_RANGES
+        for address in range(start, start + count)
+    }
+    coverage = {
+        identity: {
+            "function": identity[0],
+            "address": identity[1],
+            "attempted": 0,
+            "backend_success": 0,
+            "error": 0,
+            "sentinel": 0,
+            "non_sentinel_success": 0,
+            "min_raw_word": None,
+            "max_raw_word": None,
+        }
+        for identity in expected_words
+    }
+    counts = Counter()
+    groups, current = [], []
+    details_truncated = False
+    previous_key = previous_group_start = first = last = None
+
+    def finish_group():
+        nonlocal details_truncated
+        if not current:
+            return
+        counts["reference_poll_group_count"] += 1
+        identities = tuple(
+            (row["function"], row["address"], row["count"]) for row in current
+        )
+        complete = identities == REFERENCE_RANGES
+        successful = complete and all(
+            row["error"] is None and row["words"] is not None for row in current
+        )
+        counts["complete_reference_poll_count"] += complete
+        counts["transport_successful_reference_poll_count"] += successful
+        counts["incomplete_reference_poll_count"] += not complete
+        counts["reference_poll_with_error_count"] += any(
+            row["error"] is not None or row["words"] is None for row in current
+        )
+        duration = (
+            current[-1]["request_end_monotonic_ns"]
+            - current[0]["request_start_monotonic_ns"]
+        ) / _NS
+        counts["max_reference_poll_duration_seconds"] = max(
+            counts["max_reference_poll_duration_seconds"], duration
+        )
+        counts["reference_poll_duration_exceeds_maximum_count"] += (
+            duration > max_gap_seconds
+        )
+        if len(groups) < _LIMIT:
+            groups.append(
+                {
+                    "capture_id": current[0]["capture_id"],
+                    "poll_id": current[0]["poll_id"],
+                    "first_sequence": current[0]["sequence"],
+                    "last_sequence": current[-1]["sequence"],
+                    "request_count": len(current),
+                    "complete_reference_plan": complete,
+                    "transport_successful": successful,
+                    "request_start_utc": current[0]["request_start_utc"],
+                    "request_end_utc": current[-1]["request_end_utc"],
+                    "request_start_monotonic_ns": current[0][
+                        "request_start_monotonic_ns"
+                    ],
+                    "request_end_monotonic_ns": current[-1]["request_end_monotonic_ns"],
+                }
+            )
+        else:
+            details_truncated = True
+
+    for row in receipts:
+        counts["receipt_count"] += 1
+        if counts["receipt_count"] > 100_000:
+            raise ValueError("reference_receipt_limit")
+        if row.get("kind", "receipt") != "receipt":
+            raise ValueError("expected_receipt_not_session_metadata")
+        function, address, count = row["function"], row["address"], row["count"]
+        if (
+            type(function) is not int
+            or type(address) is not int
+            or type(count) is not int
+            or (function, address, count) not in REFERENCE_RANGES
+        ):
+            raise ValueError("unsupported_reference_request")
+        words = row["words"]
+        if words is not None and (
+            not isinstance(words, list)
+            or len(words) != count
+            or any(type(word) is not int or not 0 <= word <= 65535 for word in words)
+        ):
+            raise ValueError("invalid_reference_words")
+        key = row["capture_id"], row["poll_id"]
+        if previous_key is not None and previous_key != key:
+            finish_group()
+            current = []
+            gap = (row["request_start_monotonic_ns"] - previous_group_start) / _NS
+            counts["max_reference_poll_start_gap_seconds"] = max(
+                counts["max_reference_poll_start_gap_seconds"], gap
+            )
+            counts["reference_poll_gap_exceeds_maximum_count"] += gap > max_gap_seconds
+        if not current:
+            previous_group_start = row["request_start_monotonic_ns"]
+        if last is not None:
+            request_gap = (
+                row["request_start_monotonic_ns"] - last["request_end_monotonic_ns"]
+            ) / _NS
+            counts["max_inter_request_gap_seconds"] = max(
+                counts["max_inter_request_gap_seconds"], request_gap
+            )
+        current.append(row)
+        previous_key = key
+        first = row if first is None else first
+        last = row
+        failure = row["error"] is not None or words is None
+        counts["error_receipt_count"] += failure
+        counts["returned_word_count"] += len(words) if words is not None else 0
+        for offset in range(count):
+            item = coverage[function, address + offset]
+            item["attempted"] += 1
+            item["error"] += failure
+            if words is None:
+                continue
+            word = words[offset]
+            item["sentinel"] += word in (0xFFFE, 0xFFFF)
+            item["backend_success"] += not failure
+            item["non_sentinel_success"] += not failure and word not in (0xFFFE, 0xFFFF)
+            item["min_raw_word"] = (
+                word
+                if item["min_raw_word"] is None
+                else min(item["min_raw_word"], word)
+            )
+            item["max_raw_word"] = (
+                word
+                if item["max_raw_word"] is None
+                else max(item["max_raw_word"], word)
+            )
+    finish_group()
+    reference_coverage = {
+        "read_strategy": REFERENCE_READ_STRATEGY,
+        "scope": "words_in_the_seven_reference_requests_only",
+        "request_count": counts["receipt_count"],
+        "returned_word_count": counts["returned_word_count"],
+        "expected_word_identity_count": len(expected_words),
+        "word_identities_received": sum(
+            item["backend_success"] > 0 for item in coverage.values()
+        ),
+        "integrity_blocked": integrity_blocked,
+        "registers": [coverage[identity] for identity in sorted(coverage)],
+        "limitations": [
+            "Per-word counts refer to words covered by original block receipts.",
+            "No synthetic receipts or per-word timestamps are generated.",
+            "This is not coverage of all documented T300 registers.",
+        ],
+    }
+    return {
+        "format_version": 1,
+        "profile": "t300_v38_modbus",
+        "read_strategy": REFERENCE_READ_STRATEGY,
+        "read_plan": [list(identity) for identity in REFERENCE_RANGES],
+        "max_gap_seconds": max_gap_seconds,
+        "counts": dict(counts),
+        "journal_integrity_blocked": integrity_blocked,
+        "reference_polls": groups,
+        "details_truncated": details_truncated,
+        "observed_reference_span_seconds": (
+            (last["request_end_monotonic_ns"] - first["request_start_monotonic_ns"])
+            / _NS
+            if first is not None
+            else 0
+        ),
+        "register_coverage": reference_coverage,
+        "observed_core_span_seconds": 0,
+        "complete_cycle_count": 0,
+        "reference_span_24h_and_two_cycles": False,
+        "cycle_analysis_performed": False,
+        "cycle_semantics": "not_computed_for_reference_request_profile",
+        "limitations": [
+            "The reference profile is not analyzed as the legacy 17-read core plan.",
+            "Seven completed requests establish plan coverage, not physical operation.",
+            "No firmware, register meaning, hygiene outcome or cycle is inferred.",
+        ],
+    }

@@ -1,0 +1,344 @@
+"""Reference plan publication, first-error stop and extra-I/O gates."""
+
+import asyncio
+from copy import deepcopy
+from unittest.mock import AsyncMock
+
+import pytest
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.exceptions import ServiceValidationError
+from modbus_connection import ModbusError
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.proxon_hesp import t300
+from custom_components.proxon_hesp.const import (
+    CONF_T300_CLOCK_MINUTE_QUALIFICATION,
+    CONF_T300_LEGIONELLA_CONTROL,
+    CONF_T300_READ_STRATEGY,
+    DOMAIN,
+    T300_READ_ESPHOME_REFERENCE,
+)
+from custom_components.proxon_hesp.t300_commands import CommandRejected
+from custom_components.proxon_hesp.t300_services import async_register_t300_services
+from tests.test_t300 import WORDS
+
+# Independently checked request order from the original ESPHome range-builder run.
+EXPECTED = [
+    (3, 0, 4),
+    (3, 9, 2),
+    (3, 25, 1),
+    (4, 11, 6),
+    (4, 23, 6),
+    (4, 38, 1),
+    (4, 59, 2),
+]
+
+
+class ReferenceUnit:
+    def __init__(self):
+        self.words = {
+            **WORDS,
+            (3, 3): 430,
+            (3, 9): 10,
+            (3, 10): 0,
+            (3, 25): 0,
+            (4, 23): 777,
+            (4, 59): 3600,
+            (4, 60): 500,
+        }
+        self.calls = []
+        self.connected = True
+        self.fail_at = None
+        self.reply = None
+        self.disconnect_count = 0
+        self.close_entered = asyncio.Event()
+        self.close_release = None
+        self.cleanup_fails = False
+
+    async def read(self, function, address, count):
+        assert self.connected, "backend called after stop"
+        self.calls.append((function, address, count))
+        if self.fail_at == (function, address):
+            if isinstance(self.reply, BaseException):
+                raise self.reply
+            return self.reply
+        return [self.words[function, address + i] for i in range(count)]
+
+    async def read_input_registers(self, address, count):
+        return await self.read(4, address, count)
+
+    async def read_holding_registers(self, address, count):
+        return await self.read(3, address, count)
+
+    async def disconnect(self):
+        self.disconnect_count += 1
+        self.close_entered.set()
+        if self.close_release is not None:
+            await self.close_release.wait()
+        self.connected = False
+        if self.cleanup_fails:
+            raise OSError("synthetic cleanup failure")
+
+    async def reconnect_for_read(self, *args):
+        raise AssertionError("reference must never reconnect")
+
+
+@pytest.fixture
+async def reference(hass, monkeypatch, tmp_path):
+    monkeypatch.setattr(t300, "INTER_READ_DELAY", 0)
+    hass.config.config_dir = str(tmp_path)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="reference-device",
+        data={"profile": "t300_v38_modbus", "host": "unit.test", "port": 4196},
+        options={
+            CONF_T300_READ_STRATEGY: T300_READ_ESPHOME_REFERENCE,
+            CONF_T300_LEGIONELLA_CONTROL: True,
+            CONF_T300_CLOCK_MINUTE_QUALIFICATION: True,
+        },
+    )
+    entry.add_to_hass(hass)
+    entry.mock_state(hass, ConfigEntryState.LOADED)
+    unit = ReferenceUnit()
+    owner = t300.T300Coordinator(hass, entry, unit)
+    entry.runtime_data = owner
+    try:
+        yield entry, owner, unit
+    finally:
+        owner.closing = True
+        owner.update_interval = None
+        if owner.acquisition.recording:
+            await owner.acquisition.stop("test_cleanup")
+        entry.mock_state(hass, ConfigEntryState.NOT_LOADED)
+
+
+async def test_exact_pinned_ranges_firmware_once_and_existing_decode(reference):
+    _, owner, unit = reference
+    owner._read_candidates = AsyncMock(side_effect=AssertionError("extra read"))
+    owner._read_controls = AsyncMock(side_effect=AssertionError("extra read"))
+    await owner.async_refresh()
+    assert owner.last_update_success
+    assert unit.calls == [(4, 81, 1), *EXPECTED]
+    assert owner.data["tank_bottom"] == 44.0
+    assert owner.data["tank_middle"] == 46.0
+    assert owner.data["target_temperature"] == 49.5
+    assert owner.data["fan_percent"] == 37
+    assert owner.data["auxiliary_pump_relay"] is False
+    assert "modbus_write_enabled" not in owner.data
+    assert "heater_temperature" not in owner.data
+    await owner.async_refresh()
+    assert unit.calls == [(4, 81, 1), *EXPECTED, *EXPECTED]
+    diag = owner.read_diagnostics["reference"]
+    assert len(diag["last_complete_raw_words"]) == 22
+    assert diag["last_complete_raw_words"]["4:23"] == 777
+    assert diag["last_complete_raw_words"]["3:3"] == 430
+    assert diag["initial_firmware_check"]["words"] == [38]
+    assert diag["automatic_reconnect"] is False
+    assert [r["count"] for r in diag["last_complete_poll_reads"]] == [
+        4,
+        2,
+        1,
+        6,
+        6,
+        1,
+        2,
+    ]
+    assert all(
+        r["request_end_monotonic_ns"] >= r["request_start_monotonic_ns"]
+        for r in diag["last_complete_poll_reads"]
+    )
+    diag["last_complete_raw_words"]["4:23"] = 0
+    assert owner.read_diagnostics["reference"]["last_complete_raw_words"]["4:23"] == 777
+    assert not owner._read_recovery_supported
+    assert owner.commands is None and not owner.control_capabilities
+    assert owner._control_write_ready() is False
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        None,
+        [],
+        [1, 2, 3],
+        [1, 2, 3, 4, 5],
+        (1, 2, 3, 4),
+        [1, 2, True, 4],
+        [1, 2, -1, 4],
+        [1, 2, 65536, 4],
+        ModbusError("synthetic failure"),
+    ],
+)
+async def test_first_invalid_or_failed_range_stops_without_another_attempt(
+    reference, reply
+):
+    _, owner, unit = reference
+    unit.fail_at = (3, 0)
+    unit.reply = reply
+    await owner.async_refresh()
+    assert not owner.last_update_success
+    assert unit.calls == [(4, 81, 1), (3, 0, 4)]
+    assert unit.disconnect_count == 1 and not unit.connected
+    assert owner.update_interval is None
+    assert owner.read_diagnostics["reference"]["stopped"]
+    first = deepcopy(owner.read_diagnostics["reference"]["first_failure"])
+    for _ in range(3):
+        await owner.async_refresh()
+    assert unit.calls == [(4, 81, 1), (3, 0, 4)]
+    assert unit.disconnect_count == 1
+    assert owner.read_diagnostics["reference"]["first_failure"] == first
+    assert owner.data is None
+
+
+async def test_failed_poll_retains_last_complete_data_and_raw_observation(reference):
+    _, owner, unit = reference
+    await owner.async_refresh()
+    old_data = dict(owner.data)
+    old_raw = owner.read_diagnostics["reference"]["last_complete_raw_words"]
+    unit.words[3, 0] = 550
+    unit.fail_at = (4, 11)
+    unit.reply = ModbusError("synthetic failure")
+    await owner.async_refresh()
+    assert not owner.last_update_success
+    assert owner.data == old_data
+    assert owner.read_diagnostics["reference"]["last_complete_raw_words"] == old_raw
+    assert unit.calls[-4:] == EXPECTED[:4]
+
+
+async def test_stop_latches_before_awaited_close_and_queued_refresh(reference):
+    _, owner, unit = reference
+    await owner.async_refresh()
+    unit.fail_at, unit.reply = (3, 0), ModbusError("synthetic failure")
+    unit.close_release = asyncio.Event()
+    first = asyncio.create_task(owner.async_refresh())
+    await unit.close_entered.wait()
+    calls = list(unit.calls)
+    assert owner.read_diagnostics["reference"]["stopped"]
+    queued = asyncio.create_task(owner.async_refresh())
+    await asyncio.sleep(0)
+    assert unit.calls == calls
+    unit.close_release.set()
+    await asyncio.gather(first, queued)
+    assert unit.calls == calls and unit.disconnect_count == 1
+
+
+async def test_cleanup_error_preserves_first_failure_and_failed_journal(reference):
+    _, owner, unit = reference
+    await owner.async_refresh()
+    await owner.acquisition.start(3600, [])
+    unit.fail_at, unit.reply = (3, 0), ModbusError("synthetic failure")
+    unit.cleanup_fails = True
+    await owner.async_refresh()
+    assert not owner.last_update_success
+    diag = owner.read_diagnostics["reference"]
+    assert diag["stopped"] and diag["cleanup_failed"]
+    assert len(owner.acquisition.recorder.export()["records"]) == 1
+    assert not owner.acquisition.recording
+    assert owner.last_poll["success"] is False
+    calls = list(unit.calls)
+    await owner.async_refresh()
+    assert unit.calls == calls
+
+
+async def test_recording_uses_block_receipts_without_candidate_queries(reference):
+    _, owner, unit = reference
+    await owner.async_refresh()
+    await owner.acquisition.start(3600, [])
+    start = len(unit.calls)
+    await owner.async_refresh()
+    rows = owner.acquisition.recorder.export()["records"]
+    assert unit.calls[start:] == EXPECTED
+    assert [(r["function"], r["address"], r["count"]) for r in rows] == EXPECTED
+    assert sum(len(r["words"]) for r in rows) == 22
+    await owner.acquisition.stop()
+
+
+async def test_candidate_service_and_all_control_methods_refuse_before_io(
+    hass, reference
+):
+    entry, owner, unit = reference
+    await owner.async_refresh()
+    before = list(unit.calls)
+    async_register_t300_services(hass)
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN,
+            "start_t300_acquisition",
+            {
+                "config_entry_id": entry.entry_id,
+                "duration_seconds": 3600,
+                "candidates": ["clock"],
+            },
+            blocking=True,
+            return_response=True,
+        )
+    assert not owner.acquisition.recording
+    actions = [
+        owner.async_set_legionella(True),
+        owner.async_set_target_temperature(50),
+        owner.async_set_device_datetime(None),
+        owner.async_qualify_clock_minute(expected_words=[], target_minute=1),
+        owner.async_reconcile_clock_minute(expected_words=[], operation_id="synthetic"),
+    ]
+    for action in actions:
+        with pytest.raises(CommandRejected):
+            await action
+    assert unit.calls == before
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        ConfigEntryState.NOT_LOADED,
+        ConfigEntryState.SETUP_RETRY,
+        ConfigEntryState.SETUP_ERROR,
+        ConfigEntryState.UNLOAD_IN_PROGRESS,
+    ],
+)
+async def test_runtime_state_revocation_prevents_another_reference_request(
+    hass, reference, state
+):
+    entry, owner, unit = reference
+    await owner.async_refresh()
+    before = list(unit.calls)
+    entry.mock_state(hass, state)
+    await owner.async_refresh()
+    assert unit.calls == before
+    assert not owner.last_update_success
+
+
+async def test_invalid_strategy_remains_diagnosable_without_runtime(hass):
+    from custom_components.proxon_hesp.diagnostics import (
+        async_get_config_entry_diagnostics,
+    )
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"profile": "t300_v38_modbus"},
+        options={CONF_T300_READ_STRATEGY: "unknown"},
+    )
+    result = await async_get_config_entry_diagnostics(hass, entry)
+    assert result["read_strategy"] is None
+    assert result["read_strategy_error"] == "invalid_t300_read_strategy"
+    assert result["runtime_available"] is False
+
+
+async def test_first_failure_saves_stop_without_overwriting_write_options(reference):
+    entry, owner, unit = reference
+    original = dict(entry.options)
+    await owner.async_refresh()
+    unit.fail_at, unit.reply = (3, 0), ModbusError("synthetic failure")
+    await owner.async_refresh()
+    assert dict(entry.options) == {**original, "t300_reference_stopped": True}
+    assert owner.read_diagnostics["reference"]["saved_stop"] is True
+
+
+async def test_unsupported_firmware_stops_before_reference_ranges(reference):
+    entry, owner, unit = reference
+    unit.words[4, 81] = 39
+    await owner.async_refresh()
+    assert unit.calls == [(4, 81, 1)]
+    assert not owner.last_update_success
+    assert entry.options["t300_reference_stopped"] is True
+    assert owner.read_diagnostics["reference"]["initial_firmware_check"]["words"] == [
+        39
+    ]

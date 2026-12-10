@@ -24,6 +24,17 @@ MAX_LINES = MAX_RECEIPTS + 3
 MAX_ISSUES = 1000
 MAX_INTEGER = (1 << 63) - 1
 MAX_STORED_BYTES = 64 * 1024 * 1024
+# Mirror of the explicit runtime reference allowlist; kept independent of HA.
+REFERENCE_READ_STRATEGY = "esphome_reference_2026_5"
+REFERENCE_RANGES = (
+    (3, 0, 4),
+    (3, 9, 2),
+    (3, 25, 1),
+    (4, 11, 6),
+    (4, 23, 6),
+    (4, 38, 1),
+    (4, 59, 2),
+)
 _CODE = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,63}\Z")
 _STAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|\+00:00)\Z")
 _FIXED = {
@@ -184,8 +195,10 @@ def _decode(raw, line):
 
 
 def _summary(row, line, issue):
-    if row.keys() != _SUMMARY_KEYS:
+    if row.keys() not in (_SUMMARY_KEYS, _SUMMARY_KEYS | {"read_strategy"}):
         raise JournalError("unsupported_summary_fields", line)
+    if "read_strategy" in row and row["read_strategy"] != REFERENCE_READ_STRATEGY:
+        raise JournalError("unsupported_read_strategy", line)
     for key, value in _FIXED.items():
         if type(row[key]) is not type(value) or row[key] != value:
             raise JournalError("unsupported_summary_format", line)
@@ -236,6 +249,8 @@ def _summary(row, line, issue):
         or len(candidates) > 32
     ):
         raise JournalError("invalid_candidate_groups", line)
+    if row.get("read_strategy") == REFERENCE_READ_STRATEGY and (groups or candidates):
+        raise JournalError("reference_candidates_disabled", line)
     for key, candidate in candidates.items():
         _code(key, line, nullable=False)
         if type(candidate) is not dict or candidate.keys() != {
@@ -299,7 +314,13 @@ def _receipt(row, line, header, previous, issue):
         _integer(row[key], line, minimum=1 if key == "sequence" else 0)
     _integer(row["function"], line, minimum=3, maximum=4)
     _integer(row["address"], line, maximum=65535)
-    _integer(row["count"], line, minimum=1, maximum=1)
+    reference = header.get("read_strategy") == REFERENCE_READ_STRATEGY
+    _integer(row["count"], line, minimum=1, maximum=6 if reference else 1)
+    if (
+        reference
+        and (row["function"], row["address"], row["count"]) not in REFERENCE_RANGES
+    ):
+        raise JournalError("unsupported_reference_request", line)
     _integer(
         row["utc_minus_monotonic_duration_ns"], line, minimum=-(10**21), maximum=10**21
     )
@@ -311,8 +332,8 @@ def _receipt(row, line, header, previous, issue):
     ):
         _boolean(row[key], line)
     _code(row["error"], line)
-    _words(row["words"], line)
-    if row["words"] is not None and len(row["words"]) != 1:
+    _words(row["words"], line, maximum=row["count"])
+    if row["words"] is not None and len(row["words"]) != row["count"]:
         raise JournalError("invalid_register_words", line)
     start, end = (
         _utc(row["request_start_utc"], line),
@@ -373,6 +394,8 @@ def _receipt(row, line, header, previous, issue):
 
 
 def _reconcile(header, receipts, footer, line, issue):
+    if header.get("read_strategy") != footer.get("read_strategy"):
+        raise JournalError("read_strategy_mismatch", line)
     for key in _SUMMARY_KEYS - {
         "kind",
         "candidate_results",

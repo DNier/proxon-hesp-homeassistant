@@ -87,6 +87,19 @@ Assistant's shared Modbus API for its own read-only implementation; no source
 files or register-list documents from that repository are bundled. See
 docs/T300.md for the supported firmware profile and interpretation limits.
 
+## T300 reference request strategy
+
+The optional reference request set is derived from the register configuration
+published by steuerlexi at commit `074af63b6e975bf26c7a71a1c0127bb3b06e6e6d`:
+https://github.com/steuerlexi/proxon-t300-esphome/blob/074af63b6e975bf26c7a71a1c0127bb3b06e6e6d/proxon-t300.yaml
+
+The factual register addresses and request grouping inform our independent
+read-only implementation; the source YAML and its entity labels are not bundled.
+`tools/check_t300_esphome_reference.py` verifies grouping by temporarily compiling
+unchanged code from an external pinned ESPHome 2026.5.0 source tree. ESPHome's
+GPLv3 source remains external and is not included in this project's MIT code.
+See docs/T300_ESPHOME_REFERENCE.md for exact sources and reproduction limits.
+
 ## Logo
 
 The supplied PROXON logo in `custom_components/proxon_hesp/brand/` is used

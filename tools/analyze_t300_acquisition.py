@@ -15,12 +15,12 @@ from pathlib import Path
 
 if __package__:
     from .t300_coverage import analyze_coverage
-    from .t300_cycles import analyze_receipts
-    from .t300_journal import JournalError, load_journal
+    from .t300_cycles import analyze_receipts, analyze_reference_receipts
+    from .t300_journal import REFERENCE_READ_STRATEGY, JournalError, load_journal
 else:
     from t300_coverage import analyze_coverage
-    from t300_cycles import analyze_receipts
-    from t300_journal import JournalError, load_journal
+    from t300_cycles import analyze_receipts, analyze_reference_receipts
+    from t300_journal import REFERENCE_READ_STRATEGY, JournalError, load_journal
 
 REQUIRED_SPAN_SECONDS = 24 * 60 * 60
 REQUIRED_CYCLES = 2
@@ -29,7 +29,23 @@ REQUIRED_CYCLES = 2
 def build_report(path: Path, *, max_gap_seconds: float = 90) -> dict:
     """Keep evidence integrity, temporal coverage and device claims separate."""
     journal = load_journal(path)
-    observations = analyze_receipts(journal.receipts, max_gap_seconds=max_gap_seconds)
+    reference = journal.header.get("read_strategy") == REFERENCE_READ_STRATEGY
+    if reference:
+        observations = analyze_reference_receipts(
+            journal.receipts,
+            max_gap_seconds=max_gap_seconds,
+            integrity_blocked=journal.coverage_blocked,
+        )
+        register_coverage = observations.pop("register_coverage")
+    else:
+        observations = analyze_receipts(
+            journal.receipts, max_gap_seconds=max_gap_seconds
+        )
+        register_coverage = analyze_coverage(
+            journal.receipts,
+            selected_groups=journal.header.get("candidate_groups", []),
+            integrity_blocked=journal.coverage_blocked,
+        )
     span = observations["observed_core_span_seconds"]
     cycle_count = observations["complete_cycle_count"]
     journal_consistent = not journal.coverage_blocked
@@ -43,6 +59,7 @@ def build_report(path: Path, *, max_gap_seconds: float = 90) -> dict:
         "analysis_format_version": 1,
         "generated_at_utc": datetime.now(UTC).isoformat(),
         "source": {
+            **({"read_strategy": REFERENCE_READ_STRATEGY} if reference else {}),
             "file": path.name,
             "sha256": journal.source_sha256,
             "size_bytes": journal.source_size_bytes,
@@ -63,7 +80,9 @@ def build_report(path: Path, *, max_gap_seconds: float = 90) -> dict:
                 "the physical device or prove absence of external intervention."
             ),
             "cycle_semantics": (
-                "Reported compressor relay off/on/off with bounded transition "
+                "Cycle inference is not performed for the reference request profile."
+                if reference
+                else "Reported compressor relay off/on/off with bounded transition "
                 "intervals; not proof of heat output or hygiene completion. "
                 "Defrost interruptions can split one charge into several runs."
             ),
@@ -79,12 +98,9 @@ def build_report(path: Path, *, max_gap_seconds: float = 90) -> dict:
             "stop_reason": footer["stop_reason"] if footer else None,
         },
         "observations": observations,
-        "register_coverage": analyze_coverage(
-            journal.receipts,
-            selected_groups=header.get("candidate_groups", []),
-            integrity_blocked=journal.coverage_blocked,
-        ),
+        "register_coverage": register_coverage,
         "reference_window": {
+            **({"analysis_performed": False} if reference else {}),
             "required_observed_span_seconds": REQUIRED_SPAN_SECONDS,
             "required_reported_cycles": REQUIRED_CYCLES,
             "journal_consistent": journal_consistent,
@@ -96,12 +112,17 @@ def build_report(path: Path, *, max_gap_seconds: float = 90) -> dict:
             "charge_cycle_classification_verified": None,
             "device_display_mapping_verified": None,
             "acceptance": (
-                "requires_provenance_and_quality_review"
+                "not_evaluated_for_reference_request_profile"
+                if reference
+                else "requires_provenance_and_quality_review"
                 if minimums_met
                 else "insufficient_observations_or_journal_integrity"
             ),
             "interpretation": (
-                "The observed span may contain gaps, which remain in the "
+                "The reference profile reports block requests and raw-word coverage. "
+                "It does not reuse the legacy cycle or 24-hour acceptance model."
+                if reference
+                else "The observed span may contain gaps, which remain in the "
                 "quality report. Each counted cycle needs its own continuous "
                 "valid evidence. A 24-hour span and two reported cycles do "
                 "not by themselves establish representative coverage, natural "
