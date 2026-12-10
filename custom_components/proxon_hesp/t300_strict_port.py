@@ -5,6 +5,8 @@ The local reservation prevents duplicate instances for the
 same configured endpoint; it cannot detect other masters or address aliases.
 Errors/cancellation close the connection. SDK auto-reconnect stays disabled;
 the caller may recover a failed link through the restricted read lifecycle.
+In the reference strategy only the coordinator's bounded failed-cycle path may
+reopen a link this port invalidated; it never repeats the failed request.
 Neither reconnect nor this port clears an application's pending-write guard.
 """
 
@@ -273,8 +275,10 @@ class T300StrictPort:
             proof["reference_read_only"] = True
             proof["reference_ranges"] = [list(item) for item in REFERENCE_RANGES]
             proof["firmware_request_limit"] = 1
+            proof["firmware_request_limit_scope"] = "per_connection"
             proof["writes_allowed"] = False
             proof["reconnect_allowed"] = False
+            proof["reopen_after_failed_cycle"] = True
         return proof
 
     @property
@@ -435,8 +439,23 @@ class T300StrictPort:
             raise StrictPortError("reference_read_only")
         await self._reconnect(read_recovery=True, is_current=is_current)
 
-    async def _reconnect(self, *, read_recovery=False, is_current=None):
-        if self._reference_read_only:
+    async def reopen_after_failed_cycle(self, is_current=None):
+        """Reference only: replace a link this port invalidated after an error.
+
+        A deliberately closed port, failed cleanup or failed callback stays
+        closed. The new connection allows one more firmware check, because the
+        caller repeats it only until the first valid answer.
+        """
+        if not self._reference_read_only:
+            raise StrictPortError("reference_reopen_not_allowed")
+        await self._reconnect(
+            read_recovery=True, is_current=is_current, reference_reopen=True
+        )
+
+    async def _reconnect(
+        self, *, read_recovery=False, is_current=None, reference_reopen=False
+    ):
+        if self._reference_read_only and not reference_reopen:
             raise StrictPortError("reference_read_only")
         async with self._lifecycle_lock:
             if read_recovery and (
@@ -473,6 +492,8 @@ class T300StrictPort:
                     raise StrictPortError("port_closing")
                 self._closing = False
                 await self._open_locked(is_current)
+                if reference_reopen:
+                    self._reference_firmware_attempted = False
 
     def _require_open(self):
         if not self.connected:

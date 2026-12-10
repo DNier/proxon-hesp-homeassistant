@@ -22,8 +22,16 @@ REFERENCE_RANGES = (
 )
 REFERENCE_SOURCE_COMMIT = "074af63b6e975bf26c7a71a1c0127bb3b06e6e6d"
 REFERENCE_ESPHOME_VERSION = "2026.5.0"
-REFERENCE_TIMEOUT_SECONDS = 0.25
+# Journals showed longer host-side API durations near full UTC minutes, not
+# wire timings or a localized cause. API duration includes work outside the
+# SDK's response wait. This timeout and the slow-call threshold are separate.
+REFERENCE_TIMEOUT_SECONDS = 2.0
+REFERENCE_SLOW_RESPONSE_SECONDS = 0.25
 REFERENCE_SPACING_SECONDS = 0.1
+# Isolated journal timeouts were followed by successful API reads; this does
+# not prove uninterrupted controller health. Consecutive failed cycles latch
+# the stop. Physical acceptance of this policy remains pending.
+REFERENCE_STOP_AFTER_FAILED_CYCLES = 3
 
 
 def read_strategy(options) -> str:

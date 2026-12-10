@@ -1,4 +1,4 @@
-"""Reference plan publication, first-error stop and extra-I/O gates."""
+"""Reference plan publication, failed-cycle stop and extra-I/O gates."""
 
 import asyncio
 from copy import deepcopy
@@ -20,6 +20,7 @@ from custom_components.proxon_hesp.const import (
 )
 from custom_components.proxon_hesp.t300_commands import CommandRejected
 from custom_components.proxon_hesp.t300_services import async_register_t300_services
+from custom_components.proxon_hesp.t300_strict_port import StrictPortError
 from tests.test_t300 import WORDS
 
 # Independently checked request order from the original ESPHome range-builder run.
@@ -54,12 +55,21 @@ class ReferenceUnit:
         self.close_entered = asyncio.Event()
         self.close_release = None
         self.cleanup_fails = False
+        self.drop_on_failure = False
+        self.reopen_calls = 0
+        self.reopen_error = None
+        self.delay_at = None
 
     async def read(self, function, address, count):
         assert self.connected, "backend called after stop"
         self.calls.append((function, address, count))
+        if self.delay_at == (function, address):
+            await asyncio.sleep(0.3)
         if self.fail_at == (function, address):
             if isinstance(self.reply, BaseException):
+                if self.drop_on_failure:
+                    # The strict port invalidates its own link on every error.
+                    self.connected = False
                 raise self.reply
             return self.reply
         return [self.words[function, address + i] for i in range(count)]
@@ -81,6 +91,19 @@ class ReferenceUnit:
 
     async def reconnect_for_read(self, *args):
         raise AssertionError("reference must never reconnect")
+
+    async def reopen_after_failed_cycle(self, is_current=None):
+        assert is_current is not None and is_current()
+        self.reopen_calls += 1
+        if self.reopen_error is not None:
+            raise self.reopen_error
+        self.connected = True
+
+
+async def fail_cycles(owner, unit, count):
+    unit.fail_at, unit.reply = (3, 0), ModbusError("synthetic failure")
+    for _ in range(count):
+        await owner.async_refresh()
 
 
 @pytest.fixture
@@ -134,6 +157,11 @@ async def test_exact_pinned_ranges_firmware_once_and_existing_decode(reference):
     assert diag["last_complete_raw_words"]["3:3"] == 430
     assert diag["initial_firmware_check"]["words"] == [38]
     assert diag["automatic_reconnect"] is False
+    assert diag["reopen_after_failed_cycle"] is True
+    assert diag["stop_rule"]["timeout_seconds"] == 2.0
+    assert diag["stop_rule"]["stop_after_consecutive_failed_cycles"] == 3
+    assert diag["stop_rule"]["consecutive_failed_cycles"] == 0
+    assert diag["slow_responses"]["count"] == 0
     assert [r["count"] for r in diag["last_complete_poll_reads"]] == [
         4,
         2,
@@ -165,10 +193,10 @@ async def test_exact_pinned_ranges_firmware_once_and_existing_decode(reference):
         [1, 2, True, 4],
         [1, 2, -1, 4],
         [1, 2, 65536, 4],
-        ModbusError("synthetic failure"),
+        StrictPortError("reference_read_not_allowed"),
     ],
 )
-async def test_first_invalid_or_failed_range_stops_without_another_attempt(
+async def test_invalid_reply_or_local_refusal_stops_without_another_attempt(
     reference, reply
 ):
     _, owner, unit = reference
@@ -207,7 +235,8 @@ async def test_failed_poll_retains_last_complete_data_and_raw_observation(refere
 async def test_stop_latches_before_awaited_close_and_queued_refresh(reference):
     _, owner, unit = reference
     await owner.async_refresh()
-    unit.fail_at, unit.reply = (3, 0), ModbusError("synthetic failure")
+    await fail_cycles(owner, unit, 2)
+    assert unit.disconnect_count == 0
     unit.close_release = asyncio.Event()
     first = asyncio.create_task(owner.async_refresh())
     await unit.close_entered.wait()
@@ -225,13 +254,12 @@ async def test_cleanup_error_preserves_first_failure_and_failed_journal(referenc
     _, owner, unit = reference
     await owner.async_refresh()
     await owner.acquisition.start(3600, [])
-    unit.fail_at, unit.reply = (3, 0), ModbusError("synthetic failure")
     unit.cleanup_fails = True
-    await owner.async_refresh()
+    await fail_cycles(owner, unit, 3)
     assert not owner.last_update_success
     diag = owner.read_diagnostics["reference"]
     assert diag["stopped"] and diag["cleanup_failed"]
-    assert len(owner.acquisition.recorder.export()["records"]) == 1
+    assert len(owner.acquisition.recorder.export()["records"]) == 3
     assert not owner.acquisition.recording
     assert owner.last_poll["success"] is False
     calls = list(unit.calls)
@@ -326,8 +354,9 @@ async def test_first_failure_saves_stop_without_overwriting_write_options(refere
     entry, owner, unit = reference
     original = dict(entry.options)
     await owner.async_refresh()
-    unit.fail_at, unit.reply = (3, 0), ModbusError("synthetic failure")
-    await owner.async_refresh()
+    await fail_cycles(owner, unit, 2)
+    assert dict(entry.options) == original
+    await fail_cycles(owner, unit, 1)
     assert dict(entry.options) == {**original, "t300_reference_stopped": True}
     assert owner.read_diagnostics["reference"]["saved_stop"] is True
 
@@ -342,3 +371,94 @@ async def test_unsupported_firmware_stops_before_reference_ranges(reference):
     assert owner.read_diagnostics["reference"]["initial_firmware_check"]["words"] == [
         39
     ]
+
+
+async def test_isolated_io_failure_keeps_reading_and_resets_the_count(reference):
+    entry, owner, unit = reference
+    await owner.async_refresh()
+    await fail_cycles(owner, unit, 2)
+    assert not owner.last_update_success
+    rule = owner.read_diagnostics["reference"]["stop_rule"]
+    assert rule["consecutive_failed_cycles"] == 2
+    assert [row["consecutive"] for row in rule["recent_cycle_failures"]] == [1, 2]
+    assert not owner.read_diagnostics["reference"]["stopped"]
+    assert owner.update_interval is not None
+    assert "t300_reference_stopped" not in entry.options
+    assert unit.disconnect_count == 0
+    unit.fail_at = None
+    await owner.async_refresh()
+    assert owner.last_update_success
+    rule = owner.read_diagnostics["reference"]["stop_rule"]
+    assert rule["consecutive_failed_cycles"] == 0
+    assert rule["failed_cycles_total"] == 2
+    # Failed cycles never repeat a request or the firmware check.
+    assert unit.calls == [(4, 81, 1), *EXPECTED, (3, 0, 4), (3, 0, 4), *EXPECTED]
+
+
+async def test_third_consecutive_failed_cycle_latches_the_stop(reference):
+    entry, owner, unit = reference
+    await owner.async_refresh()
+    await fail_cycles(owner, unit, 3)
+    diag = owner.read_diagnostics["reference"]
+    assert diag["stopped"] and diag["saved_stop"]
+    assert diag["first_failure"]["consecutive_failed_cycles"] == 3
+    assert diag["first_failure"]["code"] == "backend_error"
+    assert owner.update_interval is None
+    assert unit.disconnect_count == 1 and not unit.connected
+    calls = list(unit.calls)
+    for _ in range(3):
+        await owner.async_refresh()
+    assert unit.calls == calls
+
+
+async def test_link_closed_by_a_failure_is_reopened_at_the_next_cycle(reference):
+    _, owner, unit = reference
+    await owner.async_refresh()
+    unit.drop_on_failure = True
+    await fail_cycles(owner, unit, 1)
+    assert not unit.connected and unit.reopen_calls == 0
+    unit.fail_at = None
+    await owner.async_refresh()
+    assert owner.last_update_success and unit.reopen_calls == 1
+    assert owner.read_diagnostics["reference"]["stop_rule"]["reopens"] == 1
+
+
+async def test_failed_reopen_counts_as_a_failed_cycle(reference):
+    _, owner, unit = reference
+    await owner.async_refresh()
+    unit.drop_on_failure = True
+    await fail_cycles(owner, unit, 1)
+    unit.reopen_error = StrictPortError("connection_error")
+    await owner.async_refresh()
+    await owner.async_refresh()
+    diag = owner.read_diagnostics["reference"]
+    assert unit.reopen_calls == 2
+    assert diag["stopped"]
+    assert diag["first_failure"]["code"] == "connection_error"
+    assert diag["first_failure"]["consecutive_failed_cycles"] == 3
+
+
+async def test_refused_reopen_latches_the_stop_at_once(reference):
+    _, owner, unit = reference
+    await owner.async_refresh()
+    unit.drop_on_failure = True
+    await fail_cycles(owner, unit, 1)
+    unit.reopen_error = StrictPortError("read_reconnect_not_allowed")
+    await owner.async_refresh()
+    diag = owner.read_diagnostics["reference"]
+    assert diag["stopped"]
+    assert diag["first_failure"]["consecutive_failed_cycles"] == 1
+
+
+async def test_slow_valid_response_is_logged_not_counted(reference):
+    _, owner, unit = reference
+    unit.delay_at = (4, 11)
+    await owner.async_refresh()
+    assert owner.last_update_success
+    diag = owner.read_diagnostics["reference"]
+    slow = diag["slow_responses"]
+    assert slow["threshold_seconds"] == 0.25 and slow["count"] == 1
+    assert slow["recent"][0]["function"] == 4
+    assert slow["recent"][0]["address"] == 11
+    assert slow["max_duration_ms"] >= 250
+    assert diag["stop_rule"]["failed_cycles_total"] == 0

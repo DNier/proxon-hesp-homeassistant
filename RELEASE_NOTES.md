@@ -3,6 +3,42 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.17.2b8 – T300-Lesen abseits der vollen Minute, robustere Stoppregel
+
+- T300-Leseanfragen beginnen nicht mehr zwischen Sekunde 57 und Sekunde 3 einer
+  Minute (UTC-Uhr des HA-Hosts). In zwei Lesejournalen einer Referenzinstallation
+  häuften sich lange hostseitige API-Laufzeiten an der Minutengrenze. Ohne
+  Zeitstempel auf der Leitung lässt sich die Verzögerung damit nicht dem
+  HA-Host, Gateway oder T300-Regler zuordnen. Gilt für Standard- und Referenzprofil.
+- Referenzprofil: SDK-Antworttimeout 2 s statt 250 ms. Erfolgreiche Leseaufrufe
+  über 250 ms werden nur gezählt und in der Diagnose mit Adresse und Dauer
+  festgehalten. Die gemessene API-Laufzeit umfasst mehr als die interne
+  Antwortwartung des SDK und kann dessen Timeout überschreiten.
+- Referenzprofil: Ein Zyklus ohne gültige Antwort endet sofort, ohne
+  Wiederholung einer Anfrage, und seine Entitäten sind bis zum nächsten
+  Erfolg nicht verfügbar. Eine vom Leser geschlossene Verbindung wird im
+  nächsten Zyklus einmal neu geöffnet. Erst drei fehlgeschlagene Zyklen in
+  Folge setzen die gespeicherte Fehlersperre. Ungültige Antwortinhalte, eine
+  abweichende Softwarekennung, lokale Ablehnungen, Fehler beim Schließen oder
+  bei Statusrückmeldungen der Verbindung und ein Fehler beim Einrichten stoppen
+  weiterhin sofort. Der ursprüngliche Lesefehler bleibt in der Diagnose erhalten.
+- Die Diagnose zeigt Fehlerserie, letzte gescheiterte Zyklen, Neuöffnungen,
+  langsame Antworten und die Wartevorgänge an der Minutengrenze.
+- Dokumentation: T300 als eigenes Profil in der Kompatibilitätsübersicht,
+  D04-Feldprüfung an der Referenzanlage, bekanntes offenes Problem mit
+  Ausfällen der T300-Steuerung während des Lesebetriebs.
+
+Die neue Regel behandelt einzelne fehlgeschlagene Zyklen getrennt von einer
+Serie solcher Fehler. Aus den bisherigen Einzelregister-Journalen lässt sich
+keine mittlere Laufzeit des neuen Blockabfrageplans bis zum ersten Fehler
+ableiten. Weder die Minutengrenzen-Pause noch die neue Stoppregel sind am
+physischen T300-Regler abgenommen; der begleitete Gerätetest steht aus.
+
+Home Assistant ab **2026.12.0**. Eine gespeicherte Fehlersperre aus 0.17.2b7
+bleibt bestehen und wird wie bisher nur bei deaktiviertem Eintrag
+ausdrücklich zurückgesetzt. Den T300-Eintrag erst für den vereinbarten Test
+aktivieren. [T300-Referenzprofil](docs/T300.md#esphome-referenzprofil)
+
 ## 0.17.2b7 – Rein lesender T300-Referenzvergleich
 
 - Optionale Lesestrategie im bestehenden T300-Eintrag: sieben fest erlaubte

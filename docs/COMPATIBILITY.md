@@ -126,8 +126,9 @@ serielle Daten weiterreichen und darf sie nicht in Modbus umwandeln.
 ## Grenzen
 
 - Die Integration liest HESP auf der P2-Referenzkonfiguration und der oben
-  beschriebenen Community-getesteten FWT 2-L. Sie implementiert weder Modbus
-  noch T300-Warmwassertelemetrie. Andere FWT-Generationen sind nicht bestätigt.
+  beschriebenen Community-getesteten FWT 2-L. Andere FWT-Generationen sind
+  nicht bestätigt. Die T300-Warmwasser-Wärmepumpe ist ein getrenntes
+  Modbus-Profil mit eigenem Eintrag, siehe [T300](T300.md).
 - Beobachteter Kühlbetrieb belegt keine Kühlfunktion jeder Anlage.
 - Firmware von Steuerung, BDE und weiteren Komponenten ist getrennt zu betrachten.
 - Das Profil wird ausdrücklich ausgewählt. Modell, Seriennummer und Firmware

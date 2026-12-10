@@ -10,13 +10,17 @@ welcome. Preserve the protocol boundary between the two profiles:
 - **T300** is an explicitly selected, separate read-only Modbus profile. Setup
   validates known registers at the configured endpoint and unit ID; regular
   standard polling uses the allowlisted FC03/FC04 single-register reads at a
-  30-second interval. The explicit ESPHome reference read strategy
-  instead uses seven pinned block ranges with a strict read-only owner and
-  stops on its first error. Keep its writes, extra candidate queries and
-  automatic reconnection disabled. Preserve the existing profile/device IDs
-  and durable history. Use serialized requests and an exclusive connection
-  lifecycle. Do not add writes, network/address scans or HESP controls to this
-  profile. See [T300 setup and boundaries (German)](docs/T300.md).
+  30-second interval. No read starts between seconds 57 and 3 of a UTC
+  minute. The explicit ESPHome reference read strategy instead uses seven
+  pinned block ranges with a strict read-only owner. It never repeats a
+  request, reopens only a link its port closed, and latches its stop after
+  three consecutive failed cycles or at once on any other fault. Keep its
+  writes and extra candidate queries disabled. Writes exist only behind the
+  explicit, disabled-by-default D04 and clock-minute options with their
+  durable guard. Preserve the existing profile/device IDs and durable history.
+  Use serialized requests and an exclusive connection lifecycle. Do not add
+  other writes, network/address scans or HESP controls to this profile. See
+  [T300 setup and boundaries (German)](docs/T300.md).
 
 ## Development setup
 

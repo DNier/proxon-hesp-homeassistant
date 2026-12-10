@@ -228,7 +228,7 @@ async def test_reference_setup_ignores_saved_write_optins_and_owns_only_reader(
     assert runtime.commands is None and runtime.control_capabilities == frozenset()
     assert runtime.control_owner is None
     assert entry.options == original
-    assert port.config.timeout_seconds == 0.25
+    assert port.config.timeout_seconds == 2.0
     assert port.config.message_spacing_seconds == 0.1
     assert port.calls == [(4, 81, 1), *REFERENCE_RANGES]
     await runtime.async_refresh()
@@ -353,7 +353,8 @@ async def test_stopped_reference_is_not_revived_by_options_reload_or_setup_retry
     with patch.object(
         hass.config_entries, "async_reload", new_callable=AsyncMock
     ) as reload:
-        await runtime.async_refresh()
+        for _ in range(3):
+            await runtime.async_refresh()
         await hass.async_block_till_done()
         assert runtime.reference_stopped
         assert entry.options[CONF_T300_REFERENCE_STOPPED] is True
