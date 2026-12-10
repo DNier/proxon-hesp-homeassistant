@@ -30,6 +30,7 @@ from .t300_acquisition import INDEPENDENT_GROUPS, T300Acquisition
 from .t300_clock import decode_clock
 from .t300_clock_qualification import ClockMinuteResult
 from .t300_commands import CommandRejected, CommandResult, T300Commands, WritePolicy
+from .t300_minute_guard import GUARD_END_SECOND, GUARD_START_SECOND, minute_edge_delay
 from .t300_read_diagnostics import (
     BACKEND_INVOKED,
     LOCAL_REFUSAL,
@@ -42,7 +43,10 @@ from .t300_read_recovery import ReadRecovery
 from .t300_reference import (
     REFERENCE_ESPHOME_VERSION,
     REFERENCE_RANGES,
+    REFERENCE_SLOW_RESPONSE_SECONDS,
     REFERENCE_SOURCE_COMMIT,
+    REFERENCE_STOP_AFTER_FAILED_CYCLES,
+    REFERENCE_TIMEOUT_SECONDS,
     read_strategy,
 )
 from .t300_write_plan import propose_d04, propose_target_temperature
@@ -54,6 +58,52 @@ _LOGGER = logging.getLogger(__name__)
 POLL_INTERVAL = timedelta(seconds=30)
 INTER_READ_DELAY = 0.1
 _INVALID_WORDS = frozenset((0xFFFE, 0xFFFF))
+# These reference errors are local refusals or lifecycle/validation faults.
+# They latch the stop at once instead of counting as a silent controller.
+_REFERENCE_FATAL_CODES = frozenset(
+    (
+        "disconnect_incomplete",
+        "endpoint_already_owned",
+        "explicit_reconnect_required",
+        "invalid_register_response",
+        "invalid_response",
+        "port_closing",
+        "port_not_started",
+        "read_reconnect_not_allowed",
+        "reference_firmware_already_read",
+        "reference_read_not_allowed",
+        "reference_read_only",
+        "reference_reopen_not_allowed",
+        "unsupported_client_api",
+        "unsupported_factory_api",
+        "unsupported_runtime_version",
+    )
+)
+
+
+class _ReadingNotAllowed(UpdateFailed):
+    """A local lifecycle refusal: no request was sent, nothing to count."""
+
+
+def _utcnow() -> datetime:
+    """Wall clock for the minute guard; tests replace it."""
+    return datetime.now(UTC)
+
+
+async def _guard_sleep(delay: float) -> None:
+    await asyncio.sleep(delay)
+
+
+def _countable_reference_error(error: BaseException) -> bool:
+    """Only transport I/O without a usable answer uses the failed-cycle budget."""
+    if not isinstance(error, (ModbusError, OSError)):
+        return False
+    try:
+        code = getattr(error, "error_code", None)
+    except Exception:
+        return False
+    return code is None or (type(code) is str and code not in _REFERENCE_FATAL_CODES)
+
 
 # Function, zero-based address, public data key, interpretation.
 # Read software first so an unsupported firmware never receives the full poll.
@@ -135,6 +185,13 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
         self._reference_current_reads = []
         self._reference_complete_reads = []
         self._reference_raw = {}
+        self._reference_consecutive_failed_cycles = 0
+        self._reference_failed_cycles_total = 0
+        self._reference_cycle_failures = []
+        self._reference_reopens = 0
+        self._reference_slow = {"count": 0, "max_duration_ms": None, "recent": []}
+        self._minute_edge_waits = 0
+        self._minute_edge_wait_seconds = 0.0
         self.closing = False
         self.operation_lock = asyncio.Lock()
         self.acquisition = T300Acquisition(
@@ -191,6 +248,13 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             "transport": getattr(self.unit, "read_diagnostics", None),
             "last_successful_poll": copy.deepcopy(self._last_successful_poll),
             "recovery": self._read_recovery.snapshot(),
+            "minute_edge_guard": {
+                "no_request_start_from_second": GUARD_START_SECOND,
+                "until_second": GUARD_END_SECOND,
+                "clock": "host_utc",
+                "waits": self._minute_edge_waits,
+                "wait_seconds_total": round(self._minute_edge_wait_seconds, 3),
+            },
         }
         if self.reference_read_only:
             guard = self.reference_guard
@@ -209,7 +273,29 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                     and self._entry.options.get(CONF_T300_REFERENCE_STOPPED) is True
                 ),
                 "cleanup_failed": self._reference_cleanup_failed,
+                # No request is repeated and no reconnect happens inside a
+                # cycle. A link the port closed is reopened at the next
+                # cycle, bounded by the consecutive failed-cycle stop.
                 "automatic_reconnect": False,
+                "reopen_after_failed_cycle": True,
+                "stop_rule": {
+                    "timeout_seconds": REFERENCE_TIMEOUT_SECONDS,
+                    "stop_after_consecutive_failed_cycles": (
+                        REFERENCE_STOP_AFTER_FAILED_CYCLES
+                    ),
+                    "consecutive_failed_cycles": (
+                        self._reference_consecutive_failed_cycles
+                    ),
+                    "failed_cycles_total": self._reference_failed_cycles_total,
+                    "reopens": self._reference_reopens,
+                    "recent_cycle_failures": copy.deepcopy(
+                        self._reference_cycle_failures
+                    ),
+                },
+                "slow_responses": {
+                    "threshold_seconds": REFERENCE_SLOW_RESPONSE_SECONDS,
+                    **copy.deepcopy(self._reference_slow),
+                },
                 "last_attempt_reads": copy.deepcopy(self._reference_current_reads),
                 "last_complete_poll_reads": copy.deepcopy(
                     self._reference_complete_reads
@@ -450,6 +536,12 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
         self, function: int, address: int, count: int, *, stage="core"
     ) -> list[int]:
         self._ensure_reading_allowed()
+        delay = minute_edge_delay(_utcnow())
+        if delay > 0:
+            self._minute_edge_waits += 1
+            self._minute_edge_wait_seconds += delay
+            await _guard_sleep(delay)
+            self._ensure_reading_allowed()
         recording_at_start = self.acquisition.recording
         started_utc = datetime.now(UTC)
         started_mono = time.monotonic_ns()
@@ -510,16 +602,25 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             raise
         finally:
             if self.reference_read_only:
+                ended_mono = time.monotonic_ns()
                 self._reference_current_reads.append(
                     {
                         **context,
                         "request_end_utc": datetime.now(UTC).isoformat(),
-                        "request_end_monotonic_ns": time.monotonic_ns(),
+                        "request_end_monotonic_ns": ended_mono,
                         "words": list(words) if words is not None else None,
                         "error": error,
                     }
                 )
                 self._reference_current_reads = self._reference_current_reads[-8:]
+                duration = ended_mono - started_mono
+                if (
+                    words is not None
+                    and duration > REFERENCE_SLOW_RESPONSE_SECONDS * 1_000_000_000
+                ):
+                    self._record_slow_reference_response(
+                        function, address, count, started_utc, duration
+                    )
             if recording_at_start:
                 self.acquisition.recorder.record(
                     function=function,
@@ -534,9 +635,27 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                     error=error,
                 )
 
+    def _record_slow_reference_response(
+        self, function, address, count, started_utc, duration_ns
+    ):
+        """Log a slow but valid answer; only a missing answer counts as failure."""
+        slow = self._reference_slow
+        duration_ms = round(duration_ns / 1_000_000, 1)
+        slow["count"] += 1
+        if slow["max_duration_ms"] is None or duration_ms > slow["max_duration_ms"]:
+            slow["max_duration_ms"] = duration_ms
+        slow["recent"] = [
+            *slow["recent"],
+            {
+                "function": function,
+                "address": address,
+                "count": count,
+                "request_start_utc": started_utc.isoformat(),
+                "duration_ms": duration_ms,
+            },
+        ][-8:]
+
     def _read_failure(self, context, error, *, validation=False):
-        if self.reference_read_only:
-            self._stop_reference_reading(error)
         try:
             state = getattr(error, "t300_read_io_state", UNKNOWN_IO)
         except Exception:
@@ -562,7 +681,7 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
 
     def _ensure_reading_allowed(self):
         if self.reference_stopped:
-            raise UpdateFailed("T300 reference reading stopped after its first error")
+            raise UpdateFailed("T300 reference reading stopped")
         if (
             self.closing
             or self.hass.is_stopping
@@ -590,7 +709,7 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             )
             or (self._read_recovery.in_progress and not self._read_recovery_current())
         ):
-            raise UpdateFailed("entry_unloading")
+            raise _ReadingNotAllowed("entry_unloading")
 
     def _read_recovery_current(self):
         entry = self._entry
@@ -751,6 +870,54 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                 error = "candidate_read_failed"
             self.acquisition.candidate_result(key, words, error)
 
+    def _reference_cycle_failed(self, error):
+        """Count silent cycles; latch on the third in a row or any other fault."""
+        # A failed invalidation may preserve the original timeout while its
+        # socket or lifecycle callback is no longer trustworthy. Persist the
+        # stop before cleanup, even if the resulting error is a local refusal.
+        cleanup_failed = bool(getattr(self.unit, "cleanup_failed", False))
+        callback_failed = bool(getattr(self.unit, "callback_failed", False))
+        if cleanup_failed or callback_failed:
+            self._reference_cleanup_failed |= cleanup_failed
+            self._stop_reference_reading(error)
+            return
+        if isinstance(error, _ReadingNotAllowed):
+            return
+        if not _countable_reference_error(error):
+            self._stop_reference_reading(error)
+            return
+        self._reference_consecutive_failed_cycles += 1
+        self._reference_failed_cycles_total += 1
+        self._reference_cycle_failures = [
+            *self._reference_cycle_failures,
+            {
+                "poll_id": self._poll_id,
+                "observed_utc": datetime.now(UTC).isoformat(),
+                "observed_monotonic_ns": time.monotonic_ns(),
+                "code": error_code(error),
+                "consecutive": self._reference_consecutive_failed_cycles,
+            },
+        ][-8:]
+        if (
+            self._reference_consecutive_failed_cycles
+            >= REFERENCE_STOP_AFTER_FAILED_CYCLES
+        ):
+            self._stop_reference_reading(error)
+
+    async def _prepare_reference_link(self):
+        """Reopen only a link the strict port itself closed after an I/O error."""
+        if (
+            not self.reference_read_only
+            or getattr(self.unit, "connected", True) is not False
+        ):
+            return
+        reopen = getattr(self.unit, "reopen_after_failed_cycle", None)
+        if not callable(reopen):
+            raise UpdateFailed("T300 reference link closed")
+        self._reference_reopens += 1
+        await reopen(self._read_recovery_current)
+        self._ensure_reading_allowed()
+
     def _stop_reference_reading(self, error):
         """Latch before closing: queued/manual refreshes must never add I/O."""
         if self._reference_failure is None:
@@ -758,6 +925,15 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                 "observed_utc": datetime.now(UTC).isoformat(),
                 "observed_monotonic_ns": time.monotonic_ns(),
                 "code": error_code(error),
+                "consecutive_failed_cycles": (
+                    self._reference_consecutive_failed_cycles
+                ),
+                "transport_cleanup_failed": bool(
+                    getattr(self.unit, "cleanup_failed", False)
+                ),
+                "transport_callback_failed": bool(
+                    getattr(self.unit, "callback_failed", False)
+                ),
             }
             self.update_interval = None
             entry = self._entry
@@ -834,9 +1010,12 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             successful = False
             try:
                 await self._prepare_read_link()
+                await self._prepare_reference_link()
                 values = await self._poll()
                 self._ensure_reading_allowed()
                 successful = True
+                if self.reference_read_only:
+                    self._reference_consecutive_failed_cycles = 0
                 return values
             except asyncio.CancelledError:
                 if self.reference_read_only:
@@ -848,7 +1027,9 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                 raise
             except Exception as error:
                 if self.reference_read_only:
-                    self._stop_reference_reading(error)
+                    self._reference_cycle_failed(error)
+                    if isinstance(error, (ModbusError, OSError)):
+                        raise UpdateFailed("T300 reference read failed") from error
                 raise
             finally:
                 reference_cleanup_error = None
