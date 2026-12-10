@@ -203,6 +203,7 @@ class ProxonRuntime:
             self.bde_display.green_led_expires_at,
             self.bde_display.fan_level_expires_at,
             self.bde_display.post_defrost_fan_expires_at,
+            self.bde_display.comfort_fan_expires_at,
             self.heat_recovery.expires_at,
         )
         # Publish only after the receive loop has cached this batch's readings.
@@ -214,6 +215,7 @@ class ProxonRuntime:
             self.bde_display.green_led_expires_at,
             self.bde_display.fan_level_expires_at,
             self.bde_display.post_defrost_fan_expires_at,
+            self.bde_display.comfort_fan_expires_at,
             self.heat_recovery.expires_at,
         )
         if self.timer is not None and previous_deadlines != deadlines:
@@ -357,6 +359,7 @@ class ProxonRuntime:
             self.bde_display.green_led_expires_at,
             self.bde_display.fan_level_expires_at,
             self.bde_display.post_defrost_fan_expires_at,
+            self.bde_display.comfort_fan_expires_at,
             self.heat_recovery.expires_at,
         ):
             if expiry is not None:
@@ -417,7 +420,7 @@ class ProxonRuntime:
         return item[0] if item is not None and now - item[1] < STALE_SECONDS else None
 
     def controller_fan_level(self, now: float) -> tuple[int | None, str | None]:
-        """Report the stage and distinguish the post-defrost inference."""
+        """Report the stage with its source basis."""
         if not self.connected:
             return None, None
         status = self.values.get("raw_0208")
@@ -430,7 +433,9 @@ class ProxonRuntime:
             if level is not None:
                 return level, "reported_status_word"
             level = self.bde_display.post_defrost_fan_level(now)
-            return (level, "derived_status_word") if level is not None else (None, None)
+            if level is not None:
+                return level, "derived_status_word"
+            return self.bde_display.comfort_fan_level(now)
         reading = self._reading_at("controller_fan_level", now)
         if reading is not None:
             return reading.value, "reported_status_word"

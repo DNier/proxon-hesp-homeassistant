@@ -67,6 +67,11 @@ STOPPED = synthetic_payload(RPM, struct.pack("<f", 0))
 COMFORT_STOPPED = (COMFORT, STATUS_1A100080, VALVES_25, STOPPED)
 WINTER_RUNNING_BLANK = (MODE, STATUS_1A930080, VALVES, RPM)
 COMFORT_RUNNING_BLANK = (COMFORT, STATUS_1A130090, VALVES_A7, RPM)
+COMFORT_LED_GAP_CONTEXTS = (
+    (COMFORT, STATUS_1A930080, VALVES, RPM),
+    (COMFORT, STATUS_1A130080, VALVES, RPM),
+    COMFORT_RUNNING_BLANK,
+)
 OBSERVED_CONTEXTS = (
     (MODE, STATUS_12930080, VALVES, RPM),
     (MODE, STATUS_12930082, VALVES_67, RPM),
@@ -321,11 +326,107 @@ def test_each_source_is_required_and_keeps_its_own_deadline(
     assert display.green_led_expires_at == 8
     feed(others, 7)
     assert display.green_led(9) is True
-    assert display.green_led(9.000001) is None
     feed(others, 9.000001)
-    assert display.green_led(9.000001) is None
+    expected = True if context in COMFORT_LED_GAP_CONTEXTS else None
+    assert display.green_led(9.000001) is expected
+    if expected:
+        assert display.green_led_basis(9.000001) == "inferred_continuity"
     feed(context[source_index], 10)
     assert display.green_led(10) is True
+
+
+@pytest.mark.parametrize("sources", COMFORT_LED_GAP_CONTEXTS)
+def test_comfort_led_uses_bounded_continuity_for_identical_context_jitter(
+    stream, sources
+):
+    display, feed = stream
+    feed(b"".join(sources), 0)
+    assert display.green_led_basis(8) == "display_reference"
+    assert display.green_led_expires_at == 8
+    assert display.expire(8.001)
+    assert display.green_led(8.001) is True
+    assert display.green_led_basis(8.001) == "inferred_continuity"
+    assert display.green_led_expires_at == 12
+    assert display.green_led(11.112) is True
+    feed(b"".join(sources), 11.112)
+    assert display.green_led_basis(11.112) == "display_reference"
+    assert display.expire(23.113)
+    assert display.green_led(23.113) is None
+    assert display.green_led_basis(23.113) is None
+    assert display.green_led_expires_at is None
+
+
+@pytest.mark.parametrize(
+    ("initial", "pulse", "returned"),
+    (
+        (VALVES, (VALVES_67, VALVES_67), VALVES),
+        (VALVES_A7, (VALVES_E7, VALVES_C7), VALVES_A7),
+        (VALVES, (VALVES_67, VALVES_47), VALVES),
+    ),
+)
+def test_comfort_led_continues_across_the_observed_valve_pulses(
+    stream, initial, pulse, returned
+):
+    display, feed = stream
+    feed(COMFORT + STATUS_1A130090 + initial + RPM, 0)
+    assert display.green_led_basis(0) == "display_reference"
+    for at, valve in zip((4.9, 9.8), pulse, strict=True):
+        feed(valve + STATUS_1A130090 + RPM + COMFORT, at)
+        assert display.green_led(at) is True
+        assert display.green_led_basis(at) == "inferred_continuity"
+    feed(returned, 14.7)
+    assert display.green_led(14.7) is True
+    assert display.green_led_basis(14.7) == "display_reference"
+
+
+def test_comfort_led_pulse_ends_without_valve_recovery_even_with_fresh_packets(stream):
+    display, feed = stream
+    feed(b"".join(COMFORT_RUNNING_BLANK), 0)
+    for at, valves in ((5, VALVES_E7), (10, VALVES_C7), (15, VALVES_E7)):
+        feed(COMFORT + STATUS_1A130090 + valves + RPM, at)
+        assert display.green_led(at) is True
+    assert display.green_led_expires_at == 16
+    assert display.expire(16.001)
+    assert display.green_led(16.001) is None
+    feed(COMFORT + STATUS_1A130090 + VALVES_C7 + RPM, 17)
+    assert display.green_led(17) is None
+
+
+@pytest.mark.parametrize(
+    "interruption",
+    (
+        STOPPED,
+        synthetic_payload(RPM, struct.pack("<f", float("nan"))),
+        STATUS_1A110090,
+        VALVES_25,
+        STOVE,
+        None,
+    ),
+    ids=("stopped", "invalid-rpm", "status", "valve", "mode", "reconnect"),
+)
+def test_comfort_led_pulse_needs_the_same_uninterrupted_reference(stream, interruption):
+    display, feed = stream
+    feed(COMFORT + STATUS_1A130090 + VALVES_E7 + RPM, 0)
+    assert display.green_led(0) is None
+    feed(VALVES_A7, 1)
+    feed(VALVES_E7, 2)
+    assert display.green_led_basis(2) == "inferred_continuity"
+    if interruption is None:
+        display.reset()
+    else:
+        feed(interruption, 3)
+    assert display.green_led(3) is None
+    feed(COMFORT + STATUS_1A130090 + VALVES_C7 + RPM, 4)
+    assert display.green_led(4) is None
+
+
+def test_comfort_led_pulse_cannot_start_during_the_unchanged_source_grace(stream):
+    display, feed = stream
+    feed(b"".join(COMFORT_RUNNING_BLANK), 0)
+    feed(COMFORT + STATUS_1A130090 + RPM, 7.8)
+    assert display.green_led_basis(8.001) == "inferred_continuity"
+    feed(VALVES_E7, 8.1)
+    assert display.green_led(8.1) is None
 
 
 @pytest.mark.parametrize("value", (0, -1, float("nan"), float("inf"), 10001))
@@ -439,7 +540,8 @@ def test_led_heating_and_fan_have_independently_confirmed_contexts(stream, conte
         assert display.fan_level(22) == fan
         assert display.fan_level(22.000001) is None
         assert display.green_led(23) is True
-        assert display.green_led(23.000001) is None
+        expected = True if context in COMFORT_LED_GAP_CONTEXTS else None
+        assert display.green_led(23.000001) is expected
 
 
 async def test_ha_receiver_publishes_the_references_and_invalidates_on_disconnect(
@@ -584,9 +686,24 @@ async def test_ha_receiver_publishes_the_references_and_invalidates_on_disconnec
         await receive_at(at + 36, VALVES, "on")
         assert hass.states.is_state(fan_id, "3")
         assert hass.states.is_state(display_id, "unmapped")
-        await receive_at(at + 37, VALVES_C7, "unavailable")
-        await receive_at(at + 38, VALVES, "on")
+        await receive_at(at + 37, VALVES_C7, "on")
+        state = hass.states.get(registered.entity_id)
+        assert state.attributes["state_basis"] == "inferred_continuity"
+        assert state.attributes["assumed_state"] is True
+        await receive_at(at + 38, VALVES_A7, "on")
+        assert hass.states.get(registered.entity_id).attributes["state_basis"] == (
+            "display_reference"
+        )
         runtime = entry.runtime_data
+        assert runtime.bde_display.green_led_expires_at == start + at + 43
+        clock.now = start + at + 43.01
+        await asyncio.sleep(0)
+        await hass.async_block_till_done()
+        state = hass.states.get(registered.entity_id)
+        assert state.state == "on"
+        assert state.attributes["state_basis"] == "inferred_continuity"
+        assert state.attributes["assumed_state"] is True
+        assert runtime.bde_display.green_led_expires_at == start + at + 47
         reader.feed_eof()
         await hass.async_block_till_done()
         assert not runtime.connected

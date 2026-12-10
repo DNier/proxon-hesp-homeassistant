@@ -229,7 +229,8 @@
             "name": "Source",
             "state": {
               "reported_status_word": "confirmed",
-              "derived_status_word": "from status word"
+              "derived_status_word": "from status word",
+              "inferred_continuity": "inferred continuity"
             }
           }
         }
