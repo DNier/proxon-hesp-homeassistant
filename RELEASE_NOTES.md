@@ -3,6 +3,32 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.17.2b7 – Rein lesender T300-Referenzvergleich
+
+- Optionale Lesestrategie im bestehenden T300-Eintrag: sieben fest erlaubte
+  Blockabfragen für 22 Wörter nach der mit ESPHome 2026.5.0 geprüften
+  Referenzkonfiguration. Einmalige Softwareprüfung beim Verbindungsstart.
+- Der erste Fehler beendet den Referenzbetrieb ohne automatische Wiederverbindung
+  oder weitere Registertests. Schreiboptionen bleiben gespeichert, während alle
+  T300-Schreibaktionen und Abgleiche im Referenzprofil gesperrt sind.
+- Eine gespeicherte Fehlersperre verhindert neue Abfragen auch nach einem
+  HA-Neustart oder Strategiewechsel. Sie lässt sich nur ausdrücklich bei
+  deaktiviertem T300-Eintrag zurücksetzen; das aktiviert den Eintrag nicht.
+- Bestehende Geräte, Entitätskennungen und Guard-Historien bleiben erhalten.
+  Die Auswahl aktiviert keinen deaktivierten Eintrag. Neue, unbestätigte
+  Bedeutungen werden zunächst nur als Rohwörter dokumentiert.
+
+Aufnahmen können die sieben Blockantworten vollständig mit Rohwörtern und
+Zeitklammern sichern. Zusätzliche, noch nicht zugeordnete Referenzwörter werden
+keinen neuen Stellgliedern oder ungeprüften Einheiten zugewiesen.
+
+Home Assistant ab **2026.12.0**. Die neue Strategie bleibt eine ausdrückliche
+Auswahl; bestehende Einträge wechseln nicht automatisch. Benötigte Aufnahmen
+vor dem Update sichern und Home Assistant nach der Marketplace-Installation
+neu starten. Offline-Gruppierung und simulierte Verbindungen belegen keine
+Verträglichkeit der Blockabfragen im physischen Dauerbetrieb.
+[T300-Referenzprofil](docs/T300.md#esphome-referenzprofil)
+
 ## 0.17.2b6 – BDE-LED und Luftstufe im Komfortbetrieb
 
 - Für das ausgewählte P2-Referenzgerät überbrückt die LED-Anzeige kurze

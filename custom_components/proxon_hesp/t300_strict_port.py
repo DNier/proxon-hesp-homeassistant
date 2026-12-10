@@ -44,6 +44,7 @@ from .t300_read_diagnostics import (
     begin_read,
     mark_backend,
 )
+from .t300_reference import REFERENCE_RANGES
 
 REQUIRED_VERSIONS = {"tmodbus": "1.1.0", "modbus-connection": "4.12.8"}
 _OWNERS: dict[tuple[str, int], weakref.ReferenceType] = {}
@@ -213,12 +214,17 @@ class T300StrictPort:
         config: StrictPortConfig,
         *,
         on_state_change: Callable[[str], None] | None = None,
+        reference_read_only: bool = False,
     ):
         if type(config) is not StrictPortConfig:
             raise ValueError("invalid_strict_port_config")
         if on_state_change is not None and not callable(on_state_change):
             raise ValueError("invalid_state_callback")
+        if type(reference_read_only) is not bool:
+            raise ValueError("invalid_reference_read_only")
         self._config = config
+        self._reference_read_only = reference_read_only
+        self._reference_firmware_attempted = False
         self._proof = _runtime_proof()
         self._runtime_ok = True
         self._state = "new"
@@ -241,7 +247,11 @@ class T300StrictPort:
 
     @property
     def single_frame_writes_verified(self) -> bool:
-        return self._runtime_ok
+        return self._runtime_ok and not self._reference_read_only
+
+    @property
+    def reference_read_only(self) -> bool:
+        return self._reference_read_only
 
     @property
     def state(self) -> str:
@@ -258,7 +268,14 @@ class T300StrictPort:
 
     @property
     def runtime_proof(self) -> dict:
-        return copy.deepcopy(self._proof)
+        proof = copy.deepcopy(self._proof)
+        if self._reference_read_only:
+            proof["reference_read_only"] = True
+            proof["reference_ranges"] = [list(item) for item in REFERENCE_RANGES]
+            proof["firmware_request_limit"] = 1
+            proof["writes_allowed"] = False
+            proof["reconnect_allowed"] = False
+        return proof
 
     @property
     def read_diagnostics(self) -> dict:
@@ -408,13 +425,19 @@ class T300StrictPort:
 
     async def reconnect(self):
         """Explicitly replace a closed link; never repeat any prior operation."""
+        if self._reference_read_only:
+            raise StrictPortError("reference_read_only")
         await self._reconnect()
 
     async def reconnect_for_read(self, is_current=None):
         """Recover a failed live owner, never a deliberately closed connection."""
+        if self._reference_read_only:
+            raise StrictPortError("reference_read_only")
         await self._reconnect(read_recovery=True, is_current=is_current)
 
     async def _reconnect(self, *, read_recovery=False, is_current=None):
+        if self._reference_read_only:
+            raise StrictPortError("reference_read_only")
         async with self._lifecycle_lock:
             if read_recovery and (
                 self._closing
@@ -474,12 +497,29 @@ class T300StrictPort:
 
     async def _read(self, function, address, count):
         _integer(address, 0, 65535, "address")
-        _integer(count, 1, 1, "count")
+        _integer(count, 1, 6 if self._reference_read_only else 1, "count")
+        firmware_read = (function, address, count) == (4, 81, 1)
+        if self._reference_read_only and (
+            (function, address, count) not in REFERENCE_RANGES and not firmware_read
+        ):
+            raise StrictPortError("reference_read_not_allowed")
+        if (
+            self._reference_read_only
+            and firmware_read
+            and self._reference_firmware_attempted
+        ):
+            raise StrictPortError("reference_firmware_already_read")
         context = begin_read(function, address, count, "register_read")
         backend_invoked = False
 
         async def read(client):
             nonlocal backend_invoked
+            if self._reference_read_only and firmware_read:
+                # This check is repeated under the operation lock: concurrent
+                # queued calls cannot perform a second firmware request.
+                if self._reference_firmware_attempted:
+                    raise StrictPortError("reference_firmware_already_read")
+                self._reference_firmware_attempted = True
             method = (
                 client.read_input_registers
                 if function == 4
@@ -491,9 +531,10 @@ class T300StrictPort:
             words = await method(address, count)
             if (
                 not isinstance(words, list)
-                or len(words) != 1
-                or type(words[0]) is not int
-                or not 0 <= words[0] <= 65535
+                or len(words) != count
+                or any(
+                    type(word) is not int or not 0 <= word <= 65535 for word in words
+                )
             ):
                 raise StrictPortError("invalid_register_response")
             return list(words)
@@ -522,6 +563,8 @@ class T300StrictPort:
         return await self._read(3, address, count)
 
     async def write_register_once(self, address: int, value: int) -> None:
+        if self._reference_read_only:
+            raise StrictPortError("reference_read_only")
         _integer(address, 0, 65535, "address")
         _integer(value, 0, 65535, "value")
 

@@ -78,6 +78,14 @@ def async_register_t300_services(hass: HomeAssistant) -> None:
                         translation_domain=DOMAIN,
                         translation_key="t300_no_recent_data",
                     )
+                if (
+                    getattr(coordinator, "reference_read_only", False)
+                    and call.data["candidates"]
+                ):
+                    raise ServiceValidationError(
+                        translation_domain=DOMAIN,
+                        translation_key="t300_reference_read_only",
+                    )
                 return await coordinator.acquisition.start(
                     call.data["duration_seconds"],
                     call.data["candidates"],

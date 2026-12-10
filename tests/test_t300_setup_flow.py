@@ -344,6 +344,7 @@ async def test_t300_diagnostics_are_separate_and_read_only(hass):
     assert diagnostic == {
         "profile": PROFILE_T300,
         "read_only": True,
+        "read_strategy": "standard",
         "last_update_success": True,
         "values": SAMPLE,
         "last_poll": {},

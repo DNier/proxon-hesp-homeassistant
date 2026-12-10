@@ -1,0 +1,108 @@
+# Reproducing the T300 ESPHome reference request plan
+
+This is an offline source-execution check. It does not open a gateway, run a
+Home Assistant service, flash an ESP32 or test a T300. The reference profile
+must remain disabled at the appliance until a separately agreed test.
+
+## Pinned inputs
+
+- [`steuerlexi/proxon-t300-esphome`](https://github.com/steuerlexi/proxon-t300-esphome/tree/074af63b6e975bf26c7a71a1c0127bb3b06e6e6d),
+  commit `074af63b6e975bf26c7a71a1c0127bb3b06e6e6d`.
+  The configuration Git blob is `cf8683bed0d0fae716f5bf466101a7963881da7b`.
+- [ESPHome 2026.5.0](https://github.com/esphome/esphome/tree/15c546b80957bcef701c89eeab4742cac091c765),
+  commit `15c546b80957bcef701c89eeab4742cac091c765`.
+  This is a fixed comparison version contemporary with the reference. Its
+  selection does not establish the author's actual firmware build.
+
+The reference README names ESPHome 2026.5+, while the YAML only specifies a
+2025.6.0 minimum. Neither pins an exact author build. The YAML comment says that
+`register_count: 1` produces single-register requests. The pinned runtime does
+not implement that interpretation: a sensor's word count and the merged read
+range's word count are separate quantities.
+
+## Executed result
+
+The host check executes the unmodified C++ constructors for sensor, binary
+sensor, number and switch items, `SensorItem::get_register_size()`, the original
+`SensorItemsComparator`, `create_register_ranges_()` and the controller's
+`update()` iteration. The Modbus read-function mapping is also extracted from
+the pinned source. All reference offsets, skip counts and response-size
+settings use their checked defaults.
+
+| Request order | Function | Zero-based start | Word count | Inclusive range |
+| --- | --- | --- | --- | --- |
+| 1 | FC03 | 0 | 4 | H0–H3 |
+| 2 | FC03 | 9 | 2 | H9–H10 |
+| 3 | FC03 | 25 | 1 | H25 |
+| 4 | FC04 | 11 | 6 | I11–I16 |
+| 5 | FC04 | 23 | 6 | I23–I28 |
+| 6 | FC04 | 38 | 1 | I38 |
+| 7 | FC04 | 59 | 2 | I59–I60 |
+
+All 22 configured Modbus items map to their original word in these seven ranges.
+The report checks each item's function, range start, byte offset and two-byte
+size. Holding and input registers remain different identities even when their
+numeric addresses match.
+
+Two additional executions test the relevant control branches using the same
+unmodified upstream implementation:
+
+- Setting `force_new_range=true` on all 22 items produces 22 one-word ranges.
+  The unmodified reference does not set that flag.
+- Two items interpreting the same input word share one request while retaining
+  two verified item bindings. The original comparator's pointer tie-break and
+  the runtime's same-word reuse branch remain active.
+
+The expected range list is checked **after** executing the upstream function;
+it is not substituted for that function or calculated by our runtime planner.
+Source and generated-host SHA-256 fingerprints, native stdout and every item
+binding are included in the resulting JSON.
+
+## Running the check
+
+Provide two external source checkouts and a C++17 host compiler, for example
+`clang++` or `g++`. The tool contains no network access or automatic dependency
+download. A checkout can be obtained separately:
+
+```sh
+git clone https://github.com/esphome/esphome.git external-esphome
+git -C external-esphome checkout --detach 15c546b80957bcef701c89eeab4742cac091c765
+git clone https://github.com/steuerlexi/proxon-t300-esphome.git external-t300
+git -C external-t300 checkout --detach 074af63b6e975bf26c7a71a1c0127bb3b06e6e6d
+uv run python tools/check_t300_esphome_reference.py \
+  --esphome-source external-esphome \
+  --reference-config external-t300/proxon-t300.yaml \
+  --compiler clang++ \
+  --output grouping-proof.json
+```
+
+The output must be a new file. Changed reference bytes or changed required
+ESPHome sources fail before compilation. The tool accepts `!secret` as a literal
+placeholder and never resolves it; YAML Python-object tags are not enabled.
+
+The helper extracts GPLv3 C++ only from the caller-supplied external ESPHome
+checkout into a temporary local translation unit. It does not bundle upstream
+C++ in this MIT project, publish the temporary executable or copy the reference
+YAML into the integration. Consult [ESPHome's license](https://github.com/esphome/esphome/blob/15c546b80957bcef701c89eeab4742cac091c765/LICENSE)
+when handling or distributing those external artifacts.
+
+## Proof boundary and timing
+
+The host substitutes empty platform bases, publication callbacks and request
+collection. It exercises range construction and ordered iteration, not the
+complete firmware, UART scheduler, serial transceiver, actual author build or a
+physical device response. A successful host result does not prove that our
+T300 firmware supports block reads.
+
+The reference uses 19200 baud, 8E1, unit 20 and a 30-second update interval. Its
+ESPHome 2026.5.0 Modbus schema defaults to 250 ms send wait and 100 ms turnaround;
+its controller defaults to no extra command throttle. Those settings are
+framework timing semantics. A TCP gateway round-trip timeout and a Python
+inter-request pause must be reported separately rather than described as
+identical electrical timing.
+
+The reference's retry, write and retained-state availability behavior are not
+part of this offline grouping proof. A bounded read-only appliance comparison
+must preserve the integration's durable write guard and user identities, issue
+no writes, keep additional diagnostic queries disabled and stop after the first
+communication failure instead of silently retrying the device.

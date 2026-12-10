@@ -93,10 +93,13 @@ class T300Acquisition:
         *,
         operation_lock: asyncio.Lock | None = None,
         unit_id: int = 20,
+        reference_read_only: bool = False,
     ) -> None:
         self.hass = hass
         self.recorder = T300EvidenceRecorder(
-            max_entries=100_000, max_bytes=64 * 1024**2
+            max_entries=100_000,
+            max_bytes=64 * 1024**2,
+            reference_read_only=reference_read_only,
         )
         self.candidates: tuple[str, ...] = ()
         self.results: dict[str, dict] = {}
@@ -129,6 +132,8 @@ class T300Acquisition:
             or len(candidates) != len(set(candidates))
         ):
             raise ValueError("invalid_t300_candidates")
+        if self.recorder.reference_read_only and candidates:
+            raise ValueError("reference_candidates_disabled")
         # A previous journal must be flushed before replacing its memory view.
         await self.flush()
         if self._journal_error:

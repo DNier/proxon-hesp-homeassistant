@@ -14,6 +14,9 @@ from array import array
 from bisect import bisect_right
 from datetime import UTC, datetime
 
+from .const import T300_READ_ESPHOME_REFERENCE
+from .t300_reference import REFERENCE_RANGES
+
 MAX_DURATION_SECONDS = 48 * 60 * 60
 MAX_ENTRIES = 100_000
 MAX_BYTES = 64 * 1024 * 1024
@@ -51,7 +54,16 @@ class T300EvidenceRecorder:
     No sampling or ring overwrite occurs. All methods belong to one owner/task.
     """
 
-    def __init__(self, *, max_entries=MAX_ENTRIES, max_bytes=MAX_BYTES):
+    def __init__(
+        self,
+        *,
+        max_entries=MAX_ENTRIES,
+        max_bytes=MAX_BYTES,
+        reference_read_only=False,
+    ):
+        if type(reference_read_only) is not bool:
+            raise ValueError("invalid_reference_read_only")
+        self.reference_read_only = reference_read_only
         self.max_entries = _integer(max_entries, 1, MAX_ENTRIES, "max_entries")
         self.max_bytes = _integer(max_bytes, 1, MAX_BYTES, "max_bytes")
         self._sequence = 0
@@ -132,7 +144,7 @@ class T300EvidenceRecorder:
         count=1,
         error=None,
     ):
-        """Record one FC03/04 single-register result; return whether retained.
+        """Record one permitted FC03/04 result; return whether retained.
 
         ``words`` is the backend's unchanged uint16 list or None for a failed
         read. ``error`` is a bounded stable code, never an exception message.
@@ -149,7 +161,12 @@ class T300EvidenceRecorder:
         try:
             _integer(function, 3, 4, "function")
             _integer(address, 0, 0xFFFF, "address")
-            _integer(count, 1, 1, "count")
+            _integer(count, 1, 6 if self.reference_read_only else 1, "count")
+            if (
+                self.reference_read_only
+                and (function, address, count) not in REFERENCE_RANGES
+            ):
+                raise ValueError("invalid_reference_request")
             _integer(poll_id, 0, MAX_INTEGER, "poll_id")
             start_ns = _integer(
                 request_start_monotonic_ns, 0, MAX_INTEGER, "request_start_monotonic_ns"
@@ -172,9 +189,10 @@ class T300EvidenceRecorder:
                     raise ValueError("missing_response_or_error")
             elif (
                 not isinstance(words, list)
-                or len(words) != 1
-                or type(words[0]) is not int
-                or not 0 <= words[0] <= 0xFFFF
+                or len(words) != count
+                or any(
+                    type(word) is not int or not 0 <= word <= 0xFFFF for word in words
+                )
             ):
                 raise ValueError("invalid_register_words")
             delta = end_utc - start_utc
@@ -237,6 +255,11 @@ class T300EvidenceRecorder:
             end = self._stop_ns if self._stop_ns is not None else time.monotonic_ns()
             elapsed_ns = max(0, min(end, self._deadline_ns) - self._start_ns)
         return {
+            **(
+                {"read_strategy": T300_READ_ESPHOME_REFERENCE}
+                if self.reference_read_only
+                else {}
+            ),
             "format_version": 1,
             "format": "raw_register_words",
             "validation": "backend_validated_response",

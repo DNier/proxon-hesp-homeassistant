@@ -5,13 +5,34 @@ from dataclasses import asdict
 from homeassistant.core import HomeAssistant
 
 from . import ProxonConfigEntry
-from .const import CONF_PROFILE, PROFILE_T300
+from .const import (
+    CONF_PROFILE,
+    CONF_T300_REFERENCE_STOPPED,
+    PROFILE_T300,
+    T300_READ_ESPHOME_REFERENCE,
+)
+from .t300_reference import read_strategy
 
 
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: ProxonConfigEntry
 ) -> dict:
     if entry.data.get(CONF_PROFILE) == PROFILE_T300:
+        try:
+            strategy_info = {"read_strategy": read_strategy(entry.options)}
+        except ValueError:
+            strategy_info = {
+                "read_strategy": None,
+                "read_strategy_error": "invalid_t300_read_strategy",
+            }
+        if (
+            strategy_info["read_strategy"] == T300_READ_ESPHOME_REFERENCE
+            or CONF_T300_REFERENCE_STOPPED in entry.options
+        ):
+            stopped = entry.options.get(CONF_T300_REFERENCE_STOPPED, False)
+            strategy_info["reference_stop_saved"] = (
+                stopped if type(stopped) is bool else None
+            )
         coordinator = getattr(entry, "runtime_data", None)
         if coordinator is None:
             return {
@@ -19,6 +40,7 @@ async def async_get_config_entry_diagnostics(
                 "runtime_available": False,
                 "entry_state": entry.state.value,
                 "read_only": None,
+                **strategy_info,
                 "last_update_success": None,
                 "read_diagnostics": None,
                 "diagnostic_limit": "first_refresh_cause_unavailable_without_runtime",
@@ -26,6 +48,7 @@ async def async_get_config_entry_diagnostics(
         result = {
             "profile": PROFILE_T300,
             "read_only": True,
+            **strategy_info,
             "last_update_success": coordinator.last_update_success,
             "values": coordinator.data,
             "last_poll": getattr(coordinator, "last_poll", {}),

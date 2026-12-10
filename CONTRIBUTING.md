@@ -9,9 +9,13 @@ welcome. Preserve the protocol boundary between the two profiles:
   switch share the existing calendar command.
 - **T300** is an explicitly selected, separate read-only Modbus profile. Setup
   validates known registers at the configured endpoint and unit ID; regular
-  polling uses the allowlisted FC03/FC04 single-register reads at a 30-second
-  interval. Use Home Assistant's shared Modbus connection lifecycle and serialized
-  requests. Do not add writes, network/address scans or HESP controls to this
+  standard polling uses the allowlisted FC03/FC04 single-register reads at a
+  30-second interval. The explicit ESPHome reference read strategy
+  instead uses seven pinned block ranges with a strict read-only owner and
+  stops on its first error. Keep its writes, extra candidate queries and
+  automatic reconnection disabled. Preserve the existing profile/device IDs
+  and durable history. Use serialized requests and an exclusive connection
+  lifecycle. Do not add writes, network/address scans or HESP controls to this
   profile. See [T300 setup and boundaries (German)](docs/T300.md).
 
 ## Development setup
