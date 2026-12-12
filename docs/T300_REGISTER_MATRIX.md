@@ -1,0 +1,91 @@
+# T300 · Messwerte und Einstellungen im Referenzprofil
+
+Für die T300 mit Software **0038** liest Home Assistant in jedem vollständigen
+Zyklus [sieben Blöcke mit 22 Registerwörtern](T300_ESPHOME_REFERENCE.md).
+Davon lassen sich ab **0.17.2b9** **19 Wörter als HA-Werte** auswerten. Drei bleiben als
+**Rohwerte** in der Diagnose, weil ihre Bedeutung oder Einheit noch offen ist.
+Die Softwareprüfung I81 erfolgt einmal beim Laden des Eintrags und zählt separat.
+Die Schreibfreigabe F17 (H39) gehört nicht zu den sieben Blöcken.
+
+**Das Referenzprofil liest ausschließlich.** Ob das Bedienteil auf Eingaben
+reagiert, lässt sich an den Modbus-Antworten allein nicht erkennen. Bitte die
+[Hinweise zum Bedienausfall](T300.md#zeitweiser-bedienausfall) beachten.
+
+## Die 22 Register
+
+Die Adressen beginnen bei null. **H** steht für Holding-Register (FC03),
+**I** für Eingangsregister (FC04). H25 und I25 sind verschiedene Werte.
+`w` bezeichnet das Rohwort vor einer Mittelung. Für einen **Schaltwert**
+bedeutet 0 »Aus« und 1 »Ein«. Relaiswerte geben die Meldung des Reglers
+wieder. Die elektrische Leistungsaufnahme lässt sich daraus allein nicht bestimmen.
+
+| Wort | Anzeige oder Funktion | Auswertung in HA | Beleg und Grenzen |
+| --- | --- | --- | --- |
+| H0 | Warmwasser-Solltemperatur | `w / 10` °C | Sollwert für den Speicher. Die Fühler I13 und I14 zeigen die gemessenen Temperaturen. |
+| H1 | BOOST | Schaltwert | Gespeicherte Auswahl. Das Heizstabrelais meldet I26. |
+| H2 | Betriebsfreigabe | Schaltwert | Weitere mögliche Betriebsarten sind ungeklärt. Andere Codes bleiben unverfügbar. |
+| H3 | D01 · Heizstab-Solltemperatur | `w / 10` °C | [Quellenformel][D01] und ein Displayvergleich stimmen bei 430 → 43,0 °C überein. Stellbereich und Schrittweite sind offen. |
+| H9 | D03 · Display-Standby | `w` min | Bei Rohwert 10 zeigt das Bedienteil ausdrücklich »10 min«. Das bestätigt [Minuten][D03m] für diese Software. [steuerlexi][D03s] verwendet Sekunden. |
+| H10 | D05 · PV-Vorrang | Schaltwert | [Registerzuordnung][D05] und [Schalter][PV]. Rohwert 0 stimmt mit »Aus« am Display überein. »Ein« ist am Referenzgerät noch nicht beobachtet. |
+| H25 | D04 · Legionellenfunktion | Schaltwert | [Aus → Ein → Aus am Gerät bestätigt](T300_WRITE_ACCEPTANCE.md). Die Auswahl sagt nichts über Start oder Abschluss eines Heizzyklus aus. |
+| I11 | T5 · Vor Verdampfer | `(w - 1000) / 10` °C | Temperatur vor dem Verdampfer. |
+| I12 | T6 · Verdampfer | `(w - 1000) / 10` °C | Temperatur am Verdampfer. |
+| I13 | T20 · Speicher unten | `(w - 1000) / 10` °C | Messpunkt im unteren Speicherbereich. |
+| I14 | T21 · Speicher Mitte | `(w - 1000) / 10` °C | Zweiter Messpunkt. Die beiden Fühler allein bestimmen keine verfügbare Warmwassermenge. |
+| I15 | T13 · Kompressor | `(w - 1000) / 10` °C | Temperatur am Kompressor. Das Relais meldet I24. |
+| I16 | T11 · Sauggas | `(w - 1000) / 10` °C | Sauggastemperatur. |
+| I23 | Ungeklärte Funktion | **Rohwert** | [Temperaturangabe][I23] unbestätigt. Eine Zustandskennung ist ebenfalls denkbar. Natürliche Wechsel mit den Relais vergleichen. |
+| I24 | R2 · Kompressor | Schaltwert | Gemeldeter Zustand des Kompressorrelais. |
+| I25 | R3 · Hilfspumpe | Schaltwert | Am Display steht »Solarp.«, [steuerlexi][I25] nennt eine Zusatzheizung. Für die tatsächliche Zuordnung fehlt ein eindeutiger Ein-Zustand. |
+| I26 | R4 · Heizstab | Schaltwert | Gemeldeter Zustand des Heizstabrelais, getrennt von H1 und H3. |
+| I27 | R5 · Lüfter | Schaltwert | Das Lüfterrelais meldet den Schaltzustand. Den Prozentwert liefert I38. |
+| I28 | R6 · Abtauung | Schaltwert | Momentaner Relaiszustand. Der Zähler S6 ist ein eigenes Feld. |
+| I38 | E14 · Lüfter | `w` % | Die Anzeige bestätigt 30 → 30 %. Die Angabe [U/min][I38] ist damit für dieses Gerät nicht belegt. |
+| I59 | Zähleranteil | **Rohwert** | Sekundenschritte bis zum Übertrag auf I60. |
+| I60 | Zählerüberträge | **Rohwert** | Jeder beobachtete Übertrag entspricht 7.200 Sekunden. Der Zweck des Zählers ist offen. |
+
+## Neue Anzeigen in Home Assistant
+
+Vier standardmäßig aktivierte Entitäten verwenden bereits gelesene Wörter.
+Sie werden nur im Referenzprofil angelegt und benötigen keine Zusatzabfragen.
+
+- **D01** (`heat_rod_target`) ist ein Diagnosesensor. Die Leseprüfung
+  akzeptiert 5 bis 80 °C. Daraus folgt kein zulässiger Stellbereich.
+- **D03** (`display_standby`) zeigt die eingestellte Wartezeit bis zum
+  Display-Standby. Als Plausibilitätsprüfung dienen die Rohwertgrenzen
+  1 bis 300 aus der Referenz. Die tatsächlich einstellbaren Grenzen sind offen.
+- **D04** (`legionella_configured`) zeigt als Binärsensor die gespeicherte
+  Auswahl an. Die Bedienung bleibt im Referenzprofil gesperrt.
+- **D05** (`pv_priority_configured`) zeigt die gespeicherte Auswahl.
+  Sie sagt nichts über eine angeschlossene PV-Anlage, eine aktuelle
+  Überschussanforderung oder den Zustand der Relais aus.
+
+Ein unvollständiger Lesezyklus macht die Werte bis zum nächsten vollständigen
+Zyklus unverfügbar. Ein ungültiger Einzelwert betrifft nur den jeweiligen
+Kanal. So wird etwa ein unbekannter D04-Code nicht als »Aus« angezeigt.
+
+## Warum die Zählerwerte offenbleiben
+
+Sieben beobachtete Überträge stützen die [Berechnung][Zeit]
+`(7200 × I60 + I59) / 3600` in Stunden. Der Zähler lief auch weiter,
+als der Regler bei 156 aufeinanderfolgenden Abfragen beide Relais R2 und R4 als ausgeschaltet
+meldete. Daher bleibt die Zuordnung zu den Betriebsstunden eines bestimmten
+Bauteils offen. Aus dem Zähler lässt sich kein Energieverbrauch ableiten.
+
+## Quellen
+
+Grundlage sind die [ESPHome-Konfiguration von steuerlexi][S] und die
+[Registerdefinitionen von zathras777][Z]. Ergänzende Quellen und weitere
+Registerkandidaten enthält das [technische Inventar](T300_REGISTER_INVENTORY.md).
+
+[S]: https://github.com/steuerlexi/proxon-t300-esphome/blob/074af63b6e975bf26c7a71a1c0127bb3b06e6e6d/proxon-t300.yaml
+[Z]: https://github.com/zathras777/t300/blob/d24b5c1aa241a7b3d5f0acadceb9023ab4309aa8/t300.py
+[D01]: https://github.com/steuerlexi/proxon-t300-esphome/blob/074af63b6e975bf26c7a71a1c0127bb3b06e6e6d/proxon-t300.yaml#L514-L530
+[D03s]: https://github.com/steuerlexi/proxon-t300-esphome/blob/074af63b6e975bf26c7a71a1c0127bb3b06e6e6d/proxon-t300.yaml#L497-L513
+[D03m]: https://github.com/zathras777/t300/blob/d24b5c1aa241a7b3d5f0acadceb9023ab4309aa8/t300.py#L135
+[D05]: https://github.com/zathras777/t300/blob/d24b5c1aa241a7b3d5f0acadceb9023ab4309aa8/t300.py#L16-L20
+[PV]: https://github.com/steuerlexi/proxon-t300-esphome/blob/074af63b6e975bf26c7a71a1c0127bb3b06e6e6d/proxon-t300.yaml#L445-L453
+[I23]: https://github.com/steuerlexi/proxon-t300-esphome/blob/074af63b6e975bf26c7a71a1c0127bb3b06e6e6d/proxon-t300.yaml#L251-L271
+[I25]: https://github.com/steuerlexi/proxon-t300-esphome/blob/074af63b6e975bf26c7a71a1c0127bb3b06e6e6d/proxon-t300.yaml#L358-L368
+[I38]: https://github.com/steuerlexi/proxon-t300-esphome/blob/074af63b6e975bf26c7a71a1c0127bb3b06e6e6d/proxon-t300.yaml#L272-L286
+[Zeit]: https://github.com/steuerlexi/proxon-t300-esphome/blob/074af63b6e975bf26c7a71a1c0127bb3b06e6e6d/proxon-t300.yaml#L287-L343

@@ -127,6 +127,14 @@ READ_PLAN = (
     (3, 39, "modbus_write_enabled", "flag"),
 )
 
+# Decode existing block contents only. These rows never schedule requests.
+_REFERENCE_FIELDS = READ_PLAN + (
+    (3, 3, "heat_rod_target", "target"),
+    (3, 9, "display_standby", "standby_minutes"),
+    (3, 10, "pv_priority_configured", "flag"),
+    (3, 25, "legionella_configured", "flag"),
+)
+
 
 def _single_word(words: list[int]) -> int:
     """Reject malformed transport responses instead of reporting stale success."""
@@ -155,6 +163,9 @@ def _value(word: int, interpretation: str) -> str | float | int | bool | None:
         return value if 5 <= value <= 80 else None
     if interpretation == "percent":
         return word if word <= 100 else None
+    if interpretation == "standby_minutes":
+        # Upstream raw bounds only. The 0038 panel shows minutes, not seconds.
+        return word if 1 <= word <= 300 else None
     return bool(word) if word in (0, 1) else None
 
 
@@ -969,13 +980,13 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             )
         self._ensure_reading_allowed()
         values = {"software": self._reference_software}
-        for function, address, key, interpretation in READ_PLAN:
+        for function, address, key, interpretation in _REFERENCE_FIELDS:
             if (function, address) in raw:
                 values[key] = _value(raw[function, address], interpretation)
         self._target_raw = (
             raw[3, 0] if values.get("target_temperature") is not None else None
         )
-        self.control_state["legionella_config"] = _value(raw[3, 25], "flag")
+        self.control_state["legionella_config"] = values["legionella_configured"]
         self._reference_raw = {
             f"{function}:{address}": word for (function, address), word in raw.items()
         }

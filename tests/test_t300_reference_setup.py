@@ -73,6 +73,7 @@ async def reference_state(hass, monkeypatch):
         (4, 59): 100,
         (4, 60): 20,
     }
+    state.words = words
 
     class ReferencePort:
         def __init__(self, config, *, reference_read_only=False):
@@ -237,12 +238,83 @@ async def test_reference_setup_ignores_saved_write_optins_and_owns_only_reader(
     reference_state.prepare.assert_not_called()
     reference_state.load_guard.assert_awaited_once_with(hass, entry)
     entities = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
-    assert len(entities) == 17
+    assert len(entities) == 21
     assert {item.domain for item in entities} == {"sensor", "binary_sensor"}
     assert len({item.device_id for item in entities}) == 1
     assert (
         len(dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)) == 1
     )
+
+
+async def test_reference_readings_are_independent_and_follow_complete_polls(
+    hass, reference_state
+):
+    entry = reference_state.entry()
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    runtime = entry.runtime_data
+    registry = er.async_get(hass)
+    sensor = registry.async_get_entity_id(
+        "sensor", DOMAIN, f"{entry.unique_id}_heat_rod_target"
+    )
+    flag = registry.async_get_entity_id(
+        "binary_sensor", DOMAIN, f"{entry.unique_id}_legionella_configured"
+    )
+    standby = registry.async_get_entity_id(
+        "sensor", DOMAIN, f"{entry.unique_id}_display_standby"
+    )
+    pv = registry.async_get_entity_id(
+        "binary_sensor", DOMAIN, f"{entry.unique_id}_pv_priority_configured"
+    )
+    assert sensor and flag and standby and pv
+    assert hass.states.get(standby).attributes["unit_of_measurement"] == "min"
+    assert hass.states.get(standby).state == "10"
+    assert hass.states.get(pv).state == "off"
+    assert registry.async_get(sensor).entity_category == "diagnostic"
+    assert hass.states.get(sensor).attributes["unit_of_measurement"] == "°C"
+    assert runtime.commands is None
+    assert runtime.unit.calls == [(4, 81, 1), *REFERENCE_RANGES]
+
+    def states():
+        return hass.states.get(sensor).state, hass.states.get(flag).state
+
+    assert states() == ("43.0", "off")
+    for d01, d04, expected in (
+        (430, 1, ("43.0", "on")),
+        (0xFFFF, 1, ("unavailable", "on")),
+        (430, 0xFFFE, ("43.0", "unavailable")),
+        (49, 2, ("unavailable", "unavailable")),
+        (801, 0, ("unavailable", "off")),
+        (435, 0, ("43.5", "off")),
+    ):
+        reference_state.words.update({(3, 3): d01, (3, 25): d04})
+        runtime.unit.calls.clear()
+        await runtime.async_refresh()
+        assert runtime.unit.calls == list(REFERENCE_RANGES)
+        assert runtime.data["target_temperature"] == 49.5
+        assert states() == expected
+
+    for d03, d05, expected in (
+        (0, 1, ("unavailable", "on")),
+        (10, 2, ("10", "unavailable")),
+        (301, 0xFFFF, ("unavailable", "unavailable")),
+        (0xFFFE, 0, ("unavailable", "off")),
+        (1, 1, ("1", "on")),
+        (300, 0, ("300", "off")),
+    ):
+        reference_state.words.update({(3, 9): d03, (3, 10): d05})
+        runtime.unit.calls.clear()
+        await runtime.async_refresh()
+        assert runtime.unit.calls == list(REFERENCE_RANGES)
+        assert (hass.states.get(standby).state, hass.states.get(pv).state) == expected
+        assert states() == ("43.5", "off")
+
+    # A transport failure invalidates the whole snapshot, including D01/D04.
+    reference_state.fail_read = True
+    await runtime.async_refresh()
+    assert states() == ("unavailable", "unavailable")
+    assert hass.states.get(standby).state == "unavailable"
+    assert hass.states.get(pv).state == "unavailable"
 
 
 @pytest.mark.parametrize("failure", ["start", "read", "read_and_close"])
@@ -527,7 +599,15 @@ async def test_strategy_roundtrip_keeps_entities_device_and_user_metadata(
         await hass.async_block_till_done()
         assert entry.state is ConfigEntryState.LOADED
         assert entry.runtime_data.reference_read_only
-        assert metadata() == before
+        reference = metadata()
+        assert before.items() <= reference.items()
+        extra = reference.keys() - before.keys()
+        assert extra == {
+            f"{entry.unique_id}_heat_rod_target",
+            f"{entry.unique_id}_display_standby",
+            f"{entry.unique_id}_pv_priority_configured",
+            f"{entry.unique_id}_legionella_configured",
+        }
         hass.config_entries.async_update_entry(
             entry,
             options={**entry.options, CONF_T300_READ_STRATEGY: T300_READ_STANDARD},
@@ -535,7 +615,27 @@ async def test_strategy_roundtrip_keeps_entities_device_and_user_metadata(
         await hass.async_block_till_done()
         assert entry.state is ConfigEntryState.LOADED
         assert not entry.runtime_data.reference_read_only
-        assert metadata() == before
+        assert metadata() == reference
+        for unique_id in extra:
+            entity_id = reference[unique_id][1]
+            state = hass.states.get(entity_id)
+            assert state is None or state.state == "unavailable"
+        reference_state.words.update({(3, 9): 12, (3, 25): 1})
+        hass.config_entries.async_update_entry(
+            entry,
+            options={
+                **entry.options,
+                CONF_T300_READ_STRATEGY: T300_READ_ESPHOME_REFERENCE,
+            },
+        )
+        await hass.async_block_till_done()
+        assert entry.state is ConfigEntryState.LOADED
+        assert entry.runtime_data.reference_read_only
+        assert metadata() == reference
+        standby_id = reference[f"{entry.unique_id}_display_standby"][1]
+        d04_id = reference[f"{entry.unique_id}_legionella_configured"][1]
+        assert hass.states.get(standby_id).state == "12"
+        assert hass.states.get(d04_id).state == "on"
         assert (
             entry.entry_id == original_entry_id
             and entry.unique_id == original_unique_id

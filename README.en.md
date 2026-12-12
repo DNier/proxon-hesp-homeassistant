@@ -9,8 +9,12 @@ This is an independent community project. [Deutsche Hauptdokumentation](README.m
 
 Version 0.17.0 also supports a separately connected **PROXON T300** with software
 identifier `0038` as its own configuration entry and device. This explicitly
-selected profile polls read-only Modbus registers every 30 seconds. See the
-[T300 setup guide (German)](docs/T300.md).
+selected profile polls Modbus registers every 30 seconds.
+
+> On one installation the **T300 control panel stopped responding twice**
+> during Modbus polling. The cause remains
+> unresolved. Before setup, read the
+> [observations and when to stop polling (German)](docs/T300.md#zeitweiser-bedienausfall).
 
 ![PROXON airflow card showing four colour-coded air paths, temperatures and fan speeds](docs/images/proxon-airflow-card.png#gh-dark-mode-only)
 ![PROXON airflow card showing four colour-coded air paths, temperatures and fan speeds](docs/images/proxon-airflow-card-light.png#gh-light-mode-only)
@@ -75,9 +79,12 @@ For the HESP profile:
   correct the clock immediately when fresh device time shows a difference.
   An enabled switch checks again on daylight saving transitions.
 
-The separate T300 profile creates **17 entities: 9 enabled and 8 diagnostic
-entities disabled by default**. It reports temperatures, relay states and selected
-settings using FC03/FC04 reads. Since 0.17.2b3, an explicit, disabled-by-default
+The standard T300 profile creates **17 entities** with nine enabled and eight
+diagnostic entities disabled by default. From 0.17.2b9 the read-only reference
+profile also shows the electric heater setpoint (D01), display standby delay
+(D03), Legionella setting (D04) and PV priority (D05) from existing reads.
+[Register details (German)](docs/T300_REGISTER_MATRIX.md).
+Since 0.17.2b3, the standard profile's explicit, disabled-by-default
 D04 option adds a switch for the configured Legionella function. Version
 0.17.2b4 adds a separate, also disabled-by-default qualification action for
 the H201 minute word only. This does not qualify full DateTime/calendar controls

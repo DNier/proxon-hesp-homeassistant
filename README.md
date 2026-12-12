@@ -10,7 +10,10 @@ Das Projekt wird unabhängig von Zimmermann entwickelt. [English overview](https
 Ab Version 0.17.0 kann eine separat angeschlossene **PROXON T300** mit
 Softwarekennung `0038` als eigenes Gerät eingerichtet werden. Das ausdrücklich
 gewählte T300-Profil liest Modbus-Register im 30-Sekunden-Intervall.
-[T300 einrichten und Grenzen der Erkennung](docs/T300.md).
+
+> Bei den bisherigen Modbus-Abfragen war die **T300 an einer Referenzanlage
+> zweimal vorübergehend auch am Gerät nicht bedienbar**. Die Ursache ist offen.
+> Vor dem Einrichten die [Hinweise zum Bedienausfall](docs/T300.md#zeitweiser-bedienausfall) lesen.
 
 ![PROXON-Luftstromkarte mit vier farbigen Luftwegen, Temperaturen und Lüfterdrehzahlen](docs/images/proxon-airflow-card.png#gh-dark-mode-only)
 ![PROXON-Luftstromkarte mit vier farbigen Luftwegen, Temperaturen und Lüfterdrehzahlen](docs/images/proxon-airflow-card-light.png#gh-light-mode-only)
@@ -59,11 +62,14 @@ Für das HESP-Profil:
   Sommer- und Winterzeit. Beim Einschalten kann der Schalter die Gerätezeit
   sofort korrigieren.
 
-Das separate T300-Profil legt **17 Entitäten** an: **9 sind aktiviert**,
-**8 weitere Diagnosen sind standardmäßig deaktiviert**. Es zeigt Temperaturen,
-gemeldete Relaiszustände und ausgewählte Einstellungen. Die Einrichtung prüft
-das ausgewählte Profil am angegebenen Gateway und legt die Entitäten an;
-eine Netzwerksuche findet nicht statt. Seit 0.17.2b3 ergänzt eine ausdrückliche,
+Das T300-Standardprofil umfasst **17 Entitäten**. Neun sind aktiviert,
+acht Diagnosen standardmäßig deaktiviert. Das rein lesende Referenzprofil
+ergänzt ab 0.17.2b9 die Heizstab-Solltemperatur (D01), die Zeit bis zum
+Display-Standby (D03) und die Einstellungen für Legionellenfunktion (D04)
+und PV-Vorrang (D05) aus den vorhandenen Abfragen.
+[Alle 22 Register und ihre Bedeutung](docs/T300_REGISTER_MATRIX.md).
+Die Einrichtung prüft das ausgewählte Profil am angegebenen Gateway.
+Seit 0.17.2b3 ergänzt im Standardprofil eine ausdrückliche,
 standardmäßig ausgeschaltete D04-Option einen Schalter für die gespeicherte
 Legionellenfunktion. 0.17.2b4 ergänzt eine davon getrennte, ebenfalls zunächst
 ausgeschaltete Qualifikationsaktion ausschließlich für das Minutenwort H201.
