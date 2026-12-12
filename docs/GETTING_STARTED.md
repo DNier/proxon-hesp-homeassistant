@@ -16,7 +16,9 @@ Wiederverbindung und Diagnoseaufnahmen warten auf vorhandene HESP-Telegramme.
 Eine separat angeschlossene **T300 mit Softwarekennung `0038`** kann als
 weiterer Integrationseintrag mit eigenem Gerät hinzukommen. Das ausdrücklich
 gewählte T300-Profil liest Modbus-Register im 30-Sekunden-Intervall.
-[T300 einrichten](T300.md)
+An einer Referenzanlage war die T300 während des Abfragebetriebs zweimal
+vorübergehend auch am Gerät nicht bedienbar. Vor der Einrichtung die
+[Hinweise zum Bedienausfall](T300.md#zeitweiser-bedienausfall) lesen.
 
 ## Versionsstand
 
@@ -109,9 +111,10 @@ Marketplace ist seit Home Assistant 2026.11 der eingebaute Nachfolger von HACS.
 
 Beim HESP-Profil wartet der Verbindungstest bis zu 20 Sekunden auf gültige,
 unterstützte Telegramme. T300 prüft durch gezielte Leseabfragen Softwarekennung
-und beide Tanktemperaturregister; anschließend werden **17 Entitäten** angelegt,
-davon **9 aktiviert und 8 Diagnosen standardmäßig deaktiviert**. T300 stellt
-keine Schreibaktionen oder Stellglieder bereit.
+und beide Tanktemperaturregister. Im Standardprofil sind von 17 Entitäten
+neun aktiviert und acht Diagnosen standardmäßig deaktiviert. Die Bedienung
+ist standardmäßig gesperrt. Das rein lesende Referenzprofil ergänzt ab
+0.17.2b9 vier [Anzeigen für D01, D03, D04 und D05](T300_REGISTER_MATRIX.md).
 
 Bei manueller Installation den Ordner `custom_components/proxon_hesp`
 aus dem Release in den Ordner `custom_components` der HA-Konfiguration kopieren.

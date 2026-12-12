@@ -324,6 +324,12 @@
       "t300_tank_middle": {
         "name": "Tanktemperatur Mitte"
       },
+      "t300_display_standby": {
+        "name": "Zeit bis Display-Standby (D03)"
+      },
+      "t300_heat_rod_target": {
+        "name": "Heizstab-Solltemperatur (D01)"
+      },
       "t300_target_temperature": {
         "name": "Warmwassersollwert"
       },
@@ -425,6 +431,12 @@
       },
       "t300_operation_enabled": {
         "name": "Betriebsfreigabe"
+      },
+      "t300_pv_priority_configured": {
+        "name": "PV-Vorrang eingestellt (D05)"
+      },
+      "t300_legionella_configured": {
+        "name": "Legionellenfunktion eingestellt (D04)"
       },
       "t300_boost_configured": {
         "name": "BOOST eingestellt"
