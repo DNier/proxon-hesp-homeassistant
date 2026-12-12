@@ -6,6 +6,11 @@ from additional source candidates and screen labels without an established
 register. It is a research reference, not an extension of the production poll
 or a list of supported controls. [User setup guide](T300.md)
 
+The [reference profile matrix (German)](T300_REGISTER_MATRIX.md) documents the
+22 words in the seven-block plan. Version 0.17.2b9 exposes four additional
+settings from those blocks. The original 17 single-register requests are
+unchanged in the standard profile.
+
 Addresses in the direct-access tables below are **decimal, zero-based addresses
 in the direct T300 Modbus namespace**. `FC03` reads holding registers; `FC04` reads input registers.
 The address alone is insufficient: FC03/25 and FC04/25 are different fields.
@@ -36,6 +41,7 @@ The short references in each row resolve to pinned source revisions:
 | Status | Meaning |
 | --- | --- |
 | `current17` | Implemented by the released read plan. This does not certify every screen label, physical actuator, or firmware variant. |
+| `reference` | Exposed as a read-only setting in the seven-block profile for software 0038. See the device observations and limits below. |
 | `foreign` | A pinned direct-access source provides a candidate; it is outside the released read plan and still needs device-specific validation. |
 | `unmapped` | A screen/menu field is included in the inventory, but no direct register assignment is established by the reviewed sources. A label alone is not an address. |
 | `conflict` | Sources disagree on meaning, scaling, units or namespace, or reuse one address for different labels. Preserve raw words until resolved. |
@@ -85,7 +91,7 @@ complete successful poll. [I]
 | T6, Verdampfer | `temp_evaporator` / diag/off | 04 / 12 | `(w - 1000) / 10` °C | `current17` [I] [Z] [S] | Same-device system-information comparison. |
 | T13, Kompressor | `temp_compressor` / diag/off | 04 / 15 | `(w - 1000) / 10` °C | `current17` [I] [Z] [S] | Compare sensor label; temperature is not compressor runtime or power. |
 | T11, Sauggas | `temp_suction` / diag/off | 04 / 16 | `(w - 1000) / 10` °C | `current17` [I] [Z] [S] | Same-device system-information comparison. |
-| E14, Lüfterwert | `fan_percent` / diag/off | 04 / 38 | `w` %, range 0–100 | `current17`; unit conflict [I] [Z] [S] | Confirm the displayed unit. ESPHome labels this address rpm; percentage is the current profile interpretation, not independently measured rpm. |
+| E14, Lüfterwert | `fan_percent` / diag/off | 04 / 38 | `w` %, range 0–100 | `current17` [I] [Z] [S] | The panel showed 30% at raw 30. ESPHome uses rpm. No independent rpm measurement is available. |
 | Software | `software` / diag/off | 04 / 81 | Decimal four-digit identifier `0038` | `current17` [I] [Z] | Match the device software screen; this is not a unique hardware ID. |
 | R2, Kompressor | `compressor_relay` / on | 04 / 24 | Reported relay, `0/1` | `current17` [I] [Z] [S] | Compare both reported states; electrical operation needs its own measurement. |
 | R3, Extra / Solarpumpe | `auxiliary_pump_relay` / diag/off | 04 / 25 | Reported auxiliary relay, `0/1` | `current17`; role conflict [I] [Z] [S] [M] | Identify installed R3 role; sources also call it supplementary heating. |
@@ -137,18 +143,19 @@ this does not establish direct addresses or word order for S2–S6. [O]
 
 ## D settings and PV configuration
 
-These are read candidates, not writable entities. The configured D04 flag is
+This table describes reads. The [D04 control](T300_WRITE_ACCEPTANCE.md)
+requires a separate setup. The configured D04 flag is
 distinct from an active cycle, successful completion or any hygiene conclusion.
 PV permissions, voltage thresholds and reported relay outputs are separate
 quantities. [Z] [S] [M]
 
 | Menu label | FC / address | Candidate interpretation / unit | Status / source | Required next evidence |
 | --- | --- | --- | --- | --- |
-| D01, Temperatur E-Heizstab | 03 / 3 | `w / 10` °C, heater target | `foreign` [Z] [S] | Compare D01, separate from menu B; validate displayed step/range before any control design. |
+| D01, Temperatur E-Heizstab | 03 / 3 | `w / 10` °C, heater target | `reference` [Z] [S] | Raw 430 matched 43.0 °C. Step and writable bounds remain unknown. |
 | D02, Sprache | 03 / 6 | Enumerated language; 0/1 candidates | `foreign` [Z] [SR] | Compare the selected language; reject unknown codes. |
-| D03, Display Standby | 03 / 9 | Raw duration; minutes versus seconds conflict | `conflict` [Z] [ZR] [S] [M] | Compare displayed unit and one natural standby interval; source labels disagree, so no conversion is established. |
-| D04, Legionellenfunktion | 03 / 25 | Configured flag, candidate `0/1` | `foreign` [Z] [S] | Read with the D04 menu visible; validate stored selection separately from schedule, temperature and cycle outcome. |
-| D05, PV-Vorrang | 03 / 10 | Configured PV permission, candidate `0/1` | `foreign` [Z] [S] | Compare D05; distinguish from PV availability, F22 mode and active outputs. |
+| D03, Display Standby | 03 / 9 | Configured minutes | `reference` [Z] [ZR] [S] [M] | Panel showed 10 min at raw 10, resolving the seconds/minutes conflict for this device. |
+| D04, Legionellenfunktion | 03 / 25 | Configured flag, `0/1` | `reference` [Z] [S] | Both selections matched the display. Cycle timing and outcome remain separate questions. |
+| D05, PV-Vorrang | 03 / 10 | Configured PV priority, `0/1` | `reference` [Z] [S] | Raw 0 matched Off. On is source-based only. This flag cannot establish actual PV availability or active outputs. |
 | D06, Zeit/Datum | 03 / 200–206, individually | Candidate clock fields below | `foreign` [Z] | Compare every field and the format; no clock writes or DST mapping follow from this source. |
 | D07, E-Heiz AN Frischluft-Grenze | 03 / 11 | Conflicting candidates: `w - 100` °C versus `(w - 100) / 10` °C | `conflict` [Z] [ZR] [SR] [M] | Compare the raw word with the exact displayed signed threshold and unit. |
 | D08, E-Heiz Keine Wärmepumpe | 03 / 12 | Configured heater-only selection, candidate `0/1` | `foreign` [Z] [SR] [M] | Compare D08; configured permission is not a relay-output measurement. |
@@ -252,10 +259,10 @@ retries after an exception, malformed response or timeout.
    A/C and R2–R6 cache values with their specific screen labels. Record raw words,
    receive boundaries, selected FC/address, unit, freshness and display precision
    in private evidence; a device clock is not the observation time base.
-2. **Resolve D04 configuration.** A finite FC03/25 read with the D04 menu provides
-   the configuration comparison. If the remaining D menus are actually present,
-   the source-backed additional addresses are FC03/3, 6, 9, 10, 11 and 12.
-   D03 and D07 retain both competing unit/scale hypotheses until compared.
+2. **Reuse D01 and D03–D05 from the reference cache.** Compare future
+   observations with the [existing evidence](T300_REGISTER_MATRIX.md).
+   Other candidate addresses include FC03/6, 11 and 12. D07 still has
+   competing scale hypotheses.
 3. **Resolve D06 before designing clock control.** Read FC03/200 through 206
    individually, without writes. Compare all seven fields and, where useful,
    a second finite snapshot around a normal minute change. Leave automatic

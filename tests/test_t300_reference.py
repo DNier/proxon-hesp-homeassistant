@@ -145,10 +145,15 @@ async def test_exact_pinned_ranges_firmware_once_and_existing_decode(reference):
     assert owner.data["tank_bottom"] == 44.0
     assert owner.data["tank_middle"] == 46.0
     assert owner.data["target_temperature"] == 49.5
+    assert owner.data["heat_rod_target"] == 43.0
+    assert owner.data["legionella_configured"] is False
     assert owner.data["fan_percent"] == 37
     assert owner.data["auxiliary_pump_relay"] is False
     assert "modbus_write_enabled" not in owner.data
     assert "heater_temperature" not in owner.data
+    assert owner.data["display_standby"] == 10
+    assert owner.data["pv_priority_configured"] is False
+    assert len(owner.data) == 20  # 19 interpreted words plus firmware
     await owner.async_refresh()
     assert unit.calls == [(4, 81, 1), *EXPECTED, *EXPECTED]
     diag = owner.read_diagnostics["reference"]

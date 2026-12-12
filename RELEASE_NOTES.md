@@ -3,6 +3,26 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.17.2b9 – Vier weitere Einstellungen im T300-Referenzprofil
+
+**Wichtiger Hinweis zur T300:** An einer Referenzanlage mit Software `0038`
+reagierte das Bedienteil während der Modbus-Abfragen mit `0.17.2b4` zweimal
+vorübergehend nicht mehr. Die Ursache ist offen. Bleibt auch ein kurzer Druck
+auf ESC ohne Wirkung, den T300-Eintrag in Home Assistant deaktivieren und die
+Beobachtung festhalten. Die neue Version ändert den Abfrageplan nicht.
+
+- Das rein lesende Referenzprofil zeigt vier zusätzliche, standardmäßig
+  aktivierte Entitäten auf dem vorhandenen Gerät. **D01** ist der Sollwert
+  des Heizstabs. Der Warmwassersollwert bleibt separat sichtbar.
+- **D03** zeigt die Zeit bis zum Display-Standby in Minuten.
+- **D04** zeigt die gespeicherte Auswahl der Legionellenfunktion. Ein »Ein«
+  gibt keine Auskunft darüber, ob ein Heizzyklus läuft oder abgeschlossen ist.
+- **D05** zeigt die Einstellung für PV-Vorrang. Eine aktive PV-Anforderung
+  lässt sich daraus nicht ablesen.
+- Alle vier Anzeigen verwenden bereits empfangene Wörter aus den sieben Blöcken.
+  Es gibt keine zusätzlichen Anfragen oder neuen Schreibrechte. Das
+  Standardprofil und bestehende Entitätskennungen bleiben unverändert.
+
 ## 0.17.2b8 – T300-Lesen abseits der vollen Minute, robustere Stoppregel
 
 - T300-Leseanfragen beginnen nicht mehr zwischen Sekunde 57 und Sekunde 3 einer

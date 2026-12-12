@@ -13,7 +13,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import PERCENTAGE, UnitOfTemperature
+from homeassistant.const import PERCENTAGE, UnitOfTemperature, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import DeviceInfo, EntityCategory, EntityDescription
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -22,7 +22,8 @@ from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
 )
 
-from .const import DOMAIN
+from .const import DOMAIN, T300_READ_ESPHOME_REFERENCE
+from .t300_reference import read_strategy
 
 type T300ConfigEntry = ConfigEntry[DataUpdateCoordinator[dict[str, Any]]]
 
@@ -105,13 +106,50 @@ BINARY_SENSOR_DESCRIPTIONS = (
 )
 
 
+REFERENCE_SENSOR_DESCRIPTIONS = (
+    SensorEntityDescription(
+        key="heat_rod_target",
+        translation_key="t300_heat_rod_target",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        suggested_display_precision=1,
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    SensorEntityDescription(
+        key="display_standby",
+        translation_key="t300_display_standby",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.MINUTES,
+        suggested_display_precision=0,
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+)
+
+REFERENCE_BINARY_SENSOR_DESCRIPTIONS = (
+    BinarySensorEntityDescription(
+        key="legionella_configured",
+        translation_key="t300_legionella_configured",
+        icon="mdi:water-thermometer",
+    ),
+    BinarySensorEntityDescription(
+        key="pv_priority_configured",
+        translation_key="t300_pv_priority_configured",
+        icon="mdi:solar-power",
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+)
+
+
 async def async_setup_t300_sensors(
     hass: HomeAssistant,
     entry: T300ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Expose the T300 sensor allowlist without HESP entities or room children."""
-    async_add_entities(T300Sensor(entry, item) for item in SENSOR_DESCRIPTIONS)
+    descriptions = SENSOR_DESCRIPTIONS
+    if read_strategy(entry.options) == T300_READ_ESPHOME_REFERENCE:
+        descriptions = (*descriptions, *REFERENCE_SENSOR_DESCRIPTIONS)
+    async_add_entities(T300Sensor(entry, item) for item in descriptions)
 
 
 async def async_setup_t300_binary_sensors(
@@ -120,9 +158,10 @@ async def async_setup_t300_binary_sensors(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Expose reported T300 relay and configuration states without controls."""
-    async_add_entities(
-        T300BinarySensor(entry, item) for item in BINARY_SENSOR_DESCRIPTIONS
-    )
+    descriptions = BINARY_SENSOR_DESCRIPTIONS
+    if read_strategy(entry.options) == T300_READ_ESPHOME_REFERENCE:
+        descriptions = (*descriptions, *REFERENCE_BINARY_SENSOR_DESCRIPTIONS)
+    async_add_entities(T300BinarySensor(entry, item) for item in descriptions)
 
 
 class T300Entity(CoordinatorEntity[DataUpdateCoordinator[dict[str, Any]]]):
