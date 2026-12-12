@@ -3,7 +3,7 @@
 Für die T300 mit Software **0038** liest Home Assistant in jedem vollständigen
 Zyklus [sieben Blöcke mit 22 Registerwörtern](T300_ESPHOME_REFERENCE.md).
 Davon lassen sich ab **0.17.2b9** **19 Wörter als HA-Werte** auswerten. Drei bleiben als
-**Rohwerte** in der Diagnose, weil ihre Bedeutung oder Einheit noch offen ist.
+in der Diagnose, weil ihre Bedeutung oder Einheit noch offen ist.
 Die Softwareprüfung I81 erfolgt einmal beim Laden des Eintrags und zählt separat.
 Die Schreibfreigabe F17 (H39) gehört nicht zu den sieben Blöcken.
 
@@ -34,7 +34,7 @@ wieder. Die elektrische Leistungsaufnahme lässt sich daraus allein nicht bestim
 | I14 | T21 · Speicher Mitte | `(w - 1000) / 10` °C | Zweiter Messpunkt. Die beiden Fühler allein bestimmen keine verfügbare Warmwassermenge. |
 | I15 | T13 · Kompressor | `(w - 1000) / 10` °C | Temperatur am Kompressor. Das Relais meldet I24. |
 | I16 | T11 · Sauggas | `(w - 1000) / 10` °C | Sauggastemperatur. |
-| I23 | Ungeklärte Funktion | **Rohwert** | [Temperaturangabe][I23] unbestätigt. Eine Zustandskennung ist ebenfalls denkbar. Natürliche Wechsel mit den Relais vergleichen. |
+| I23 | Ungeklärte Funktion | **Rohwert** | Die [Temperaturangabe][I23] ist unbestätigt. Beim beobachteten Anlauf wechselte I23 von 2 auf 4. In vier aufeinanderfolgenden Antworten war R2 dabei noch aus. Als R2 einschaltete, blieb I23 auf 4. Die genaue Bedeutung ist offen. |
 | I24 | R2 · Kompressor | Schaltwert | Gemeldeter Zustand des Kompressorrelais. |
 | I25 | R3 · Hilfspumpe | Schaltwert | Am Display steht »Solarp.«, [steuerlexi][I25] nennt eine Zusatzheizung. Für die tatsächliche Zuordnung fehlt ein eindeutiger Ein-Zustand. |
 | I26 | R4 · Heizstab | Schaltwert | Gemeldeter Zustand des Heizstabrelais, getrennt von H1 und H3. |
@@ -64,13 +64,33 @@ Ein unvollständiger Lesezyklus macht die Werte bis zum nächsten vollständigen
 Zyklus unverfügbar. Ein ungültiger Einzelwert betrifft nur den jeweiligen
 Kanal. So wird etwa ein unbekannter D04-Code nicht als »Aus« angezeigt.
 
-## Warum die Zählerwerte offenbleiben
+## Was der Zähler in der Diagnose aussagt
 
-Sieben beobachtete Überträge stützen die [Berechnung][Zeit]
-`(7200 × I60 + I59) / 3600` in Stunden. Der Zähler lief auch weiter,
+In der heruntergeladenen HA-Diagnose steht unter `read_diagnostics.reference`
+der Wert `counter_59_60_seconds`. Er enthält `7200 × I60 + I59` in ganzen
+Sekunden. Beide Wörter stammen aus demselben Block des aktuellen Zyklus.
+Während einer Abfrage, nach einem Fehler oder Stopp sowie bei ungültigen
+Wörtern steht dort `null`. Der letzte vollständige Rohdatensatz bleibt zur
+Fehlersuche erhalten.
+
+Sieben historische und zwei weitere Überträge im Referenzprofil stützen
+die [Berechnung][Zeit]. Beim Wechsel von I59 = 7199 auf 30 erhöhte sich
+I60 um eins. Das ergab 31 Schritte in rund 31,2 Sekunden. Die
+[Stundenformel von Olf][OlfZeit] liefert vor der Rundung denselben Wert,
+wenn man die Sekunden durch 3600 teilt. Der Zähler lief auch weiter,
 als der Regler bei 156 aufeinanderfolgenden Abfragen beide Relais R2 und R4 als ausgeschaltet
 meldete. Daher bleibt die Zuordnung zu den Betriebsstunden eines bestimmten
-Bauteils offen. Aus dem Zähler lässt sich kein Energieverbrauch ableiten.
+Bauteils offen. Bei einem Vergleich mit der Systeminfo stimmte der berechnete
+Stundenwert mit keinem der fünf angezeigten Zähler S2 bis S6 überein.
+Aus dem Zähler lässt sich kein Energieverbrauch ableiten.
+
+[Olf][OlfPaare] ordnet im Warmwassermodul das Paar 59/60 der Zeit seit
+der letzten Legionellenaufheizung zu. Ein Rücksetzen nach einem abgeschlossenen
+Heizzyklus wurde am direkt angeschlossenen Gerät bisher nicht beobachtet.
+Das Umschalten von D04 allein belegt keinen solchen Zyklus. Die Paare 47/48
+für den Kompressor und 51/52 für den Heizstab stehen ebenfalls in dieser
+Quelle. Beide liegen außerhalb der sieben Blöcke. Die Einzelablesung von
+I48 genügt zur Zuordnung der Displayzähler S2 und S4 nicht.
 
 ## Quellen
 
@@ -89,3 +109,5 @@ Registerkandidaten enthält das [technische Inventar](T300_REGISTER_INVENTORY.md
 [I25]: https://github.com/steuerlexi/proxon-t300-esphome/blob/074af63b6e975bf26c7a71a1c0127bb3b06e6e6d/proxon-t300.yaml#L358-L368
 [I38]: https://github.com/steuerlexi/proxon-t300-esphome/blob/074af63b6e975bf26c7a71a1c0127bb3b06e6e6d/proxon-t300.yaml#L272-L286
 [Zeit]: https://github.com/steuerlexi/proxon-t300-esphome/blob/074af63b6e975bf26c7a71a1c0127bb3b06e6e6d/proxon-t300.yaml#L287-L343
+[OlfPaare]: https://github.com/Olf1337/ha-proxon-control/blob/85d1f79938577296fefaf5e3ea3bee56561e1b8e/custom_components/proxon_control/registers.py#L221-L227
+[OlfZeit]: https://github.com/Olf1337/ha-proxon-control/blob/85d1f79938577296fefaf5e3ea3bee56561e1b8e/custom_components/proxon_control/registers.py#L425-L427

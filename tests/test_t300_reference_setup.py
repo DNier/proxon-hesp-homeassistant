@@ -56,6 +56,7 @@ async def reference_state(hass, monkeypatch):
         ports=[],
         fail_start=False,
         fail_read=False,
+        fail_at=None,
         fail_close=False,
         start_entered=asyncio.Event(),
         start_release=asyncio.Event(),
@@ -103,7 +104,7 @@ async def reference_state(hass, monkeypatch):
         async def _read(self, function, address, count):
             self.calls.append((function, address, count))
             await asyncio.sleep(0)
-            if state.fail_read:
+            if state.fail_read or state.fail_at == (function, address):
                 raise ModbusError("synthetic read failure")
             return [words[function, address + offset] for offset in range(count)]
 
@@ -315,6 +316,45 @@ async def test_reference_readings_are_independent_and_follow_complete_polls(
     assert states() == ("unavailable", "unavailable")
     assert hass.states.get(standby).state == "unavailable"
     assert hass.states.get(pv).state == "unavailable"
+
+
+async def test_reference_settings_recover_only_after_a_complete_poll(
+    hass, reference_state
+):
+    entry = reference_state.entry()
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    runtime = entry.runtime_data
+    registry = er.async_get(hass)
+    ids = [
+        registry.async_get_entity_id(domain, DOMAIN, f"{entry.unique_id}_{key}")
+        for domain, key in (
+            ("sensor", "heat_rod_target"),
+            ("sensor", "display_standby"),
+            ("binary_sensor", "legionella_configured"),
+            ("binary_sensor", "pv_priority_configured"),
+        )
+    ]
+
+    def states():
+        return [hass.states.get(entity_id).state for entity_id in ids]
+
+    assert states() == ["43.0", "10", "off", "off"]
+    # Block five fails after all four settings have arrived.
+    reference_state.words.update({(3, 3): 440, (3, 9): 30, (3, 10): 1, (3, 25): 1})
+    reference_state.fail_at = (4, 23)
+    runtime.unit.calls.clear()
+    await runtime.async_refresh()
+    assert runtime.unit.calls == list(REFERENCE_RANGES[:5])
+    assert states() == ["unavailable"] * 4
+
+    reference_state.fail_at = None
+    reference_state.words.update({(3, 3): 445, (3, 9): 20})
+    runtime.unit.calls.clear()
+    await runtime.async_refresh()
+    assert runtime.unit.calls == list(REFERENCE_RANGES)
+    assert states() == ["44.5", "20", "on", "on"]
+    assert runtime.commands is None
 
 
 @pytest.mark.parametrize("failure", ["start", "read", "read_and_close"])

@@ -251,6 +251,37 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             )
         )
 
+    def _reference_counter_seconds(self) -> int | None:
+        """Decode I59/I60 only for the current, complete reference cycle."""
+        # A failed refresh retains the previous raw snapshot for diagnostics.
+        # Do not present its counter while a new poll is pending or after a stop.
+        if (
+            self.reference_stopped
+            or self.closing
+            or self.hass.is_stopping
+            or not self.last_update_success
+            or self.last_poll.get("success") is not True
+            or self.last_poll.get("poll_id") != self._poll_id
+            or len(self._reference_complete_reads) < len(REFERENCE_RANGES)
+        ):
+            return None
+        block = self._reference_complete_reads[-1]
+        low = self._reference_raw.get("4:59")
+        high = self._reference_raw.get("4:60")
+        if (
+            block["poll_id"] != self._poll_id
+            or (block["function"], block["address"], block["count"]) != (4, 59, 2)
+            or block["error"] is not None
+            or block["words"] != [low, high]
+            or type(low) is not int
+            or not 0 <= low < 7200
+            or type(high) is not int
+            or not 0 <= high <= 0xFFFF
+            or high in _INVALID_WORDS
+        ):
+            return None
+        return 7200 * high + low
+
     @property
     def read_diagnostics(self) -> dict:
         """Expose observations without polling or altering connection state."""
@@ -312,6 +343,7 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                     self._reference_complete_reads
                 ),
                 "last_complete_raw_words": dict(self._reference_raw),
+                "counter_59_60_seconds": self._reference_counter_seconds(),
                 "guard_history_present": guard is not None,
                 "guard_ready": guard.ready if guard is not None else None,
                 "pending": copy.deepcopy(guard.pending) if guard is not None else None,

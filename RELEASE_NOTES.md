@@ -19,6 +19,9 @@ Beobachtung festhalten. Die neue Version ändert den Abfrageplan nicht.
   gibt keine Auskunft darüber, ob ein Heizzyklus läuft oder abgeschlossen ist.
 - **D05** zeigt die Einstellung für PV-Vorrang. Eine aktive PV-Anforderung
   lässt sich daraus nicht ablesen.
+- Die Referenzdiagnose berechnet aus I59 und I60 einen Zählerstand in
+  Sekunden. Sein Bezug zu einem bestimmten Vorgang ist offen. Bei fehlenden
+  oder ungültigen aktuellen Daten bleibt das Diagnosefeld leer.
 - Alle vier Anzeigen verwenden bereits empfangene Wörter aus den sieben Blöcken.
   Es gibt keine zusätzlichen Anfragen oder neuen Schreibrechte. Das
   Standardprofil und bestehende Entitätskennungen bleiben unverändert.
