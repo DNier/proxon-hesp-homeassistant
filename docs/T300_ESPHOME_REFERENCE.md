@@ -1,8 +1,9 @@
 # Reproducing the T300 ESPHome reference request plan
 
 This is an offline source-execution check. It does not open a gateway, run a
-Home Assistant service, flash an ESP32 or test a T300. The reference profile
-must remain disabled at the appliance until a separately agreed test.
+Home Assistant service, flash an ESP32 or test a T300. See the separate
+[field observations and stop criteria (German)](T300.md#zeitweiser-bedienausfall)
+before running a supervised appliance test.
 
 ## Pinned inputs
 
@@ -123,6 +124,8 @@ that delay remains open.
 The 250 ms threshold now only records slow successful API calls; the SDK's
 response timeout is 2 s, and reads within seconds 57 to 3 wait until second 3.
 The journals used single-register requests and do not establish the failure
-rate or mean test duration of the new block plan. The minute pause and
-failed-cycle policy still require a separately agreed, observed physical T300
-test.
+rate or mean test duration of the new block plan. A separate supervised
+five-minute test on one T300 running firmware `0038` completed ten block
+cycles with no failed reads. The panel responded to ESC when checked.
+The test did not exercise recovery after a failed cycle or establish that
+the earlier loss of local control has been resolved.

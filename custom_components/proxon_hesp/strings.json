@@ -324,6 +324,12 @@
       "t300_tank_middle": {
         "name": "Tank middle temperature"
       },
+      "t300_display_standby": {
+        "name": "Display standby delay (D03)"
+      },
+      "t300_heat_rod_target": {
+        "name": "Electric heater setpoint (D01)"
+      },
       "t300_target_temperature": {
         "name": "Target temperature"
       },
@@ -425,6 +431,12 @@
       },
       "t300_operation_enabled": {
         "name": "Operation enabled"
+      },
+      "t300_pv_priority_configured": {
+        "name": "PV priority configured (D05)"
+      },
+      "t300_legionella_configured": {
+        "name": "Legionella function configured (D04)"
       },
       "t300_boost_configured": {
         "name": "BOOST configured"

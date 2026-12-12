@@ -127,6 +127,14 @@ READ_PLAN = (
     (3, 39, "modbus_write_enabled", "flag"),
 )
 
+# Decode existing block contents only. These rows never schedule requests.
+_REFERENCE_FIELDS = READ_PLAN + (
+    (3, 3, "heat_rod_target", "target"),
+    (3, 9, "display_standby", "standby_minutes"),
+    (3, 10, "pv_priority_configured", "flag"),
+    (3, 25, "legionella_configured", "flag"),
+)
+
 
 def _single_word(words: list[int]) -> int:
     """Reject malformed transport responses instead of reporting stale success."""
@@ -155,6 +163,9 @@ def _value(word: int, interpretation: str) -> str | float | int | bool | None:
         return value if 5 <= value <= 80 else None
     if interpretation == "percent":
         return word if word <= 100 else None
+    if interpretation == "standby_minutes":
+        # Upstream raw bounds only. The 0038 panel shows minutes, not seconds.
+        return word if 1 <= word <= 300 else None
     return bool(word) if word in (0, 1) else None
 
 
@@ -240,6 +251,37 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             )
         )
 
+    def _reference_counter_seconds(self) -> int | None:
+        """Decode I59/I60 only for the current, complete reference cycle."""
+        # A failed refresh retains the previous raw snapshot for diagnostics.
+        # Do not present its counter while a new poll is pending or after a stop.
+        if (
+            self.reference_stopped
+            or self.closing
+            or self.hass.is_stopping
+            or not self.last_update_success
+            or self.last_poll.get("success") is not True
+            or self.last_poll.get("poll_id") != self._poll_id
+            or len(self._reference_complete_reads) < len(REFERENCE_RANGES)
+        ):
+            return None
+        block = self._reference_complete_reads[-1]
+        low = self._reference_raw.get("4:59")
+        high = self._reference_raw.get("4:60")
+        if (
+            block["poll_id"] != self._poll_id
+            or (block["function"], block["address"], block["count"]) != (4, 59, 2)
+            or block["error"] is not None
+            or block["words"] != [low, high]
+            or type(low) is not int
+            or not 0 <= low < 7200
+            or type(high) is not int
+            or not 0 <= high <= 0xFFFF
+            or high in _INVALID_WORDS
+        ):
+            return None
+        return 7200 * high + low
+
     @property
     def read_diagnostics(self) -> dict:
         """Expose observations without polling or altering connection state."""
@@ -301,6 +343,7 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                     self._reference_complete_reads
                 ),
                 "last_complete_raw_words": dict(self._reference_raw),
+                "counter_59_60_seconds": self._reference_counter_seconds(),
                 "guard_history_present": guard is not None,
                 "guard_ready": guard.ready if guard is not None else None,
                 "pending": copy.deepcopy(guard.pending) if guard is not None else None,
@@ -969,13 +1012,13 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             )
         self._ensure_reading_allowed()
         values = {"software": self._reference_software}
-        for function, address, key, interpretation in READ_PLAN:
+        for function, address, key, interpretation in _REFERENCE_FIELDS:
             if (function, address) in raw:
                 values[key] = _value(raw[function, address], interpretation)
         self._target_raw = (
             raw[3, 0] if values.get("target_temperature") is not None else None
         )
-        self.control_state["legionella_config"] = _value(raw[3, 25], "flag")
+        self.control_state["legionella_config"] = values["legionella_configured"]
         self._reference_raw = {
             f"{function}:{address}": word for (function, address), word in raw.items()
         }
