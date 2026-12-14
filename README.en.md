@@ -132,6 +132,11 @@ When the shared filter timer reaches 0 days, the card marks both filters and
 shows **Filter replacement due**. The filters stay neutral if the timer is
 unavailable. These indicators use the existing PROXON entities.
 
+Enable **Show switching states** (`show_switch_states: true`) to see the BDE
+LED, compressor, defrost valve and reversing valve below the P2 diagram.
+This option is off by default. **≈** marks an inferred LED state.
+Missing or stale readings appear as **–**. The card hides unassigned entities.
+
 Select a measurement to open its entity details. Enable **Gateway connection**
 and **Last valid data received** on the PROXON device to show confirmed reception
 status. The card reads Home Assistant states and sends no commands to the system.
@@ -143,6 +148,18 @@ default 30) and per-reading overrides under `entities`, such as
 timer. If you previously added a local copy,
 check whether other cards still need its resource. When switching, remove
 the old dashboard resource and refresh the dashboard.
+
+## T300 hot water tank
+
+In the dashboard, choose **Add card** and search for **PROXON T300**.
+For one tank, `type: custom:proxon-t300-card` is enough. Select the device
+if you have several tanks. The card uses existing Home Assistant entities.
+Tap any reading to open its details. Missing readings show a dash.
+
+Add the airflow and tank cards separately so you can edit and move each one.
+For a [three-column section](docs/T300.md#dashboard), give the airflow card
+24 grid units and the tank card 12. On phones the tank appears below the
+airflow card. Each card supports an optional `device_id` and `name`.
 
 ## Community discussion
 

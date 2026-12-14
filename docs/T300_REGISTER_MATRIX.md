@@ -2,8 +2,8 @@
 
 Für die T300 mit Software **0038** liest Home Assistant in jedem vollständigen
 Zyklus [sieben Blöcke mit 22 Registerwörtern](T300_ESPHOME_REFERENCE.md).
-Davon lassen sich ab **0.17.2b9** **19 Wörter als HA-Werte** auswerten. Drei bleiben als
-in der Diagnose, weil ihre Bedeutung oder Einheit noch offen ist.
+Ab **0.17.2b9** wertet Home Assistant **19 Wörter** als eigene Entitäten aus.
+I23, I59 und I60 bleiben als Rohwerte in der Diagnose, weil ihre Bedeutung noch offen ist.
 Die Softwareprüfung I81 erfolgt einmal beim Laden des Eintrags und zählt separat.
 Die Schreibfreigabe F17 (H39) gehört nicht zu den sieben Blöcken.
 
@@ -21,7 +21,7 @@ wieder. Die elektrische Leistungsaufnahme lässt sich daraus allein nicht bestim
 
 | Wort | Anzeige oder Funktion | Auswertung in HA | Beleg und Grenzen |
 | --- | --- | --- | --- |
-| H0 | Warmwasser-Solltemperatur | `w / 10` °C | Sollwert für den Speicher. Die Fühler I13 und I14 zeigen die gemessenen Temperaturen. |
+| H0 | Menü B · Warmwasser-Solltemperatur | `w / 10` °C | Am Display bei 480 → 48,0 °C und 500 → 50,0 °C abgeglichen. Die Fühler I13 und I14 zeigen die gemessenen Temperaturen. |
 | H1 | BOOST | Schaltwert | Gespeicherte Auswahl. Das Heizstabrelais meldet I26. |
 | H2 | Betriebsfreigabe | Schaltwert | Weitere mögliche Betriebsarten sind ungeklärt. Andere Codes bleiben unverfügbar. |
 | H3 | D01 · Heizstab-Solltemperatur | `w / 10` °C | [Quellenformel][D01] und ein Displayvergleich stimmen bei 430 → 43,0 °C überein. Stellbereich und Schrittweite sind offen. |
@@ -34,7 +34,7 @@ wieder. Die elektrische Leistungsaufnahme lässt sich daraus allein nicht bestim
 | I14 | T21 · Speicher Mitte | `(w - 1000) / 10` °C | Zweiter Messpunkt. Die beiden Fühler allein bestimmen keine verfügbare Warmwassermenge. |
 | I15 | T13 · Kompressor | `(w - 1000) / 10` °C | Temperatur am Kompressor. Das Relais meldet I24. |
 | I16 | T11 · Sauggas | `(w - 1000) / 10` °C | Sauggastemperatur. |
-| I23 | Ungeklärte Funktion | **Rohwert** | Die [Temperaturangabe][I23] ist unbestätigt. Beim beobachteten Anlauf wechselte I23 von 2 auf 4. In vier aufeinanderfolgenden Antworten war R2 dabei noch aus. Als R2 einschaltete, blieb I23 auf 4. Die genaue Bedeutung ist offen. |
+| I23 | Ungeklärte Funktion | **Rohwert** | Die [Temperaturangabe][I23] ist unbestätigt. Beim Anlauf wechselte das Wort bereits vor dem Einschalten des Verdichters. Siehe die Beobachtungen unten. |
 | I24 | R2 · Kompressor | Schaltwert | Gemeldeter Zustand des Kompressorrelais. |
 | I25 | R3 · Hilfspumpe | Schaltwert | Am Display steht »Solarp.«, [steuerlexi][I25] nennt eine Zusatzheizung. Für die tatsächliche Zuordnung fehlt ein eindeutiger Ein-Zustand. |
 | I26 | R4 · Heizstab | Schaltwert | Gemeldeter Zustand des Heizstabrelais, getrennt von H1 und H3. |
@@ -43,6 +43,29 @@ wieder. Die elektrische Leistungsaufnahme lässt sich daraus allein nicht bestim
 | I38 | E14 · Lüfter | `w` % | Die Anzeige bestätigt 30 → 30 %. Die Angabe [U/min][I38] ist damit für dieses Gerät nicht belegt. |
 | I59 | Zähleranteil | **Rohwert** | Sekundenschritte bis zum Übertrag auf I60. |
 | I60 | Zählerüberträge | **Rohwert** | Jeder beobachtete Übertrag entspricht 7.200 Sekunden. Der Zweck des Zählers ist offen. |
+
+## Anlauf und Lüfternachlauf
+
+Auf einem Gerät mit Software 0038 meldete Home Assistant bei neun auswertbaren
+Anläufen zuerst R6 als eingeschaltet. Zu diesem Zeitpunkt lag der untere
+Speicherfühler T20 jeweils 5,0 bis 5,2 °C unter dem Warmwasser-Sollwert.
+Das ist eine Beobachtung bei 48 und 50 °C Solltemperatur. Eine allgemeine
+Schaltschwelle lässt sich daraus noch nicht ableiten.
+
+Bei acht Anläufen meldete HA R2 und R5 gemeinsam als eingeschaltet und R6
+als ausgeschaltet. Beim neunten meldete HA bereits R2 als eingeschaltet,
+während R6 noch ein, R5 aus und die Lüfteransteuerung bei 0 % war.
+Erst rund 31 Sekunden später meldete HA R5 als eingeschaltet, 30 % Ansteuerung
+und R6 als ausgeschaltet. Nach dem Abschalten des Verdichters kann der Lüfter
+weiterlaufen. Die Karte zeigt die einzelnen Meldungen deshalb unabhängig an.
+Die Abstände bezeichnen Aktualisierungen in HA. Der genaue Schaltzeitpunkt am
+Gerät und der Zweck der R6-Aktivierung bleiben offen.
+
+In 1.215 vollständigen Stichproben des Referenzprofils war I23 bei aktivem
+R2 oder R6 jeweils 4, sonst 2. Dazu gehören acht Antworten mit R6 ein und R2
+aus sowie vier mit allein aktivem R5. Für den oben beschriebenen gemeinsamen
+Ein-Zustand von R2 und R6 liegt kein gleichzeitiger I23-Rohwert vor.
+Die beobachtete Übereinstimmung reicht für eine Zuordnung von I23 noch nicht aus.
 
 ## Neue Anzeigen in Home Assistant
 

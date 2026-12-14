@@ -400,6 +400,37 @@ async def test_isolated_io_failure_keeps_reading_and_resets_the_count(reference)
     assert unit.calls == [(4, 81, 1), *EXPECTED, (3, 0, 4), (3, 0, 4), *EXPECTED]
 
 
+async def test_reference_outages_preserve_the_failing_block_per_cycle(
+    reference, caplog
+):
+    _, owner, unit = reference
+    await owner.async_refresh()
+    unit.reply = TimeoutError("private detail")
+    for block in [(4, 23), (3, 0), None, (4, 11)]:
+        unit.fail_at = block
+        await owner.async_refresh()
+    diag = owner.read_diagnostics["reference"]
+    failures = diag["stop_rule"]["recent_cycle_failures"]
+    assert [(r["poll_id"], r["consecutive"]) for r in failures] == [
+        (2, 1),
+        (3, 2),
+        (5, 1),
+    ]
+    assert [(r["function"], r["address"], r["count"]) for r in failures] == [
+        (4, 23, 6),
+        (3, 0, 4),
+        (4, 11, 6),
+    ]
+    assert all(
+        r["stage"] == "reference_range" and r["duration_ns"] >= 0 for r in failures
+    )
+    assert "private detail" not in str(failures)
+    assert all("words" not in r for r in failures)
+    assert caplog.text.count("T300 first read failure:") == 2
+    assert diag["last_complete_poll_reads"][-1]["poll_id"] == 4
+    assert not diag["stopped"]
+
+
 async def test_third_consecutive_failed_cycle_latches_the_stop(reference):
     entry, owner, unit = reference
     await owner.async_refresh()
@@ -441,6 +472,11 @@ async def test_failed_reopen_counts_as_a_failed_cycle(reference):
     assert diag["stopped"]
     assert diag["first_failure"]["code"] == "connection_error"
     assert diag["first_failure"]["consecutive_failed_cycles"] == 3
+    first, *reopens = diag["stop_rule"]["recent_cycle_failures"]
+    assert first["address"] == 0
+    assert all(r["stage"] == "reference_link" and "address" not in r for r in reopens)
+    assert diag["last_attempt_reads"] == []
+    assert diag["last_complete_poll_reads"][-1]["poll_id"] == 1
 
 
 async def test_refused_reopen_latches_the_stop_at_once(reference):

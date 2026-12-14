@@ -34,7 +34,7 @@ from .telemetry_migration import async_retire_raw_sensors
 type ProxonConfigEntry = ConfigEntry[ProxonRuntime]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.BUTTON, Platform.SWITCH]
-AIRFLOW_CARD_URL = f"/{DOMAIN}/proxon-airflow-card.js"
+CARD_MODULES = ("proxon-airflow-card.js", "proxon-t300-card.js")
 
 
 def _sync_main_device(hass: HomeAssistant, entry: ProxonConfigEntry) -> None:
@@ -61,15 +61,20 @@ def _apply_entry_options(hass: HomeAssistant, entry: ProxonConfigEntry) -> None:
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Register diagnostic actions and the bundled dashboard card once."""
+    """Register diagnostic actions and the bundled dashboard cards once."""
     async_register_services(hass)
     if frontend.DOMAIN in hass.config.components:
-        card_path = Path(__file__).parent / "frontend" / "proxon-airflow-card.js"
-        await hass.http.async_register_static_paths(
-            [StaticPathConfig(AIRFLOW_CARD_URL, str(card_path), cache_headers=False)]
-        )
+        assets = Path(__file__).parent / "frontend"
+        cards = [
+            StaticPathConfig(
+                f"/{DOMAIN}/{name}", str(assets / name), cache_headers=False
+            )
+            for name in CARD_MODULES
+        ]
+        await hass.http.async_register_static_paths(cards)
         integration = await async_get_integration(hass, DOMAIN)
-        frontend.add_extra_js_url(hass, f"{AIRFLOW_CARD_URL}?v={integration.version}")
+        for card in cards:
+            frontend.add_extra_js_url(hass, f"{card.url_path}?v={integration.version}")
     return True
 
 

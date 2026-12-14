@@ -1,6 +1,7 @@
 """Reference reading uses the real HA lifecycle with synthetic local owners only."""
 
 import asyncio
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
@@ -11,7 +12,10 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from modbus_connection import ModbusError
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+)
 
 from custom_components.proxon_hesp import t300, t300_control_setup
 from custom_components.proxon_hesp.const import (
@@ -32,6 +36,10 @@ from custom_components.proxon_hesp.t300_connection import (
     command_guard_binding,
 )
 from custom_components.proxon_hesp.t300_reference import REFERENCE_RANGES
+from custom_components.proxon_hesp.t300_strict_port import (
+    StrictPortError,
+    StrictPortTimeoutError,
+)
 from custom_components.proxon_hesp.t300_write_guard import T300WriteGuard
 from tests.test_t300 import WORDS, FakeUnit
 from tests.test_t300_write_guard import INTENT
@@ -55,6 +63,7 @@ async def reference_state(hass, monkeypatch):
         entries=[],
         ports=[],
         fail_start=False,
+        connect_error=None,
         fail_read=False,
         fail_at=None,
         fail_close=False,
@@ -77,6 +86,8 @@ async def reference_state(hass, monkeypatch):
     state.words = words
 
     class ReferencePort:
+        cleanup_failed = callback_failed = False
+
         def __init__(self, config, *, reference_read_only=False):
             assert reference_read_only is True
             self.config = config
@@ -90,6 +101,8 @@ async def reference_state(hass, monkeypatch):
             state.start_entered.set()
             if state.hold_start:
                 await state.start_release.wait()
+            if state.connect_error is not None:
+                raise state.connect_error
             if state.fail_start:
                 raise OSError("synthetic start failure")
             assert not any(p.connected for p in state.ports if p is not self)
@@ -357,14 +370,47 @@ async def test_reference_settings_recover_only_after_a_complete_poll(
     assert runtime.commands is None
 
 
-@pytest.mark.parametrize("failure", ["start", "read", "read_and_close"])
+@pytest.mark.parametrize(
+    "error",
+    [
+        StrictPortTimeoutError(),
+        StrictPortError("connection_error"),
+        StrictPortError("connection_not_open"),
+    ],
+)
+async def test_gateway_failure_before_first_read_recovers_via_ha(
+    hass, reference_state, error
+):
+    entry = reference_state.entry()
+    original = dict(entry.options)
+    reference_state.connect_error = error
+    assert not await hass.config_entries.async_setup(entry.entry_id)
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.options == original
+    (first,) = reference_state.ports
+    assert first.calls == [] and first.disconnect_calls == 1
+
+    reference_state.connect_error = None
+    async_fire_time_changed(hass, datetime.now(UTC) + timedelta(seconds=30))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert entry.state is ConfigEntryState.LOADED
+    assert len(reference_state.ports) == 2
+    assert entry.runtime_data.unit.calls == [(4, 81, 1), *REFERENCE_RANGES]
+    reference_state.prepare.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "failure", ["start", "connect_and_close", "read", "read_and_close"]
+)
 async def test_reference_setup_failure_is_terminal_and_releases_port(
     hass, reference_state, failure
 ):
     entry = reference_state.entry()
     reference_state.fail_start = failure == "start"
-    reference_state.fail_read = failure != "start"
-    reference_state.fail_close = failure == "read_and_close"
+    if failure == "connect_and_close":
+        reference_state.connect_error = StrictPortTimeoutError()
+    reference_state.fail_read = failure.startswith("read")
+    reference_state.fail_close = failure.endswith("_and_close")
     assert not await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.SETUP_ERROR
@@ -373,7 +419,7 @@ async def test_reference_setup_failure_is_terminal_and_releases_port(
     assert reference_state.ports[0].connected is False
     assert reference_state.ports[0].disconnect_calls >= 1
     assert reference_state.ports[0].calls == (
-        [] if failure == "start" else [(4, 81, 1)]
+        [(4, 81, 1)] if failure.startswith("read") else []
     )
     assert reference_state.prepare.call_count == 0
 

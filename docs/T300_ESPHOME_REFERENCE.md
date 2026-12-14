@@ -112,6 +112,19 @@ transport cleanup and failed lifecycle callbacks latch immediately, retaining
 the original read error and transport-fault flags in diagnostics. The saved
 stop remains set even if final cleanup also fails.
 
+From 0.17.2b10, if the gateway is unreachable before the first register read,
+Home Assistant can retry setup after clean connection teardown. The integration
+never repeats a Modbus request during this step. An existing saved stop still
+prevents the entry from contacting the gateway.
+The runtime checks read package metadata and hash library files in a worker
+before each connection. A failed check prevents client creation.
+
+The eight most recent counted failures in `stop_rule.recent_cycle_failures`
+include the failed block, host-side start time, duration and I/O state when
+available. A failed link reopen has stage `reference_link` and no register
+address. The last complete poll remains available separately. A complete
+cycle also re-enables logging of the first read error of the next outage.
+
 Two host-side journals of the reference installation showed longer API durations
 clustered around full UTC minutes. The longer journal recorded seven timeouts
 in 13.7 hours, each
