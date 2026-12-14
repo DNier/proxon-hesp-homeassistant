@@ -58,7 +58,13 @@ class SingleFramePort(Protocol):
 
     async def read_input_registers(self, address: int, count: int) -> list[int]: ...
     async def read_holding_registers(self, address: int, count: int) -> list[int]: ...
-    async def write_register_once(self, address: int, value: int) -> None: ...
+    async def write_register_once(
+        self,
+        address: int,
+        value: int,
+        *,
+        before_dispatch: Callable[[], None] | None = None,
+    ) -> None: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,6 +106,23 @@ class CommandResult:
 
 class CommandRejected(ValueError):
     """A bounded refusal before the write operation starts."""
+
+
+@dataclass(frozen=True, slots=True)
+class _D04Window:
+    """Local admission limits. They are not timing claims about the tank."""
+
+    requested_ns: int
+    preflight_ns: int
+
+    def check(self) -> None:
+        now = time.monotonic_ns()
+        if not self.requested_ns <= self.preflight_ns <= now:
+            raise CommandRejected("t300_d04_preflight_expired")
+        if now - self.requested_ns >= 30_000_000_000:
+            raise CommandRejected("t300_d04_request_expired")
+        if now - self.preflight_ns >= 2_000_000_000:
+            raise CommandRejected("t300_d04_preflight_expired")
 
 
 class CommandUnconfirmed(RuntimeError):
@@ -251,11 +274,15 @@ class T300Commands:
             raise ValueError("invalid_temperature_readback")
         return word
 
-    async def _preflight(self) -> None:
+    async def _preflight(self, recheck: Callable[[], None] | None = None) -> None:
         if _word(await self.port.read_input_registers(81, 1)) != 38:
             raise CommandRejected("unsupported_t300_firmware")
+        if recheck:
+            recheck()
         if _word(await self.port.read_holding_registers(39, 1)) != 1:
             raise CommandRejected("t300_modbus_write_not_enabled")
+        if recheck:
+            recheck()
 
     def _unresolved(
         self,
@@ -288,6 +315,9 @@ class T300Commands:
     ) -> CommandResult:
         intent = self._intent(intent)
         generation = self._generation
+        requested = (
+            time.monotonic_ns() if intent.capability == "legionella_config" else None
+        )
         if expected_before_raw is not None and (
             type(expected_before_raw) is not int
             or not 0 <= expected_before_raw < 0xFFFE
@@ -296,9 +326,24 @@ class T300Commands:
         async with self.operation_lock:
             intent = self._intent(intent)
             self._gate(intent, generation)
+            window = (
+                _D04Window(requested, time.monotonic_ns())
+                if requested is not None
+                else None
+            )
+
+            def recheck() -> None:
+                self._gate(intent, generation)
+                if window:
+                    window.check()
+
             try:
-                await self._preflight()
+                if window:
+                    window.check()
+                await self._preflight(recheck if window else None)
                 before = await self._read_target(intent.capability, intent.address)
+                if window:
+                    recheck()
             except CommandRejected:
                 raise
             except Exception:
@@ -319,7 +364,7 @@ class T300Commands:
                 return self._confirmed(result)
             # Revocations during preflight must take effect before the writer.
             intent = self._intent(intent)
-            self._gate(intent, generation)
+            recheck()
             try:
                 operation_id = await self.write_guard.arm(
                     {
@@ -340,12 +385,45 @@ class T300Commands:
             # resurrect a queued intent under the new policy/runtime generation.
             intent = self._intent(intent)
             self._gate(intent, generation, own_operation_id=operation_id)
+            if window:
+                window.check()
+            local_refusal = None
+            reached_dispatch = window is None
+
+            def revalidate() -> None:
+                # The port holds its exclusive lock and has waited for spacing.
+                # Only this callback may establish a known pre-dispatch refusal.
+                nonlocal local_refusal, reached_dispatch
+                try:
+                    self._gate(intent, generation, own_operation_id=operation_id)
+                    pending = self.write_guard.pending
+                    if pending is None or pending["operation_id"] != operation_id:
+                        raise CommandRejected("t300_durable_write_guard_unavailable")
+                    if not window or reached_dispatch:
+                        raise CommandRejected("t300_invalid_dispatch")
+                    window.check()
+                    reached_dispatch = True
+                except CommandRejected as rejected:
+                    local_refusal = rejected
+                    raise
+
             acknowledged = False
             error = None
             try:
-                await self.port.write_register_once(intent.address, intent.raw_value)
+                if window:
+                    await self.port.write_register_once(
+                        intent.address, intent.raw_value, before_dispatch=revalidate
+                    )
+                else:
+                    await self.port.write_register_once(
+                        intent.address, intent.raw_value
+                    )
                 acknowledged = True
             except asyncio.CancelledError:
+                if not reached_dispatch:
+                    # The pending intent survives cancellation in the local
+                    # wait. Do not record an attempted device operation.
+                    raise
                 self._unresolved(
                     intent,
                     before,
@@ -355,10 +433,25 @@ class T300Commands:
                 )
                 raise
             except Exception as err:
+                if not reached_dispatch and local_refusal is err:
+                    # Durable intent remains pending. No implicit readback.
+                    raise
                 # The only next operation is a read, never another write.
                 error = _error_code(err)
             try:
+                self._lifecycle_gate(generation)
                 after = await self._read_target(intent.capability, intent.address)
+                self._lifecycle_gate(generation)
+            except CommandRejected as rejected:
+                raise CommandUnconfirmed(
+                    self._unresolved(
+                        intent,
+                        before,
+                        acknowledged,
+                        str(rejected),
+                        operation_id=operation_id,
+                    )
+                ) from None
             except asyncio.CancelledError:
                 self._unresolved(
                     intent,
@@ -423,7 +516,12 @@ class T300Commands:
             except asyncio.CancelledError:
                 if self.write_guard.ready and self.write_guard.pending is None:
                     # The verified terminal event settled before cancellation.
-                    self._confirmed(result)
+                    if (
+                        generation == self._generation
+                        and not self._closed
+                        and self._is_current()
+                    ):
+                        self._confirmed(result)
                 else:
                     self._unresolved(
                         intent,
@@ -445,6 +543,7 @@ class T300Commands:
                         operation_id=operation_id,
                     )
                 ) from None
+            self._lifecycle_gate(generation)
             return self._confirmed(result)
 
     async def reconcile(
@@ -466,6 +565,7 @@ class T300Commands:
                 raise
             except Exception:
                 raise CommandRejected("t300_write_guard_recovery_failed") from None
+            self._lifecycle_gate(generation)
             previous = self._unconfirmed
             pending = self.write_guard.pending
             if (
@@ -493,11 +593,13 @@ class T300Commands:
             try:
                 if _word(await self.port.read_input_registers(81, 1)) != 38:
                     raise CommandRejected("unsupported_t300_firmware")
+                self._lifecycle_gate(generation)
                 after = await self._read_target(previous.capability, previous.address)
             except CommandRejected:
                 raise
             except Exception:
                 raise CommandRejected("t300_reconciliation_read_failed") from None
+            self._lifecycle_gate(generation)
             if after != expected_raw:
                 raise CommandRejected("t300_reconciliation_value_changed")
             if pending is not None:
@@ -528,6 +630,7 @@ class T300Commands:
                 previous.operation_id,
             )
             self._unconfirmed = None
+            self._lifecycle_gate(generation)
             return self._confirmed(result)
 
     async def qualify_clock_minute(

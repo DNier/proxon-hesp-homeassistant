@@ -32,7 +32,8 @@ from .const import (
     PROBE_TIMEOUT,
     PROFILE,
     PROFILE_T300,
-    T300_READ_ESPHOME_REFERENCE,
+    T300_BLOCK_STRATEGIES,
+    T300_READ_ESPHOME_D04,
     T300_READ_STANDARD,
 )
 from .hesp.transport import NoSupportedData, probe
@@ -199,10 +200,14 @@ class T300OptionsFlow(OptionsFlow):
             if any(type(value) is not bool for value in desired.values()) or (
                 type(reset) is not bool
                 or type(desired_strategy) is not str
-                or desired_strategy
-                not in (T300_READ_STANDARD, T300_READ_ESPHOME_REFERENCE)
+                or desired_strategy not in (T300_READ_STANDARD, *T300_BLOCK_STRATEGIES)
             ):
                 errors["base"] = "invalid_input"
+            elif (
+                desired_strategy == T300_READ_ESPHOME_D04
+                and not desired[CONF_T300_LEGIONELLA_CONTROL]
+            ):
+                errors["base"] = "t300_d04_permission_required"
             elif reset and (
                 self.config_entry.disabled_by is None or stopped is not True
             ):
@@ -236,7 +241,7 @@ class T300OptionsFlow(OptionsFlow):
                             selector.SelectSelectorConfig(
                                 options=[
                                     T300_READ_STANDARD,
-                                    T300_READ_ESPHOME_REFERENCE,
+                                    *T300_BLOCK_STRATEGIES,
                                 ],
                                 translation_key="t300_read_strategy",
                                 mode=selector.SelectSelectorMode.DROPDOWN,

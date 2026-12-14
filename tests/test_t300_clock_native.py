@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 import voluptuous as vol
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -269,9 +270,13 @@ async def test_disabled_native_reader_can_reconcile_clock_with_f17_off(hass, tmp
     coordinator = t300.T300Coordinator(hass, entry, unit)
     coordinator.prepare_readonly_reconciliation(guard)
     entry.runtime_data = coordinator
-    result = await coordinator.async_reconcile_clock_minute(
-        expected_words=AFTER, operation_id=token
-    )
+    entry.mock_state(hass, ConfigEntryState.LOADED)
+    try:
+        result = await coordinator.async_reconcile_clock_minute(
+            expected_words=AFTER, operation_id=token
+        )
+    finally:
+        entry.mock_state(hass, ConfigEntryState.NOT_LOADED)
     assert result.status == "explicitly_reconciled"
     assert guard.pending is None
     assert not coordinator.commands.policy.enabled

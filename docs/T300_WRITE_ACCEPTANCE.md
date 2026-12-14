@@ -16,6 +16,23 @@ or other firmware.
 The unreleased minute-qualification prototype below does not change the release
 version or qualify the complete date/time procedure.
 
+## Reference blocks with D04
+
+The optional D04 variant shares the [seven reference ranges](T300_ESPHOME_REFERENCE.md)
+and the existing stop policy. Selecting it requires the D04 permission.
+The same owner supplies the switch and binary sensor from H25. Explicit
+changes check firmware, F17 and H25 first. The port allows only H25 values
+0 and 1 for writes. No permission grants a clock action in this mode.
+Selecting the original read-only strategy keeps all writes disabled.
+
+Admission limits are local to the integration. A D04 request must be less
+than 30 seconds old and the preflight less than two seconds old at the SDK
+handoff, including time spent waiting for the port. An unresolved intent
+survives a restart. If the owner changes before the device reply or readback,
+the pending change needs explicit reconciliation. The earlier physical
+observation covers the standard profile. Acceptance with the reference
+blocks is still outstanding.
+
 ## Prepared behavior
 
 An explicit, disabled-by-default option adds a native switch for the configured

@@ -477,7 +477,7 @@
       },
       "t300": {
         "title": "T300 – Lesen und Bedienung",
-        "description": "Das ESPHome-Referenzprofil liest alle 30 Sekunden und sperrt alle Schreibaktionen. Ist das Gateway vor der ersten Abfrage nicht erreichbar, versucht HA die Einrichtung erneut. Im Betrieb stoppen drei Fehlzyklen in Folge das Lesen. Ungültige Antworten und Fehler beim Schließen oder Verwalten der Verbindung stoppen es sofort. Eine gespeicherte Sperre bleibt nach einem Neustart erhalten. Die Wahl der Lesestrategie ändert weder das Geräteprofil noch gespeicherte Schreibfreigaben. Deaktivierte Einträge bleiben aus.",
+        "description": "Beide ESPHome-Profile lesen alle 30 Sekunden. Das reine Leseprofil lässt keine Bedienung zu. Für D04 wähle das Profil mit Schalter und aktiviere die D04-Bedienung. Ist das Gateway vor der ersten Abfrage nicht erreichbar, versucht HA die Einrichtung erneut. Im Betrieb stoppen drei Fehlzyklen in Folge das Lesen. Ungültige Antworten und Fehler beim Schließen oder Verwalten der Verbindung stoppen es sofort. Eine gespeicherte Sperre bleibt nach einem Neustart erhalten.",
         "data": {
           "t300_legionella_control": "Legionellenfunktion D04 bedienen",
           "t300_clock_minute_qualification": "Begrenzte Minutenprüfung der Geräteuhr freigeben",
@@ -487,7 +487,7 @@
         "data_description": {
           "t300_legionella_control": "Fügt einen Schalter für die gespeicherte D04-Auswahl hinzu. Einschalten am Schalter kann die geräteeigene Hochtemperaturfunktion aktivieren. Diese Option kann während eines laufenden Mitschnitts nicht geändert werden.",
           "t300_clock_minute_qualification": "Standardmäßig aus. Gibt nur die ausdrücklich aufgerufene Diagnoseaktion für eine Änderung von Minute +2 frei. Erfordert ein frisches vollständiges Kalender-Vorbild, Format 24h, Firmware 0038 und F17. D04 erteilt diese Freigabe nicht. Nicht während einer Erfassung änderbar; keine automatische Zeitsynchronisation, Datums- oder DST-Änderung.",
-          "t300_read_strategy": "Standard ist der bisherige Leseplan. Das Referenzprofil verwendet den nachgebildeten ESPHome-2026.5-Ablauf mit einer einmaligen Firmwareprüfung. Gespeicherte Schreibfreigaben bleiben erhalten, sind dort aber wirkungslos. Während eines Mitschnitts nicht änderbar. Einen deaktivierten Eintrag erst für den vereinbarten Gerätetest aktivieren.",
+          "t300_read_strategy": "Beide Referenzprofile lesen dieselben sieben Blöcke. Nur die Variante mit D04-Schalter erlaubt das Ändern der Legionellenfunktion bei aktivierter Bedienung. Die Uhr bleibt in beiden Varianten gesperrt.",
           "t300_reference_reset": "Nur ausdrücklich für den nächsten gemeinsam vereinbarten Test. Zum Zurücksetzen muss dieser Eintrag deaktiviert sein und eine gespeicherte Fehlersperre vorliegen. Die Aktion startet keine Verbindung und aktiviert den Eintrag nicht. Alle anderen Einstellungen und die Schreibhistorie bleiben erhalten."
         }
       }
@@ -496,7 +496,8 @@
       "invalid_duration": "Eine ganze Zahl zwischen 30 und 600 eingeben.",
       "invalid_input": "Bitte einen gültigen Wert eingeben.",
       "t300_acquisition_active": "Der T300-Mitschnitt läuft. Nach dessen Abschluss erneut versuchen.",
-      "t300_reference_reset_requires_disabled": "Zum Zurücksetzen muss der Eintrag deaktiviert sein und eine gespeicherte Referenz-Fehlersperre vorliegen."
+      "t300_reference_reset_requires_disabled": "Zum Zurücksetzen muss der Eintrag deaktiviert sein und eine gespeicherte Referenz-Fehlersperre vorliegen.",
+      "t300_d04_permission_required": "Aktiviere die Bedienung von D04 oder wähle die reine Lesestrategie."
     }
   },
   "config_subentries": {
@@ -760,14 +761,15 @@
       "message": "Der offene T300-Befehl konnte nicht lesend abgeglichen werden. Vorgangs-ID, aktuellen Rohwert und Verbindung prüfen; es wurde nichts geschrieben."
     },
     "t300_reference_read_only": {
-      "message": "Das Referenzprofil erlaubt keine Schreibaktionen, Abgleich-Abfragen oder zusätzlichen Diagnosegruppen."
+      "message": "Beide Referenzprofile zeichnen nur die sieben regulären Blöcke auf. Entferne die zusätzlichen Diagnosegruppen."
     }
   },
   "selector": {
     "t300_read_strategy": {
       "options": {
         "standard": "Standard",
-        "esphome_reference_2026_5": "ESPHome-Referenz 2026.5 – nur lesen"
+        "esphome_reference_2026_5": "ESPHome-Referenz 2026.5 – nur lesen",
+        "esphome_reference_d04": "ESPHome-Referenz mit D04-Schalter"
       }
     }
   }
