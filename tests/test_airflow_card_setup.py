@@ -7,7 +7,7 @@ from homeassistant.setup import async_set_domains_to_be_loaded, async_setup_comp
 from custom_components.proxon_hesp.const import DOMAIN
 
 
-async def test_setup_serves_the_card_and_registers_its_module(
+async def test_setup_serves_both_cards_and_registers_each_module_once(
     hass, hass_client_no_auth, tmp_path
 ):
     # Use Home Assistant's frontend setup without its prebuilt UI assets.
@@ -17,19 +17,25 @@ async def test_setup_serves_the_card_and_registers_its_module(
     assert await async_setup_component(hass, DOMAIN, config)
     assert await async_setup_component(hass, DOMAIN, config)
 
-    card_url = "/proxon_hesp/proxon-airflow-card.js"
     integration = await async_get_integration(hass, DOMAIN)
-    module_url = f"{card_url}?v={integration.version}"
-    assert hass.data[frontend.DATA_EXTRA_MODULE_URL].urls == {module_url}
-
-    card_path = integration.file_path / "frontend" / "proxon-airflow-card.js"
+    modules = {
+        f"/proxon_hesp/{name}.js?v={integration.version}": integration.file_path
+        / "frontend"
+        / f"{name}.js"
+        for name in ("proxon-airflow-card", "proxon-t300-card")
+    }
+    assert hass.data[frontend.DATA_EXTRA_MODULE_URL].urls == set(modules)
     client = await hass_client_no_auth()
-    async with client.get(module_url) as response:
-        assert response.status == 200
-        assert response.content_type in {"text/javascript", "application/javascript"}
-        assert await response.read() == await hass.async_add_executor_job(
-            card_path.read_bytes
-        )
+    for module_url, card_path in modules.items():
+        async with client.get(module_url) as response:
+            assert response.status == 200
+            assert response.content_type in {
+                "text/javascript",
+                "application/javascript",
+            }
+            assert await response.read() == await hass.async_add_executor_job(
+                card_path.read_bytes
+            )
     async with client.get("/proxon_hesp/manifest.json") as response:
         assert response.status == 404
 

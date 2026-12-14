@@ -124,6 +124,12 @@ Bei 0 Tagen gemeinsamer Filterrestlaufzeit markiert die Karte beide Filter mit
 Anlage. Bei fehlendem Messwert bleiben die Filter neutral. Für diese Anzeigen
 genügen die bestehenden PROXON-Entitäten.
 
+Mit **Schaltzustände anzeigen** (`show_switch_states: true`) erscheinen
+BDE-LED, Verdichter, Abtauventil und Umschaltventil unter der P2-Grafik.
+Die Option ist standardmäßig aus. Ein **≈** kennzeichnet einen abgeleiteten
+LED-Zustand. Bei fehlenden oder veralteten Werten erscheint **–**.
+Die Karte blendet nicht zugeordnete Entitäten aus.
+
 Ein Klick auf einen Messwert öffnet die Details der Entität. Für den Status
 **Empfang aktiv** die Diagnose-Entitäten **Gateway-Verbindung** und
 **Letzter gültiger Datenempfang** am PROXON-Gerät aktivieren. Die Karte liest
@@ -136,6 +142,18 @@ lassen sich `name`, `device_id`, `max_age_seconds` (1–30 Sekunden, Standard
 Filterrestlaufzeit. Wer bereits eine lokale Version der Karte nutzt, entfernt
 beim Wechsel die alte Dashboard-Ressource und lädt das Dashboard neu. Vorher
 prüfen, ob noch weitere Karten die alte Ressource benötigen.
+
+## Warmwasserspeicher T300
+
+Im Dashboard unter **Karte hinzufügen** nach **PROXON T300** suchen.
+Bei einem Speicher genügt `type: custom:proxon-t300-card`. Bei mehreren
+Speichern das gewünschte Gerät auswählen. Die Karte nutzt vorhandene
+HA-Entitäten. Ein Tipp auf einen Messwert öffnet dessen Details.
+
+Luftstrom und Warmwasserspeicher sind zwei eigene Karten. Du kannst sie
+getrennt bearbeiten und verschieben. Im [Beispiel für einen Abschnitt](docs/T300.md#dashboard)
+ist die Luftstromkarte doppelt so breit wie der Speicher. Auf dem Handy
+stehen beide untereinander.
 
 ## Austausch und Mithilfe
 

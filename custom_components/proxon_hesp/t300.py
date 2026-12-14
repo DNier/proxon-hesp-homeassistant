@@ -913,6 +913,27 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                 error = "candidate_read_failed"
             self.acquisition.candidate_result(key, words, error)
 
+    def _reference_failure_context(self):
+        """Only attribute a block to a failure observed in this cycle."""
+        for read in (
+            self._read_observations.last_failure,
+            self._read_observations.last_local_refusal,
+        ):
+            if read is not None and read["poll_id"] == self._poll_id:
+                return {
+                    key: read[key]
+                    for key in (
+                        "stage",
+                        "function",
+                        "address",
+                        "count",
+                        "request_start_utc",
+                        "duration_ns",
+                        "io_state",
+                    )
+                }
+        return {"stage": "reference_link"}
+
     def _reference_cycle_failed(self, error):
         """Count silent cycles; latch on the third in a row or any other fault."""
         # A failed invalidation may preserve the original timeout while its
@@ -939,6 +960,7 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                 "observed_monotonic_ns": time.monotonic_ns(),
                 "code": error_code(error),
                 "consecutive": self._reference_consecutive_failed_cycles,
+                **self._reference_failure_context(),
             },
         ][-8:]
         if (
@@ -991,7 +1013,6 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                 )
 
     async def _poll_reference(self) -> dict:
-        self._reference_current_reads = []
         checked_firmware = self._reference_software is None
         if checked_firmware:
             word = await self._read_word(4, 81, stage="reference_firmware")
@@ -1051,6 +1072,9 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             started = datetime.now(UTC)
             mono = time.monotonic_ns()
             successful = False
+            if self.reference_read_only:
+                # Reopening can fail before the first block of the new cycle.
+                self._reference_current_reads = []
             try:
                 await self._prepare_read_link()
                 await self._prepare_reference_link()
@@ -1059,6 +1083,7 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                 successful = True
                 if self.reference_read_only:
                     self._reference_consecutive_failed_cycles = 0
+                    self._read_failure_logged = False
                 return values
             except asyncio.CancelledError:
                 if self.reference_read_only:

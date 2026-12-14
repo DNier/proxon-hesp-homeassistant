@@ -2,6 +2,7 @@
 
 import asyncio
 import socket
+import threading
 from dataclasses import FrozenInstanceError
 from functools import wraps
 
@@ -23,6 +24,59 @@ def config(peer, **changes):
             **changes,
         }
     )
+
+
+@pytest.mark.parametrize("reference", [False, True])
+async def test_runtime_files_checked_off_loop_once_per_open(
+    socket_enabled, monkeypatch, reference
+):
+    loop_thread = threading.get_ident()
+    checked = []
+    proof = strict._runtime_proof
+
+    def observe():
+        checked.append(threading.get_ident())
+        return proof()
+
+    monkeypatch.setattr(strict, "_runtime_proof", observe)
+    async with peer_scope() as peer:
+        port = strict.T300StrictPort(config(peer), reference_read_only=reference)
+        try:
+            assert not checked
+            assert not port.single_frame_writes_verified
+            assert "versions" not in port.runtime_proof
+            await port.start()
+            assert len(checked) == 1 and loop_thread not in checked
+            assert port.runtime_proof["versions"] == strict.REQUIRED_VERSIONS
+            assert port.single_frame_writes_verified is (not reference)
+            assert not peer.requests
+            if not reference:
+                await port.reconnect()
+                assert len(checked) == 2 and loop_thread not in checked
+        finally:
+            await port.close()
+
+
+@pytest.mark.parametrize("reference", [False, True])
+async def test_failed_runtime_check_blocks_client_creation(monkeypatch, reference):
+    def reject():
+        raise strict.StrictPortError("unsupported_runtime_version")
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("unverified client created")
+
+    monkeypatch.setattr(strict, "_runtime_proof", reject)
+    monkeypatch.setattr(strict, "create_async_rtu_client", forbidden)
+    port = strict.T300StrictPort(
+        strict.StrictPortConfig("synthetic.invalid", 4196, 20),
+        reference_read_only=reference,
+    )
+    with pytest.raises(strict.StrictPortError, match="unsupported_runtime_version"):
+        await port.start()
+    assert not port.single_frame_writes_verified
+    assert "versions" not in port.runtime_proof
+    assert not port.connected
+    await port.close()
 
 
 async def test_real_sdk_ack_busy_late_ack_loss_cancel_and_frame_validation(

@@ -3,6 +3,42 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.17.2b10 – T300-Speicherkarte und Wiederverbindung beim HA-Start
+
+Die neue Karte **PROXON T300** zeigt die Temperaturen in Mitte und Boden
+des Speichers, den Warmwasser-Sollwert und den Zustand der Wärmepumpe.
+Nach dem Update das Dashboard neu laden und die Karte hinzufügen.
+Sie nutzt die vorhandenen HA-Entitäten und benötigt keine neuen Abfragen.
+Die Karten für P2 und T300 lassen sich einzeln bearbeiten und verschieben.
+Im Dashboard können sie nebeneinander stehen. Die mobile P2-Ansicht zeigt
+die Luftwege größer und fasst weitere Messwerte in einem aufklappbaren
+Bereich zusammen.
+
+Mit **Schaltzustände anzeigen** lassen sich BDE-LED, Verdichter, Abtauventil
+und Umschaltventil direkt unter der P2-Grafik einblenden. Ein Tipp auf den
+jeweiligen Zustand öffnet die Entitätsdetails. Bestehende Karten behalten
+ihre bisherige Ansicht, bis die Option aktiviert wird.
+
+Ist das Gateway beim Start von Home Assistant noch nicht erreichbar, versucht
+Home Assistant die Einrichtung des T300-Referenzprofils automatisch erneut.
+Das gilt bei einer Zeitüberschreitung oder einem Verbindungsfehler vor der
+ersten Registerabfrage, sofern die alte Verbindung sauber beendet ist.
+Sobald das Gateway antwortet, startet der gewohnte Lesebetrieb.
+
+- Die Prüfung der verwendeten Modbus-Bibliotheken läuft vor dem Öffnen der
+  Verbindung im Hintergrund. Sie blockiert den Hauptthread von HA nicht mehr.
+- Die Diagnose des Referenzprofils zeigt für die letzten acht gezählten
+  Fehlzyklen, ob die Verbindung oder das Lesen eines Registerblocks scheiterte.
+  Nach erfolgreicher Wiederaufnahme erfasst das HA-Protokoll auch den ersten
+  Lesefehler eines erneuten Ausfalls.
+- Ein bereits gespeicherter Lesestopp bleibt erhalten. Das Update aktiviert
+  keine deaktivierten Einträge. Die sieben Leseblöcke, die Behandlung von
+  Lesefehlern im Betrieb, Schreibrechte und Entitätskennungen bleiben gleich.
+- An einer T300 mit Software `0038` reagierte das Display während früherer
+  Modbus-Abfragen zeitweise nicht auf ESC. Die Ursache ist weiterhin offen.
+  Bleibt ein kurzer Druck auf ESC ohne Wirkung, den T300-Eintrag in HA
+  deaktivieren und den Zeitpunkt festhalten.
+
 ## 0.17.2b9 – Vier weitere Einstellungen im T300-Referenzprofil
 
 **Wichtiger Hinweis zur T300:** An einer Referenzanlage mit Software `0038`

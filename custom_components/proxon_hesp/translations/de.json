@@ -477,7 +477,7 @@
       },
       "t300": {
         "title": "T300 – Lesen und Bedienung",
-        "description": "Die Lesestrategie ist vom Anlagenprofil und den gespeicherten Schreibfreigaben getrennt. Das ESPHome-Referenzprofil liest alle 30 Sekunden und sperrt alle Schreibaktionen. Drei fehlgeschlagene Lesezyklen in Folge stoppen es; ungültige Antworten und Fehler beim Schließen oder Verwalten der Verbindung stoppen es sofort. Die Fehlersperre bleibt nach einem Neustart erhalten. Eine Änderung hier aktiviert keinen deaktivierten Eintrag.",
+        "description": "Das ESPHome-Referenzprofil liest alle 30 Sekunden und sperrt alle Schreibaktionen. Ist das Gateway vor der ersten Abfrage nicht erreichbar, versucht HA die Einrichtung erneut. Im Betrieb stoppen drei Fehlzyklen in Folge das Lesen. Ungültige Antworten und Fehler beim Schließen oder Verwalten der Verbindung stoppen es sofort. Eine gespeicherte Sperre bleibt nach einem Neustart erhalten. Die Wahl der Lesestrategie ändert weder das Geräteprofil noch gespeicherte Schreibfreigaben. Deaktivierte Einträge bleiben aus.",
         "data": {
           "t300_legionella_control": "Legionellenfunktion D04 bedienen",
           "t300_clock_minute_qualification": "Begrenzte Minutenprüfung der Geräteuhr freigeben",
