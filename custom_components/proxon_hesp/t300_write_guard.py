@@ -309,11 +309,27 @@ def _flags(mode):
     )
 
 
-def _load(path, entry_id, binding):
+def _require_marker(marker_valid):
+    if marker_valid is not None and marker_valid() is not True:
+        _fail("guard_marker_missing")
+
+
+def _load(path, entry_id, binding, known=None, marker_valid=None):
+    _require_marker(marker_valid)
     with os.fdopen(os.open(path, _flags(os.O_RDONLY)), "rb") as handle:
         _checked_file(handle.fileno())
         fcntl.flock(handle.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
         data, identity = _read(handle.fileno())
+        # A failed fsync can leave a complete new event. Permit recovery of
+        # that suffix, but never forget an already observed pending intent by
+        # accepting a replacement or a shorter, independently valid ledger.
+        if known is not None and (
+            identity != known.identity
+            or len(data) < known.size
+            or hashlib.sha256(memoryview(data)[: known.size]).hexdigest()
+            != known.sha256
+        ):
+            _fail("guard_snapshot_changed")
         return _replay(data, entry_id, binding, identity)
 
 
@@ -388,7 +404,16 @@ def _initialize(path, entry_id, binding, event, allow_create):
         os.close(fd)
 
 
-def _append(path, entry_id, binding, expected, event, reserve_resolution):
+def _verify_current(path, entry_id, binding, expected):
+    if _load(path, entry_id, binding) != expected:
+        _fail("guard_snapshot_changed")
+    return expected
+
+
+def _append(path, entry_id, binding, expected, event, reserve_resolution, marker_valid):
+    # The marker is independent of the ledger. Verify both on the same
+    # executor job before committing either a pending or a terminal event.
+    _require_marker(marker_valid)
     fd = os.open(path, _flags(os.O_RDWR | os.O_APPEND))
     try:
         _checked_file(fd)
@@ -434,11 +459,15 @@ class T300WriteGuard:
         binding,
         executor=asyncio.to_thread,
         require_existing=False,
+        marker_valid=None,
     ):
         if not isinstance(entry_id, str) or not _ENTRY.fullmatch(entry_id):
             _fail("invalid_guard_entry_id")
         if type(require_existing) is not bool or not callable(executor):
             _fail("invalid_guard_configuration")
+        if marker_valid is not None and not callable(marker_valid):
+            _fail("invalid_guard_configuration")
+        self._marker_valid = marker_valid
         self._path, self._entry_id = Path(path), entry_id
         self._binding = _binding(binding)
         self._executor, self._require_existing = executor, require_existing
@@ -533,11 +562,27 @@ class T300WriteGuard:
                 not self._require_existing,
             )
 
+    async def verify_current(self):
+        """Refuse a missing or superseded ledger without adopting a new snapshot."""
+        async with self._lock:
+            if not self.ready:
+                _fail("guard_not_ready")
+            await self._io(
+                _verify_current, self._path, self._entry_id, self._binding, self._state
+            )
+
     async def reload(self):
-        """Explicitly reload an existing ledger; never recreate a missing one."""
+        """Recover complete appends to the known ledger without losing its prefix."""
         async with self._lock:
             self._attempted = True
-            await self._io(_load, self._path, self._entry_id, self._binding)
+            await self._io(
+                _load,
+                self._path,
+                self._entry_id,
+                self._binding,
+                self._state,
+                self._marker_valid,
+            )
 
     async def arm(self, intent):
         checked = _intent(intent)
@@ -556,6 +601,7 @@ class T300WriteGuard:
                 self._state,
                 event,
                 True,
+                self._marker_valid,
             )
             return token
 
@@ -579,4 +625,5 @@ class T300WriteGuard:
                 self._state,
                 event,
                 False,
+                self._marker_valid,
             )

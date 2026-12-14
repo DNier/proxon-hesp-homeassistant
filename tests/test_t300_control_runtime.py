@@ -38,6 +38,7 @@ async def prepared(hass, tmp_path, monkeypatch):
         data={"profile": "t300_v38_modbus", "host": "synthetic.test", "port": 4196},
     )
     entry.add_to_hass(hass)
+    entry.mock_state(hass, ConfigEntryState.LOADED)
     port = Port()
     port.config = SimpleNamespace(host="synthetic.test", port=4196, unit_id=20)
     port.words.update(WORDS)
@@ -59,6 +60,7 @@ async def prepared(hass, tmp_path, monkeypatch):
     yield entry, coordinator, port, guard
     coordinator.commands.close()
     await coordinator.acquisition.stop()
+    entry.mock_state(hass, ConfigEntryState.NOT_LOADED)
 
 
 async def test_prepared_d04_reads_and_writes_on_the_same_owner_with_durable_ack(
@@ -75,6 +77,75 @@ async def test_prepared_d04_reads_and_writes_on_the_same_owner_with_durable_ack(
     assert guard.pending is None
     assert port.writes == 1
     assert port.words[3, 39] == 1
+
+
+@pytest.mark.parametrize("configured", [True, False])
+async def test_existing_d04_reading_matches_verified_control_in_one_update(
+    prepared, configured
+):
+    _entry, coordinator, port, _guard = prepared
+    previous = not configured
+    port.words[3, 25] = int(previous)
+    coordinator.control_state["legionella_config"] = previous
+    coordinator.data = {**coordinator.data, "legionella_configured": previous}
+    old = coordinator.data
+    poll = dict(coordinator.last_poll)
+    updates = []
+
+    def observe():
+        updates.append(
+            (
+                coordinator.control_state["legionella_config"],
+                coordinator.data["legionella_configured"],
+            )
+        )
+
+    remove = coordinator.async_add_listener(observe)
+    try:
+        result = await coordinator.async_set_legionella(configured)
+    finally:
+        remove()
+    assert result.status == "readback_verified"
+    assert updates == [(configured, configured)]
+    assert old["legionella_configured"] is previous
+    assert coordinator.data == {**old, "legionella_configured": configured}
+    assert coordinator.last_poll == poll
+    assert port.writes == 1
+
+
+async def test_lost_d04_ack_keeps_old_reading_until_explicit_reconciliation(
+    prepared,
+):
+    _entry, coordinator, port, guard = prepared
+    coordinator.data = {**coordinator.data, "legionella_configured": False}
+    port.mode = "lost_ack"
+    with pytest.raises(CommandUnconfirmed):
+        await coordinator.async_set_legionella(True)
+    assert coordinator.data["legionella_configured"] is False
+    assert coordinator.control_state["legionella_config"] is False
+    port.words[4, 13] = OSError("synthetic core unavailable")
+    await coordinator.async_refresh()
+    assert not coordinator.last_update_success
+    poll = dict(coordinator.last_poll)
+    result = await coordinator.commands.reconcile(
+        expected_operation_id=guard.pending["operation_id"], expected_raw=1
+    )
+    assert result.status == "explicitly_reconciled"
+    assert coordinator.data["legionella_configured"] is True
+    assert coordinator.control_state["legionella_config"] is True
+    assert not coordinator.last_update_success
+    assert coordinator.last_poll == poll
+    assert port.writes == 1
+
+
+async def test_d04_readback_does_not_add_a_reading_to_standard_data(prepared):
+    _entry, coordinator, port, _guard = prepared
+    before = dict(coordinator.data)
+    assert "legionella_configured" not in before
+    await coordinator.async_set_legionella(True)
+    assert coordinator.data == before
+    assert coordinator.control_state["legionella_config"] is True
+    assert port.writes == 1
 
 
 async def test_target_readback_publishes_to_existing_target_without_new_sensor(

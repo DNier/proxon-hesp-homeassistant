@@ -54,7 +54,9 @@ class Port:
     async def read_holding_registers(self, address, count):
         return await self._read(3, address, count)
 
-    async def write_register_once(self, address, value):
+    async def write_register_once(self, address, value, *, before_dispatch=None):
+        if before_dispatch is not None:
+            before_dispatch()
         self.calls.append((6, address, value))
         self.writes += 1
         self.last_address = address
@@ -460,3 +462,42 @@ async def test_reconciliation_requires_the_concrete_pending_operation():
         await command.reconcile(expected_raw=1, expected_operation_id="stale-operation")
     assert port.calls == calls
     assert command.inhibited
+
+
+@pytest.mark.parametrize("where", ["reload", "firmware", "readback", "unchanged"])
+async def test_generic_reconciliation_does_not_outlive_owner(where):
+    port = Port("lost_ack")
+    cmd = controller(port)
+    with pytest.raises(CommandUnconfirmed):
+        await cmd.apply(propose_d04(True))
+    before = cmd.write_guard.pending
+    previous = port.writes
+    port.calls.clear()
+    reload_guard = cmd.write_guard.reload
+    read = port._read
+
+    async def reload_with_revocation():
+        await reload_guard()
+        if where == "reload":
+            cmd.revoke_intents()
+
+    async def read_then_revoke(function, address, count):
+        word = await read(function, address, count)
+        if (where, address) in (("firmware", 81), ("readback", 25)):
+            cmd.revoke_intents()
+        return word
+
+    cmd.write_guard.reload = reload_with_revocation
+    port._read = read_then_revoke
+    action = cmd.reconcile(expected_raw=1, expected_operation_id=before["operation_id"])
+    if where == "unchanged":
+        result = await action
+        assert result.status == "explicitly_reconciled" and not result.acknowledged
+        assert not cmd.inhibited and cmd.write_guard.pending is None
+    else:
+        with pytest.raises(CommandRejected, match="intent_revoked"):
+            await action
+        assert cmd.inhibited and cmd.write_guard.pending == before
+    length = {"reload": 0, "firmware": 1, "readback": 2, "unchanged": 2}[where]
+    assert port.calls == [(4, 81), (3, 25)][:length]
+    assert port.writes == previous == 1 and not cmd.operation_lock.locked()

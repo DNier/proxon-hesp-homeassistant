@@ -71,7 +71,10 @@ und PV-Vorrang (D05) aus den vorhandenen Abfragen.
 Die Einrichtung prüft das ausgewählte Profil am angegebenen Gateway.
 Seit 0.17.2b3 ergänzt im Standardprofil eine ausdrückliche,
 standardmäßig ausgeschaltete D04-Option einen Schalter für die gespeicherte
-Legionellenfunktion. 0.17.2b4 ergänzt eine davon getrennte, ebenfalls zunächst
+Legionellenfunktion. Die getrennte Variante **ESPHome-Referenz mit D04-Schalter**
+verwendet denselben Schalter und die sieben vorhandenen Leseblöcke. Sie
+erfordert die D04-Option. Das reine Leseprofil bleibt unverändert.
+0.17.2b4 ergänzt eine davon getrennte, ebenfalls zunächst
 ausgeschaltete Qualifikationsaktion ausschließlich für das Minutenwort H201.
 Eine vollständige DateTime-/Kalenderbedienung oder DST-Automatik ist damit nicht
 freigegeben. [Bedienung und Abnahmegrenzen](docs/T300_WRITE_ACCEPTANCE.md).

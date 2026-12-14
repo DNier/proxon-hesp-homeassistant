@@ -7,7 +7,7 @@ code is included. This is a read strategy within the existing T300 identity.
 
 from .const import (
     CONF_T300_READ_STRATEGY,
-    T300_READ_ESPHOME_REFERENCE,
+    T300_BLOCK_STRATEGIES,
     T300_READ_STANDARD,
 )
 
@@ -39,7 +39,7 @@ def read_strategy(options) -> str:
     value = options.get(CONF_T300_READ_STRATEGY, T300_READ_STANDARD)
     if type(value) is not str or value not in (
         T300_READ_STANDARD,
-        T300_READ_ESPHOME_REFERENCE,
+        *T300_BLOCK_STRATEGIES,
     ):
         raise ValueError("invalid_t300_read_strategy")
     return value

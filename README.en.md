@@ -85,7 +85,10 @@ profile also shows the electric heater setpoint (D01), display standby delay
 (D03), Legionella setting (D04) and PV priority (D05) from existing reads.
 [Register details (German)](docs/T300_REGISTER_MATRIX.md).
 Since 0.17.2b3, the standard profile's explicit, disabled-by-default
-D04 option adds a switch for the configured Legionella function. Version
+D04 option adds a switch for the configured Legionella function. The separate
+**ESPHome reference with D04 switch** strategy requires the same opt-in
+and reuses the seven existing read blocks. The read-only selection stays
+read-only even with a stored opt-in. Version
 0.17.2b4 adds a separate, also disabled-by-default qualification action for
 the H201 minute word only. This does not qualify full DateTime/calendar controls
 or automatic DST. See [control and acceptance limits](docs/T300_WRITE_ACCEPTANCE.md).
