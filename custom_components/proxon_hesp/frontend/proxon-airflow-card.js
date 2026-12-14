@@ -1023,6 +1023,21 @@
     };
   }
 
+  // Keep the receipt deadline live, but leave unchanged DOM nodes alone.
+  function setIfChanged(target, key, value) {
+    if (target[key] !== value) target[key] = value;
+  }
+
+  function setAriaLabel(element, label) {
+    if (element.getAttribute("aria-label") !== label) element.setAttribute("aria-label", label);
+  }
+
+  function setStyle(style, name, value = "") {
+    if (style.getPropertyValue(name) === value) return;
+    if (value) style.setProperty(name, value);
+    else style.removeProperty(name);
+  }
+
   class ProxonAirflowCard extends HTMLElement {
     constructor() {
       super();
@@ -1139,7 +1154,7 @@
         maximumAge: maximumAge * SECOND,
       };
       this.bindings = undefined;
-      this.heading.textContent = this.config.name ?? this.text(TITLE);
+      setIfChanged(this.heading, "textContent", this.config.name ?? this.text(TITLE));
       this.render();
     }
 
@@ -1149,17 +1164,17 @@
 
     set hass(hass) {
       this.ha = hass;
-      this.diagram.dataset.theme = hass.themes?.darkMode === true ? "dark" : "light";
+      setIfChanged(this.diagram.dataset, "theme", hass.themes?.darkMode === true ? "dark" : "light");
       if (this.language !== hass.language) {
         this.language = hass.language;
-        this.heading.textContent = this.config?.name ?? this.text(TITLE);
+        setIfChanged(this.heading, "textContent", this.config?.name ?? this.text(TITLE));
         for (const element of this.shadowRoot.querySelectorAll("[data-label]")) {
-          element.textContent = this.text(element.dataset.label);
+          setIfChanged(element, "textContent", this.text(element.dataset.label));
         }
         for (const element of this.shadowRoot.querySelectorAll("[data-aria-label]")) {
-          element.setAttribute("aria-label", this.text(element.dataset.ariaLabel));
+          setAriaLabel(element, this.text(element.dataset.ariaLabel));
         }
-        this.receiver.title = this.text("Gateway-Details öffnen");
+        setIfChanged(this.receiver, "title", this.text("Gateway-Details öffnen"));
       }
       this.render();
     }
@@ -1185,8 +1200,8 @@
       if (wide === this.wideLayout) return;
       this.wideLayout = wide;
       if (wide) this.compactDiagnosticsOpen = this.diagnostics.open;
-      this.diagnostics.dataset.layout = wide ? "wide" : "compact";
-      this.diagnostics.open = wide || this.compactDiagnosticsOpen === true;
+      setIfChanged(this.diagnostics.dataset, "layout", wide ? "wide" : "compact");
+      setIfChanged(this.diagnostics, "open", wide || this.compactDiagnosticsOpen === true);
       const detailContainer = wide ? this.compressorReadout : this.diagnosticReadings;
       detailContainer.append(...this.compressorDetails);
     }
@@ -1219,7 +1234,7 @@
     renderSwitchStates(states, entities, fresh) {
       let visible = false;
       for (const { key, name, button, value } of this.switches) {
-        button.hidden = !this.config.showSwitchStates || !entities[key];
+        setIfChanged(button, "hidden", !this.config.showSwitchStates || !entities[key]);
         if (button.hidden) continue;
         visible = true;
         const source = states[entities[key]];
@@ -1227,29 +1242,29 @@
         const known = state === "on" || state === "off";
         const inferred = known && key === "bde_green_led" && source.attributes?.state_basis === "inferred_continuity";
         const label = known ? this.text(state === "on" ? "Ein" : "Aus") : "–";
-        button.disabled = !source;
-        button.dataset.state = known ? state : "unknown";
-        value.textContent = inferred ? `≈ ${label}` : label;
-        button.title = inferred ? this.text("Abgeleitet") : "";
-        button.setAttribute("aria-label", [this.text(name), known ? label : this.text("Keine Daten"), button.title]
+        setIfChanged(button, "disabled", !source);
+        setIfChanged(button.dataset, "state", known ? state : "unknown");
+        setIfChanged(value, "textContent", inferred ? `≈ ${label}` : label);
+        setIfChanged(button, "title", inferred ? this.text("Abgeleitet") : "");
+        setAriaLabel(button, [this.text(name), known ? label : this.text("Keine Daten"), button.title]
           .filter(Boolean).join(", "));
       }
-      this.switchRow.hidden = !visible;
+      setIfChanged(this.switchRow, "hidden", !visible);
     }
 
     renderReadings(states, entities, receiver, fresh) {
       this.renderSwitchStates(states, entities, fresh);
-      this.receiver.textContent = this.text(receiver.status);
-      this.receiver.disabled = !states[entities.connection];
+      setIfChanged(this.receiver, "textContent", this.text(receiver.status));
+      setIfChanged(this.receiver, "disabled", !states[entities.connection]);
 
       // PROXON marks each source unavailable when its own reading expires.
       // HA's last_updated can stay unchanged even as a stable value is received.
-      this.receiver.dataset.state = fresh ? "fresh" : "unknown";
-      this.diagram.dataset.receipt = fresh ? "fresh" : "unavailable";
+      setIfChanged(this.receiver.dataset, "state", fresh ? "fresh" : "unknown");
+      setIfChanged(this.diagram.dataset, "receipt", fresh ? "fresh" : "unavailable");
       const stage = fresh ? numericState(states[entities.controller_fan_level]) : null;
       if (Number.isInteger(stage) && stage >= 1 && stage <= 4) {
-        this.diagram.dataset.fanStage = String(stage);
-      } else {
+        setIfChanged(this.diagram.dataset, "fanStage", String(stage));
+      } else if (this.diagram.dataset.fanStage !== undefined) {
         delete this.diagram.dataset.fanStage;
       }
       // The room's extract air is the shared reference for both outlets.
@@ -1258,8 +1273,8 @@
         supply_temperature: temperatureTone(celsiusState(states[entities.supply_temperature]), extract),
         exhaust_temperature: temperatureTone(celsiusState(states[entities.exhaust_temperature]), extract),
       };
-      this.diagram.dataset.supplyTone = outletTones.supply_temperature;
-      this.diagram.dataset.exhaustTone = outletTones.exhaust_temperature;
+      setIfChanged(this.diagram.dataset, "supplyTone", outletTones.supply_temperature);
+      setIfChanged(this.diagram.dataset, "exhaustTone", outletTones.exhaust_temperature);
       const compressorRunning = fresh && numericState(states[entities.compressor_rpm]) > 0;
       const coilTones = {};
       for (const { key, position, inlet, fan } of COILS) {
@@ -1268,12 +1283,12 @@
           ? temperatureTone(celsiusState(states[entities[key]]), celsiusState(states[entities[inlet]]))
           : "unknown";
         coilTones[key] = tone;
-        this.diagram.dataset[`${position}Tone`] = tone;
+        setIfChanged(this.diagram.dataset, `${position}Tone`, tone);
       }
       const remainingDays = fresh ? numericState(states[entities.filter_days]) : null;
       const filterDue = remainingDays === 0;
-      this.diagram.dataset.filterState = filterDue ? "due" : "neutral";
-      this.filterNotice.hidden = !filterDue;
+      setIfChanged(this.diagram.dataset, "filterState", filterDue ? "due" : "neutral");
+      setIfChanged(this.filterNotice, "hidden", !filterDue);
       for (const [key, field] of this.fields) {
         const { button, value, status, optionalControl, name, rawKey, detailName } = field;
         const entityId = entities[key];
@@ -1282,7 +1297,7 @@
         const isBypass = key === "bypass_status";
         const isPercent = key.endsWith("_percent");
         const isDrive = key.endsWith("_rpm");
-        if (optionalControl) optionalControl.hidden = !entityId && !rawEntityId;
+        if (optionalControl) setIfChanged(optionalControl, "hidden", !entityId && !rawEntityId);
         const reading = fresh && !isBypass ? numericState(source) : null;
         const known = reading !== null && (!isDrive || reading >= 0)
           && (!isPercent || (reading >= 0 && reading <= 100));
@@ -1291,44 +1306,39 @@
         const showRaw = rawEntityId && (!entityId || (!known && rawKnown));
         field.entityId = showRaw ? rawEntityId : entityId;
         if (rawKey) {
-          if (known) button.style.setProperty("--fan-control", `${reading}%`);
-          else button.style.removeProperty("--fan-control");
+          setStyle(button.style, "--fan-control", known ? `${reading}%` : "");
         }
-        if (detailName) detailName.textContent = this.text(showRaw ? "Stellwert (Rohwert)" : name);
+        if (detailName) setIfChanged(detailName, "textContent", this.text(showRaw ? "Stellwert (Rohwert)" : name));
         const bypassKnown = isBypass && fresh && (source?.state === "on" || source?.state === "off");
         const state = !(known || (showRaw && rawKnown)) ? "unknown" : isDrive && reading > 0 ? "running" : "stopped";
-        button.disabled = !states[field.entityId];
-        button.dataset.state = bypassKnown ? source.state : state;
-        if (showRaw && rawKnown) {
-          value.textContent = new Intl.NumberFormat(this.ha.language || "de", { maximumFractionDigits: 1 }).format(rawReading);
-        } else {
-          value.textContent = bypassKnown ? this.text(source.state === "on" ? "Ein" : "Aus")
-            : known ? this.format(source, reading, isDrive, isPercent) : "–";
-        }
+        setIfChanged(button, "disabled", !states[field.entityId]);
+        setIfChanged(button.dataset, "state", bypassKnown ? source.state : state);
+        const label = showRaw && rawKnown
+          ? new Intl.NumberFormat(this.ha.language || "de", { maximumFractionDigits: 1 }).format(rawReading)
+          : bypassKnown ? this.text(source.state === "on" ? "Ein" : "Aus")
+          : known ? this.format(source, reading, isDrive, isPercent) : "–";
+        setIfChanged(value, "textContent", label);
         if (status) {
           const description = isDrive ? (state === "running" ? "Läuft" : "Stillstand")
             : OUTLET_STATUS[outletTones[key]] ?? COIL_STATUS[coilTones[key]] ?? "";
-          status.textContent = this.text(known || bypassKnown ? description : fresh ? "Keine Daten" : receiver.status);
-          status.hidden = !status.textContent;
+          setIfChanged(status, "textContent", this.text(known || bypassKnown ? description : fresh ? "Keine Daten" : receiver.status));
+          setIfChanged(status, "hidden", !status.textContent);
         }
-        if (key === "compressor_rpm") this.compressor.dataset.state = state;
+        if (key === "compressor_rpm") setIfChanged(this.compressor.dataset, "state", state);
         if (isBypass) {
-          this.bypass.dataset.state = !bypassKnown ? "unknown" : source.state === "on" ? "active" : "inactive";
+          setIfChanged(this.bypass.dataset, "state", !bypassKnown ? "unknown" : source.state === "on" ? "active" : "inactive");
         }
         for (const path of this.airPaths[key] ?? []) {
-          path.dataset.state = state;
+          setIfChanged(path.dataset, "state", state);
         }
         const motion = this.motionStyles[key];
-        if (motion && state === "running") {
-          const { ductPeriod, fanPeriod } = fanMotion(reading);
-          motion.duct.setProperty("--duct-period", ductPeriod);
-          motion.fan.setProperty("--fan-period", fanPeriod);
-        } else if (motion) {
-          motion.duct.removeProperty("--duct-period");
-          motion.fan.removeProperty("--fan-period");
+        if (motion) {
+          const periods = state === "running" ? fanMotion(reading) : null;
+          setStyle(motion.duct, "--duct-period", periods?.ductPeriod);
+          setStyle(motion.fan, "--fan-period", periods?.fanPeriod);
         }
       }
-      this.diagnostics.hidden = this.diagnosticFields.every(({ optionalControl }) => optionalControl.hidden);
+      setIfChanged(this.diagnostics, "hidden", this.diagnosticFields.every(({ optionalControl }) => optionalControl.hidden));
     }
 
     format(source, reading, isDrive, isPercent) {

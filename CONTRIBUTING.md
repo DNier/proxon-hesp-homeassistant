@@ -7,22 +7,16 @@ welcome. Preserve the protocol boundary between the two profiles:
   connection per HESP entry; setup, reconnect and recording must not add polling
   or control commands. The manual clock button and the opt-in daylight saving
   switch share the existing calendar command.
-- **T300** is an explicitly selected, separate read-only Modbus profile. Setup
-  validates known registers at the configured endpoint and unit ID; regular
-  standard polling uses the allowlisted FC03/FC04 single-register reads at a
-  30-second interval. No read starts between seconds 57 and 3 of a UTC
-  minute. The explicit ESPHome reference read strategy instead uses seven
-  pinned block ranges with a strict read-only owner. It never repeats a
-  request, reopens only a link its port closed, and latches its stop after
-  three consecutive failed cycles or at once on any other fault. Keep its
-  writes and extra candidate queries disabled. A separate D04 strategy uses
-  the same blocks and stop behavior. Only an explicit switch request can
-  write H25 in that strategy. Writes exist only behind the
-  explicit, disabled-by-default D04 and clock-minute options with their
-  durable guard. Preserve the existing profile/device IDs and durable history.
-  Use serialized requests and an exclusive connection lifecycle. Do not add
-  other writes, network/address scans or HESP controls to this profile. See
-  [T300 setup and boundaries (German)](docs/T300.md).
+- **T300** is a separate Modbus profile with read-only defaults. Setup checks
+  the configured endpoint and unit ID. The standard plan reads 17 individual
+  registers every 30 seconds. The ESPHome reference strategies use seven fixed
+  ranges. Keep manual snapshots separate from this schedule and recordings.
+  A read-only strategy must never grant writes. Each block control variant
+  permits one capability only, for D04, Menu B or the bounded H201 experiment.
+  D04 and H201 also require their respective options. Preserve the existing
+  device and entity IDs, exclusive connection, pending command history and
+  stop policy. Never retry a write, automatically roll it back or send probes
+  to other endpoints. See [T300 setup and boundaries (German)](docs/T300.md).
 
 ## Development setup
 

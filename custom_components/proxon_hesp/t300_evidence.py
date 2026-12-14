@@ -14,7 +14,7 @@ from array import array
 from bisect import bisect_right
 from datetime import UTC, datetime
 
-from .const import T300_READ_ESPHOME_D04, T300_READ_ESPHOME_REFERENCE
+from .const import T300_BLOCK_CONTROLS, T300_READ_ESPHOME_REFERENCE
 from .t300_reference import REFERENCE_RANGES
 
 MAX_DURATION_SECONDS = 48 * 60 * 60
@@ -60,19 +60,27 @@ class T300EvidenceRecorder:
         max_entries=MAX_ENTRIES,
         max_bytes=MAX_BYTES,
         reference_read_only=False,
-        d04_control=False,
+        control_strategy=None,
     ):
         if type(reference_read_only) is not bool:
             raise ValueError("invalid_reference_read_only")
-        if type(d04_control) is not bool or (d04_control and reference_read_only):
+        if control_strategy is not None and (
+            reference_read_only
+            or type(control_strategy) is not str
+            or control_strategy not in T300_BLOCK_CONTROLS
+        ):
             raise ValueError("invalid_reference_control_mode")
         self.reference_read_only = reference_read_only
-        self.uses_reference_blocks = reference_read_only or d04_control
+        self.uses_reference_blocks = reference_read_only or control_strategy is not None
         self._strategy_fields = {}
-        if d04_control:
+        if control_strategy is not None:
             self._strategy_fields = {
-                "read_strategy": T300_READ_ESPHOME_D04,
-                "control_mode": "d04",
+                "read_strategy": control_strategy,
+                "control_mode": {
+                    "legionella_config": "d04",
+                    "clock_minute_qualification": "h201",
+                    "target_temperature": "h0",
+                }[T300_BLOCK_CONTROLS[control_strategy]],
             }
         elif reference_read_only:
             self._strategy_fields = {"read_strategy": T300_READ_ESPHOME_REFERENCE}

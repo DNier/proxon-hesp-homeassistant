@@ -477,7 +477,7 @@
       },
       "t300": {
         "title": "T300 reading and controls",
-        "description": "Both ESPHome profiles read every 30 seconds. The read-only profile blocks all writes. To control D04, select the profile with the switch and enable D04 control. If the gateway is unreachable before the first read, HA retries setup. During operation, three consecutive failed cycles stop polling. Invalid replies and connection cleanup or lifecycle faults stop it immediately. A saved stop survives restarts.",
+        "description": "The ESPHome profiles read every 30 seconds. The read-only profile blocks all writes. To control D04, select the profile with the switch and enable D04 control. If the gateway is unreachable before the first read, HA retries setup. During operation, three consecutive failed cycles stop polling. Invalid replies and connection cleanup or lifecycle faults stop it immediately. A saved stop survives restarts.",
         "data": {
           "t300_legionella_control": "Control legionella setting D04",
           "t300_clock_minute_qualification": "Allow bounded device-clock minute qualification",
@@ -487,7 +487,7 @@
         "data_description": {
           "t300_legionella_control": "Adds a switch for the configured D04 selection. Turning on that switch can enable the device’s high-temperature function. This option cannot be changed during an active acquisition.",
           "t300_clock_minute_qualification": "Off by default. Allows only the explicitly invoked diagnostic action that advances the minute by two. Requires a fresh complete calendar baseline, 24-hour format, firmware 0038 and F17. D04 never grants this permission. Cannot be changed during an acquisition; no automatic time synchronization, date or DST change.",
-          "t300_read_strategy": "Both reference profiles read the same seven blocks. Only the D04 variant allows changing the legionella setting with control enabled. Both keep clock writes disabled.",
+          "t300_read_strategy": "All reference profiles poll the same seven blocks. Menu B only allows water temperature changes in 0.1 °C steps. D04 and minute qualification each require their own option. The read-only profile permits no changes.",
           "t300_reference_reset": "Only explicitly for the next agreed test. This entry must be disabled and have a stored reference error stop. Resetting starts no connection and does not enable the entry. All other settings and write history are retained."
         }
       }
@@ -497,7 +497,8 @@
       "invalid_input": "Enter a valid value.",
       "t300_acquisition_active": "T300 acquisition is running. Try again after it completes.",
       "t300_reference_reset_requires_disabled": "Disable the entry before resetting an existing reference error stop.",
-      "t300_d04_permission_required": "Enable D04 control or select the read-only strategy."
+      "t300_d04_permission_required": "Enable D04 control or select the read-only strategy.",
+      "t300_clock_permission_required": "Enable the minute check or select the read-only profile."
     }
   },
   "config_subentries": {
@@ -646,7 +647,7 @@
     },
     "reconcile_t300_command": {
       "name": "Reconcile pending T300 command by reading",
-      "description": "Rereads a pending operation’s current value and durably confirms it. Sends no write or rollback. After a connection failure, explicitly reload the entry first.",
+      "description": "Check the current D04 or Menu B value. In the read-only reference profile this action waits for the next regular poll. It sends no write. A missing acknowledgement remains unconfirmed.",
       "fields": {
         "config_entry_id": {
           "name": "Integration entry"
@@ -657,7 +658,27 @@
         },
         "expected_raw": {
           "name": "Expected current raw value",
-          "description": "For D04: 0 = off, 1 = on. A different readback leaves the operation inhibited."
+          "description": "For D04 enter 0 for off or 1 for on. For Menu B enter tenths of a degree, e.g. 500 for 50.0 °C. A mismatch leaves the operation pending."
+        }
+      }
+    },
+    "read_t300_counter_words": {
+      "name": "T300 · Read counter registers once",
+      "description": "Reads I47 through I56 once in the read-only reference profile. Returns raw values for comparison with the system info screen. Mapping and units are unverified.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Integration entry",
+          "description": "Select the separate T300 entry."
+        }
+      }
+    },
+    "read_t300_clock": {
+      "name": "T300 · Read date and time",
+      "description": "Reads D06 once over the existing connection. Shows the possible offset and which date and time fields differ from Home Assistant. The device clock stays unchanged.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Integration entry",
+          "description": "Select the separate T300 entry."
         }
       }
     },
@@ -680,14 +701,14 @@
     },
     "reconcile_t300_clock_minute": {
       "name": "Read-only reconciliation of pending T300 minute qualification",
-      "description": "Reads a complete calendar for the exact pending minute-qualification operation and compares it with the supplied expected words. Does not require the device write permission and sends no write or rollback.",
+      "description": "Reads the device clock twice and closes the specified journal entry if both readings match the expected calendar. Also works in the read-only reference profile. The clock stays unchanged and a missing write acknowledgement remains unconfirmed.",
       "fields": {
         "config_entry_id": {
           "name": "Integration entry"
         },
         "expected_words": {
           "name": "Expected seven calendar words",
-          "description": "List in direct H200–206 order: hour, minute, ISO weekday, day, month, year offset from 2000, format. Qualification requires starting minute 10–50, an exact +2 target, and format 1."
+          "description": "Use the seven current values returned by Read date and time in order of hour, minute, ISO weekday, day, month, year offset from 2000 and display format. Any valid minute can be reconciled."
         },
         "operation_id": {
           "name": "Operation ID",
@@ -730,6 +751,18 @@
     "t300_entry_required": {
       "message": "A separate T300 entry is required."
     },
+    "t300_counter_read_unavailable": {
+      "message": "This action requires current data from the read-only reference profile with no capture in progress."
+    },
+    "t300_counter_read_failed": {
+      "message": "No complete counter data with valid timestamps was available. The read was not repeated."
+    },
+    "t300_clock_read_unavailable": {
+      "message": "Reading the clock requires an active reference profile with recent data and no capture in progress."
+    },
+    "t300_clock_read_failed": {
+      "message": "The T300 returned no unambiguous 24-hour time. The clock was not changed."
+    },
     "t300_no_recent_data": {
       "message": "A successful T300 update is required before starting acquisition."
     },
@@ -761,7 +794,7 @@
       "message": "The pending T300 command could not be reconciled by reading. Check the operation ID, current raw value and connection; no write was sent."
     },
     "t300_reference_read_only": {
-      "message": "Both reference profiles record the seven regular blocks only. Remove the additional diagnostic groups."
+      "message": "A reference profile recording cannot include additional register groups."
     }
   },
   "selector": {
@@ -769,7 +802,9 @@
       "options": {
         "standard": "Standard",
         "esphome_reference_2026_5": "ESPHome reference 2026.5 — read only",
-        "esphome_reference_d04": "ESPHome reference with D04 switch"
+        "esphome_reference_d04": "ESPHome reference with D04 switch",
+        "esphome_reference_clock": "ESPHome reference with D06 minute check (+2 min)",
+        "esphome_reference_menu_b": "ESPHome reference with water setpoint control (Menu B, 20–55 °C)"
       }
     }
   }

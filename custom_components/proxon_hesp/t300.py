@@ -24,14 +24,26 @@ from .const import (
     CONF_T300_REFERENCE_STOPPED,
     CONF_UNIT_ID,
     DEFAULT_T300_UNIT_ID,
+    T300_BLOCK_CONTROLS,
     T300_BLOCK_STRATEGIES,
-    T300_READ_ESPHOME_D04,
     T300_READ_ESPHOME_REFERENCE,
 )
 from .t300_acquisition import INDEPENDENT_GROUPS, T300Acquisition
-from .t300_clock import decode_clock
-from .t300_clock_qualification import ClockMinuteResult
-from .t300_commands import CommandRejected, CommandResult, T300Commands, WritePolicy
+from .t300_clock import decode_clock, describe_clock
+from .t300_clock_qualification import (
+    ClockMinuteResult,
+    before_deadline,
+    read_block_calendar,
+)
+from .t300_commands import (
+    CommandRejected,
+    CommandResult,
+    T300Commands,
+    WritePolicy,
+    pending_register,
+    reconcile_clock_readback,
+    reconcile_register_readback,
+)
 from .t300_minute_guard import GUARD_END_SECOND, GUARD_START_SECOND, minute_edge_delay
 from .t300_read_diagnostics import (
     BACKEND_INVOKED,
@@ -43,6 +55,7 @@ from .t300_read_diagnostics import (
 )
 from .t300_read_recovery import ReadRecovery
 from .t300_reference import (
+    COUNTER_SNAPSHOT,
     REFERENCE_ESPHOME_VERSION,
     REFERENCE_RANGES,
     REFERENCE_SLOW_RESPONSE_SECONDS,
@@ -206,6 +219,7 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
         self._minute_edge_wait_seconds = 0.0
         self.closing = False
         self.operation_lock = asyncio.Lock()
+        self._poll_finished = asyncio.Condition(self.operation_lock)
         self.acquisition = T300Acquisition(
             hass,
             operation_lock=self.operation_lock,
@@ -213,7 +227,9 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                 CONF_UNIT_ID, DEFAULT_T300_UNIT_ID
             ),
             reference_read_only=self.reference_read_only,
-            d04_control=self.strategy == T300_READ_ESPHOME_D04,
+            control_strategy=self.strategy
+            if self.strategy in T300_BLOCK_CONTROLS
+            else None,
         )
         self.last_poll: dict = {}
         self._poll_id = 0
@@ -381,6 +397,7 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             write_guard=write_guard,
             is_current=self._control_owner_current,
             can_write=lambda: False,
+            check_clock_request=self._check_clock_request,
             on_result=self._control_result,
         )
 
@@ -419,6 +436,7 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             write_guard=write_guard,
             is_current=self._control_owner_current,
             can_write=self._control_write_ready,
+            check_clock_request=self._check_clock_request,
             on_result=self._control_result,
         )
         self._bound_control_binding = write_guard.binding
@@ -489,7 +507,7 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             and (self.data or {}).get("software") == "0038"
             and not self.reference_stopped
             and (
-                self.strategy == T300_READ_ESPHOME_D04
+                self.strategy in T300_BLOCK_CONTROLS
                 or (self.data or {}).get("modbus_write_enabled") is True
             )
         )
@@ -507,7 +525,7 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                 and words is not None
                 and observations
                 and observations[-1].words == words
-                and len(observations[-1].requests) == 14
+                and observations[-1].complete
             ):
                 observation = observations[-1]
                 first, last = observation.requests[0], observation.requests[-1]
@@ -536,7 +554,7 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             self._target_raw = result.after_raw
             data = dict(self.data or {})
             data["target_temperature"] = result.after_raw / 10
-            # A targeted readback is not a successful full 17-word poll. Keep
+            # A targeted readback does not replace a complete poll. Keep
             # its availability and timer unchanged, including after reconcile.
             self.data = data
             self.async_update_listeners()
@@ -567,6 +585,95 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
         # Native entity preparation is not evidence for a writable calendar.
         raise CommandRejected("t300_clock_write_procedure_unverified")
 
+    def _check_clock_request(self):
+        if self.acquisition.recording:
+            raise CommandRejected("t300_acquisition_conflict")
+        if self.uses_reference_blocks and minute_edge_delay(_utcnow()):
+            raise CommandRejected("clock_minute_boundary")
+
+    def _check_reference_reader(self):
+        self._ensure_reading_allowed()
+        if (
+            not self.uses_reference_blocks
+            or not self._read_recovery_current()
+            or self.hass.config_entries.async_get_entry(self._entry.entry_id)
+            is not self._entry
+            or self._entry.data is not self._control_data
+            or self._entry.options is not self._control_options
+            or not self.last_update_success
+            or (self.data or {}).get("software") != "0038"
+            or self.acquisition.recording
+            or not self.unit.connected
+        ):
+            raise _ReadingNotAllowed("reference_snapshot_unavailable")
+
+    async def _snapshot_read_failure(self, exc):
+        # Manual diagnostics neither consume the failed poll budget nor retry.
+        if (
+            not _countable_reference_error(exc)
+            or self.unit.cleanup_failed
+            or self.unit.callback_failed
+        ):
+            self._stop_reference_reading(exc)
+            await self._close_read_recovery_link()
+
+    async def _manual_snapshot(self, *, counters: bool):
+        """Serialize a single explicit snapshot with the existing reference polls."""
+        async with self.operation_lock:
+            unit = self.unit
+
+            def check_owner():
+                self._check_reference_reader()
+                if self.unit is not unit or (
+                    counters
+                    and (not self.reference_read_only or not unit.reference_read_only)
+                ):
+                    raise _ReadingNotAllowed("reference_snapshot_unavailable")
+
+            check_owner()
+            delay = minute_edge_delay(_utcnow())
+            if delay:
+                await _guard_sleep(delay)
+            start = _utcnow()
+
+            def at_dispatch():
+                nonlocal start
+                check_owner()
+                start = _utcnow()
+                if minute_edge_delay(start):
+                    raise _ReadingNotAllowed("clock_minute_boundary")
+
+            try:
+                read = unit.read_counter_words if counters else unit.read_clock_words
+                words = await read(at_dispatch)
+            except (ModbusError, OSError) as exc:
+                await self._snapshot_read_failure(exc)
+                raise
+            end = _utcnow()
+            check_owner()
+            if end < start:
+                raise ValueError("invalid_snapshot_interval")
+            return words, start, end
+
+    async def async_read_clock(self) -> dict:
+        """One user-requested calendar snapshot on the existing reference link."""
+        words, start, end = await self._manual_snapshot(counters=False)
+        return describe_clock(words, self._timezone, start, end)
+
+    async def async_read_counter_words(self) -> dict:
+        """Return raw evidence only. No units, inferred labels or sensor updates."""
+        words, start, end = await self._manual_snapshot(counters=True)
+        function, address, count = COUNTER_SNAPSHOT
+        return {
+            "software": self._reference_software,
+            "function": function,
+            "address": address,
+            "count": count,
+            "words": words,
+            "observed_from_utc": start.isoformat(),
+            "observed_until_utc": end.isoformat(),
+        }
+
     async def async_qualify_clock_minute(self, *, expected_words, target_minute):
         """One explicitly requested experiment; never expose a DateTime control."""
         if self.commands is None:
@@ -578,12 +685,125 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             expected_words=expected_words, target_minute=target_minute
         )
 
+    def _reference_readback_owner(self):
+        """Bind manual reconciliation to the existing read-only entry and port."""
+        from .t300_connection import command_guard_binding
+
+        guard = self.reference_guard
+        unit = self.unit
+        if not self.reference_read_only or guard is None:
+            raise CommandRejected("t300_durable_write_guard_unavailable")
+
+        def check_current():
+            try:
+                self._check_reference_reader()
+            except UpdateFailed:
+                raise CommandRejected("t300_command_owner_unavailable") from None
+            if (
+                self.reference_guard is not guard
+                or self.commands is not None
+                or self.unit is not unit
+                or not unit.reference_read_only
+                or self._reference_software != "0038"
+                or guard.entry_id != self._entry.entry_id
+                or guard.binding != command_guard_binding(self._entry)
+                or guard.binding
+                != command_guard_binding(self._entry, port_config=unit.config)
+            ):
+                raise CommandRejected("t300_command_owner_unavailable")
+
+        return guard, unit, check_current
+
+    async def async_reconcile_command(self, *, expected_raw, operation_id):
+        """Use the next regular poll in reference mode with no extra device I/O."""
+        if self.commands is not None:
+            return await self.commands.reconcile(
+                expected_raw=expected_raw, expected_operation_id=operation_id
+            )
+        guard, _, check_current = self._reference_readback_owner()
+        async with self._poll_finished:
+            check_current()
+            try:
+                await guard.reload()
+            except Exception:
+                raise CommandRejected("t300_write_guard_recovery_failed") from None
+            check_current()
+            pending = guard.pending
+            if pending is None or pending["operation_id"] != operation_id:
+                raise CommandRejected("t300_reconciliation_operation_changed")
+            previous = pending_register(pending)
+            if type(expected_raw) is not int or not (
+                expected_raw in (0, 1)
+                if previous.address == 25
+                else 50 <= expected_raw <= 800
+            ):
+                raise CommandRejected("invalid_expected_reconciliation_value")
+
+            # Condition.wait_for releases the operation lock for the poll. Never
+            # start a refresh, consume the cached sample or wait through a failure.
+            next_poll = self._poll_id + 1
+            try:
+                # Allow time for minute-edge spacing and a slow cycle.
+                async with asyncio.timeout(POLL_INTERVAL.total_seconds() + 20):
+                    await self._poll_finished.wait_for(
+                        lambda: self._poll_id >= next_poll
+                    )
+            except TimeoutError:
+                raise CommandRejected("t300_reconciliation_read_failed") from None
+            check_current()
+            if (
+                self.last_poll.get("poll_id") != next_poll
+                or self.last_poll.get("success") is not True
+                or guard.pending != pending
+            ):
+                raise CommandRejected("t300_reconciliation_read_failed")
+            after = self._reference_raw.get(f"3:{previous.address}")
+            if type(after) is not int:
+                raise CommandRejected("t300_reconciliation_read_failed")
+            result = await reconcile_register_readback(
+                previous, expected_raw, after, guard
+            )
+            check_current()
+            return result
+
     async def async_reconcile_clock_minute(self, *, expected_words, operation_id):
         """Read and retain a complete calendar without a write or rollback."""
-        if self.commands is None or self.uses_reference_blocks:
-            raise CommandRejected("t300_durable_write_guard_unavailable")
-        return await self.commands.reconcile_clock_minute(
-            expected_words=expected_words, expected_operation_id=operation_id
+        if self.commands is not None:
+            return await self.commands.reconcile_clock_minute(
+                expected_words=expected_words, expected_operation_id=operation_id
+            )
+        guard, unit, check_current = self._reference_readback_owner()
+
+        async def observe(deadline):
+            # The normal seven blocks never recheck I81. Only an explicit
+            # reconciliation after a reopen needs a new firmware observation.
+            self._check_clock_request()
+            try:
+                if not unit.reference_firmware_verified:
+                    firmware = await before_deadline(
+                        unit.read_input_registers(81, 1), deadline
+                    )
+                    check_current()
+                    if firmware != [38]:
+                        raise CommandRejected("unsupported_t300_firmware")
+                return await read_block_calendar(
+                    unit,
+                    deadline,
+                    check_current,
+                    before_dispatch=self._check_clock_request,
+                )
+            except (ModbusError, OSError) as exc:
+                await self._snapshot_read_failure(exc)
+                raise
+
+        return await reconcile_clock_readback(
+            expected_words=expected_words,
+            expected_operation_id=operation_id,
+            operation_lock=self.operation_lock,
+            write_guard=guard,
+            check_current=check_current,
+            observe=observe,
+            on_confirmed=self._control_result,
         )
 
     async def _read_controls(self) -> None:
@@ -1006,7 +1226,7 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             or getattr(self.unit, "connected", True) is not False
         ):
             return
-        if self.strategy == T300_READ_ESPHOME_D04:
+        if self.strategy in T300_BLOCK_CONTROLS:
             self._revoke_read_recovery_intents()
             self._reference_reopens += 1
             await self.control_owner.async_reconnect_for_read(
@@ -1183,6 +1403,8 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                     if self.acquisition.recording:
                         await self.acquisition.stop("reference_error")
                 await self.acquisition.flush()
+                if self.reference_read_only:
+                    self._poll_finished.notify_all()
                 if reference_cleanup_error is not None:
                     raise UpdateFailed(
                         "T300 reference cleanup failed"

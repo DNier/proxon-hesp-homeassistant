@@ -9,6 +9,7 @@ I/O and consistency checks across separate register reads belong to the caller.
 
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from math import ceil, floor
 from typing import Literal
 from zoneinfo import ZoneInfo
 
@@ -95,3 +96,65 @@ def decode_clock(
         observed_at_utc=observed_at_utc,
         observed_at_local=observed_at_local,
     )
+
+
+def _compare_display(clock: T300Clock, start_utc: datetime) -> dict:
+    """Compare displayed fields only when the entire call fits one HA minute."""
+    host = clock.observed_at_local.replace(second=0, microsecond=0)
+    if start_utc < host.astimezone(UTC):
+        return {"status": "ha_minute_changed", "differences": None}
+
+    device = clock.device_minute
+    fields = {
+        "hour": (device.hour, host.hour),
+        "minute": (device.minute, host.minute),
+        "iso_weekday": (device.isoweekday(), host.isoweekday()),
+        "day": (device.day, host.day),
+        "month": (device.month, host.month),
+        "year": (device.year, host.year),
+    }
+    differences = {
+        name: {"device": value, "ha": reference}
+        for name, (value, reference) in fields.items()
+        if value != reference
+    }
+    if not differences:
+        return {"status": "same_minute", "differences": {}}
+    behind = device.astimezone(UTC) < host.astimezone(UTC)
+    return {
+        "status": "device_behind" if behind else "device_ahead",
+        "differences": differences,
+    }
+
+
+def describe_clock(
+    words: list[int], timezone: ZoneInfo, start: datetime, end: datetime
+) -> dict:
+    """Describe one observation without assuming a device second or a write order."""
+    clock = decode_clock(words, timezone=timezone, observed_at=end)
+    if start.utcoffset() is None:
+        raise ValueError("invalid_clock_interval")
+    start_utc = start.astimezone(UTC)
+    if start_utc > clock.observed_at_utc:
+        raise ValueError("invalid_clock_interval")
+    minute = clock.device_minute.astimezone(UTC)
+    # The actual sample falls somewhere inside the host call. Round outwards.
+    return {
+        "device_date": clock.device_minute.date().isoformat(),
+        "device_time": clock.device_minute.strftime("%H:%M"),
+        "iso_weekday": clock.device_minute.isoweekday(),
+        "display_format": clock.display_format,
+        "assumed_timezone": timezone.key,
+        "ha_local": clock.observed_at_local.isoformat(timespec="seconds"),
+        "display_comparison": _compare_display(clock, start_utc),
+        "observed_from_utc": start_utc.isoformat(),
+        "observed_until_utc": clock.observed_at_utc.isoformat(),
+        "device_minus_ha_seconds_min": floor(
+            (minute - clock.observed_at_utc).total_seconds()
+        ),
+        "device_minus_ha_seconds_max_exclusive": ceil(
+            (minute - start_utc).total_seconds()
+        )
+        + 60,
+        "words": list(clock.raw_words),
+    }

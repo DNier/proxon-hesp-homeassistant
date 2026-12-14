@@ -394,6 +394,12 @@ async def test_optional_target_requires_a_separately_sourced_bounded_range(conte
         frozenset({"target_temperature"}),
         WriteRange(25, 55, 0.5, "synthetic-explicit-device-acceptance"),
     )
+    with pytest.raises(module.ControlSetupError, match="opt_in_required"):
+        await prepare(context, policy)
+    hass, entry, _, _ = context
+    hass.config_entries.async_update_entry(
+        entry, options={module.CONF_T300_READ_STRATEGY: module.T300_READ_ESPHOME_TARGET}
+    )
     owner = await prepare(context, policy)
     assert owner.policy == policy
     assert "device_datetime" not in owner.policy.allowed_capabilities

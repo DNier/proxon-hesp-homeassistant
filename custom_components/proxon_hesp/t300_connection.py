@@ -22,8 +22,8 @@ from .const import (
     CONF_UNIT_ID,
     DEFAULT_T300_UNIT_ID,
     PROFILE_T300,
+    T300_BLOCK_CONTROLS,
     T300_BLOCK_STRATEGIES,
-    T300_READ_ESPHOME_D04,
 )
 from .hesp.transport import NoSupportedData
 from .t300 import T300Coordinator
@@ -34,16 +34,22 @@ from .t300_reference import (
     read_strategy,
 )
 from .t300_write_guard import WriteGuardError
+from .t300_write_plan import WriteRange
+
+# Menu B observed on the reference controller 0038. This is not the D01 range.
+MENU_B_0038 = WriteRange(20, 55, 0.1, "T300:0038:menu-B:v1")
 
 PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR]
 
 
 def _platforms(coordinator):
-    return (
-        [*PLATFORMS, Platform.SWITCH]
-        if "legionella_config" in getattr(coordinator, "control_capabilities", ())
-        else PLATFORMS
-    )
+    capabilities = getattr(coordinator, "control_capabilities", ())
+    platforms = list(PLATFORMS)
+    if "legionella_config" in capabilities:
+        platforms.append(Platform.SWITCH)
+    if "target_temperature" in capabilities:
+        platforms.append(Platform.NUMBER)
+    return platforms
 
 
 async def _close_link(unit, owner=None) -> None:
@@ -150,10 +156,18 @@ async def async_setup_t300_entry(hass: HomeAssistant, entry: ConfigEntry) -> boo
     except ValueError as err:
         raise ConfigEntryError("Invalid T300 read strategy") from err
     if strategy in T300_BLOCK_STRATEGIES:
-        with_d04 = strategy == T300_READ_ESPHOME_D04
-        if with_d04 and entry.options.get(CONF_T300_LEGIONELLA_CONTROL) is not True:
+        control = T300_BLOCK_CONTROLS.get(strategy)
+        if (
+            control == "legionella_config"
+            and entry.options.get(CONF_T300_LEGIONELLA_CONTROL) is not True
+        ):
             raise ConfigEntryError("D04 control requires explicit permission")
-        return await _async_setup_reference_entry(hass, entry, with_d04=with_d04)
+        if (
+            control == "clock_minute_qualification"
+            and entry.options.get(CONF_T300_CLOCK_MINUTE_QUALIFICATION) is not True
+        ):
+            raise ConfigEntryError("D06 qualification requires explicit permission")
+        return await _async_setup_reference_entry(hass, entry, control=control)
 
     from .t300_control_setup import (
         ControlSetupError,
@@ -253,11 +267,11 @@ async def async_setup_t300_entry(hass: HomeAssistant, entry: ConfigEntry) -> boo
 
 
 async def _async_setup_reference_entry(
-    hass: HomeAssistant, entry: ConfigEntry, *, with_d04: bool
+    hass: HomeAssistant, entry: ConfigEntry, *, control: str | None
 ) -> bool:
     """Let HA retry an unreachable gateway only before the first read.
 
-    Both strategies share the start and stop rules. The read-only selection
+    All block profiles share the start and stop rules. The read-only selection
     never prepares a writer, even with a saved control opt-in.
     """
     from .t300_control_setup import (
@@ -293,9 +307,13 @@ async def _async_setup_reference_entry(
 
     try:
         ensure_current()
-        if with_d04:
+        if control is not None:
             policy = WritePolicy(
-                enabled=True, allowed_capabilities=frozenset({"legionella_config"})
+                enabled=True,
+                allowed_capabilities=frozenset({control}),
+                temperature_range=MENU_B_0038
+                if control == "target_temperature"
+                else None,
             )
             owner = await async_prepare_control_owner(hass, entry, policy)
             unit = owner.port

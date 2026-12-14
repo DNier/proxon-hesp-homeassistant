@@ -13,8 +13,7 @@ for about 95 seconds. This establishes the D04 write path on that device; it
 does not establish the device's high-temperature schedule, its temperature
 or other firmware.
 
-The unreleased minute-qualification prototype below does not change the release
-version or qualify the complete date/time procedure.
+The bounded minute experiment does not qualify complete date/time control.
 
 ## Reference blocks with D04
 
@@ -36,14 +35,15 @@ blocks is still outstanding.
 ## Prepared behavior
 
 An explicit, disabled-by-default option adds a native switch for the configured
-D04 selection, using the existing entry's device identity. Target-temperature
-and calendar entities remain dormant foundations; setup offers neither.
-Unknown values stay unavailable;
-service calls do not optimistically change displayed state.
+D04 selection, using the existing entry's device identity. The separate Menu B
+profile adds a target-temperature number based on the observed
+20.0–55.0 °C range and 0.1 °C step on software 0038. Physical acceptance of H0
+is pending. There is no calendar entity. Unknown values stay unavailable.
+Service calls do not optimistically change displayed state.
 
-The coordinator binds a strict owner only when D04 or the separate minute
-qualification option is explicitly enabled. Without either option, the existing
-17-register read plan and entity identities remain the baseline. Existing marked
+The standard strategy binds a strict control owner only when D04 or the separate
+minute qualification option is explicitly enabled. With both options off, the
+standard strategy keeps the 17-register read plan and entity identities. Existing marked
 history can still be loaded for an explicit, read-only reconciliation; setup
 never creates or resolves an intent through that path.
 Calendar proposals are not executable: no accepted direct clock-write procedure
@@ -84,9 +84,16 @@ previous device's pending intent. Setup retains a separate creation marker and
 a monotonic internal entry
 option, requiring the existing ledger on subsequent setups. Missing or corrupt
 history never becomes a new empty ledger. Disabling D04 control preserves both
-markers and the ledger; reenabling it cannot resolve pending work. After a
-transport error, explicitly reload the entry before read-only reconciliation;
-there is no automatic command replay or rollback.
+markers and the ledger. Reenabling it cannot resolve pending work. After a
+transport error, wait for the read connection to recover before reconciling.
+
+In the read-only reference profile this action waits for the next regular
+seven-block poll. It reads H0 from the H0–H3 block or H25 from its own block.
+The action issues no additional requests. It releases the operation lock while
+waiting and checks ownership, operation ID and poll completion again under the
+same lock. A failed poll, a different value or a timeout leaves the intent open.
+Even a matching current state carries `acknowledged=false` for the lost echo.
+Normal polling alone never reconciles a pending intent.
 
 Unload revokes the command owner before waiting for its operation lock. Policy
 generations prevent a queued request from reviving after disable/re-enable.
@@ -135,7 +142,7 @@ Marketplace. Preserve existing entities and user metadata. Synthetic transport,
 storage and entity tests remain evidence about the code, not a substitute for
 the display/device checks or the [actual reference-window review](T300_ANALYSIS.md).
 
-## Unreleased, bounded H201 minute qualification
+## Bounded H201 minute qualification
 
 `t300_clock_minute_qualification` is a separate, disabled-by-default option.
 Enabling D04 never grants this capability. No DateTime entity, automatic clock
@@ -147,6 +154,13 @@ two minutes larger. The before-minute must be 10–50. The words must decode as 
 valid, unambiguous `Europe/Berlin` calendar with a matching ISO weekday and format
 1. Twelve-hour mode, DST folds/gaps and unsupported calendars are rejected.
 Berlin is an explicit validation context, not a detected device timezone.
+
+The standard strategy reads the seven fields individually. In the D06
+reference variant each calendar observation uses two complete FC03 responses
+from H200 through H206. No fallback to individual reads is attempted. The
+read-only clock comparison requests a single block and never arms a command.
+The separate read-only reconciliation of a pending minute request requires
+two matching blocks and a firmware check on the current connection.
 
 The same strict owner, operation lock and global durable guard cover D04 and
 this action. The executor freshly reads firmware and F17, then all seven words

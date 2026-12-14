@@ -1,0 +1,594 @@
+"""Manual clock and counter snapshots on a simulated T300. No live hardware."""
+
+import asyncio
+from datetime import UTC, datetime
+
+import pytest
+import voluptuous as vol
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.proxon_hesp import const as c
+from custom_components.proxon_hesp import t300
+from custom_components.proxon_hesp import t300_strict_port as strict
+from custom_components.proxon_hesp.t300_reference import REFERENCE_RANGES
+from tests.test_t300 import WORDS
+
+
+@pytest.fixture
+async def calendar_entry(hass, monkeypatch, tmp_path, strategy):
+    hass.config.config_dir = str(tmp_path)
+    await hass.config.async_set_time_zone("Europe/Berlin")
+    monkeypatch.setattr(t300, "INTER_READ_DELAY", 0)
+    monkeypatch.setattr(
+        t300, "_utcnow", lambda: datetime(2026, 1, 2, 15, 13, 30, tzinfo=UTC)
+    )
+    words = {
+        **WORDS,
+        (3, 3): 420,
+        (3, 9): 3,
+        (3, 10): 0,
+        (3, 25): 0,
+        (3, 39): 1,
+        (4, 23): 2,
+        (4, 59): 10,
+        (4, 60): 1,
+    }
+    clock = [16, 13, 5, 2, 1, 26, 1]
+    opened, calls = [], []
+
+    async def connect(client):
+        assert not opened
+        opened.append(client)
+
+    async def disconnect(client):
+        opened.remove(client)
+
+    def reader(fn):
+        async def read(client, addr, count):
+            assert opened == [client]
+            calls.append((fn, addr, count))
+            if (fn, addr, count) == REFERENCE_RANGES[-1] and mode[0] == "partial":
+                raise TimeoutError
+            if (fn, addr, count) == (4, 47, 10):
+                if mode[0] == "counter_timeout":
+                    raise TimeoutError
+                return list(range(47, 56 if mode[0] == "short_counter" else 57))
+            if (fn, addr, count) == (3, 200, 7):
+                if calls.count((3, 200, 7)) == 2 and mode[0] == "rollover":
+                    clock[1] += 1
+                return list(clock)
+            return [words[fn, i] for i in range(addr, addr + count)]
+
+        return read
+
+    mode = [None]
+
+    async def write(client, address, value):
+        assert opened == [client] and mode[0] in ("ok", "lost")
+        calls.append((6, address, value))
+        if address == 201:
+            clock[1] = value
+        else:
+            assert address in (0, 25)
+            words[3, address] = value
+        if mode[0] == "lost":
+            raise TimeoutError
+        return value
+
+    for name, value in {
+        "connect": connect,
+        "disconnect": disconnect,
+        "connected": property(lambda client: client in opened),
+        "read_input_registers": reader(4),
+        "read_holding_registers": reader(3),
+        "write_single_register": write,
+    }.items():
+        monkeypatch.setattr(strict.AsyncModbusClient, name, value)
+
+    entry = MockConfigEntry(
+        domain=c.DOMAIN,
+        title="Synthetic T300",
+        unique_id="synthetic-calendar",
+        data={
+            c.CONF_PROFILE: c.PROFILE_T300,
+            "host": "synthetic.invalid",
+            "port": 4196,
+            "unit_id": 20,
+        },
+        options={
+            c.CONF_T300_READ_STRATEGY: strategy,
+            c.CONF_T300_LEGIONELLA_CONTROL: True,
+            c.CONF_T300_CLOCK_MINUTE_QUALIFICATION: True,
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    try:
+        yield entry, calls, words, clock, mode
+    finally:
+        await hass.config_entries.async_unload(entry.entry_id)
+    assert not opened
+
+
+@pytest.mark.parametrize(
+    ("strategy", "address", "target"),
+    [(c.T300_READ_ESPHOME_D04, 25, 1), (c.T300_READ_ESPHOME_TARGET, 0, 501)],
+)
+async def test_reader_reconciles_on_next_regular_poll(
+    hass, calendar_entry, monkeypatch, address, target
+):
+    """Lose one ACK, reload without controls and use only normal reference reads."""
+    from custom_components.proxon_hesp.t300_commands import CommandUnconfirmed
+
+    entry, calls, words, _, mode = calendar_entry
+    owner = entry.runtime_data
+    mode[0] = "lost"
+    before = words[3, address]
+    with pytest.raises(CommandUnconfirmed):
+        if address == 25:
+            await owner.async_set_legionella(True)
+        else:
+            await owner.async_set_target_temperature(target / 10)
+    pending = owner.reference_guard.pending
+    assert pending and words[3, address] == target
+    assert [call for call in calls if call[0] == 6] == [(6, address, target)]
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    hass.config_entries.async_update_entry(
+        entry, options={c.CONF_T300_READ_STRATEGY: c.T300_READ_ESPHOME_REFERENCE}
+    )
+    words[3, 39] = 0
+    calls.clear()
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    reader = entry.runtime_data
+    assert reader.commands is None and reader.control_owner is None
+    assert reader.unit.reference_read_only
+    assert calls == [(4, 81, 1), *REFERENCE_RANGES]
+    guard = reader.reference_guard
+    assert guard.pending == pending
+    token = pending["operation_id"]
+    calls.clear()
+
+    async def reconcile(raw=target, operation_id=token):
+        return await hass.services.async_call(
+            c.DOMAIN,
+            "reconcile_t300_command",
+            {
+                "config_entry_id": entry.entry_id,
+                "expected_raw": raw,
+                "operation_id": operation_id,
+            },
+            blocking=True,
+            return_response=True,
+        )
+
+    with pytest.raises(ServiceValidationError) as err:
+        await reconcile(operation_id=("0" if token[0] != "0" else "1") + token[1:])
+    assert err.value.translation_key == "t300_reconciliation_failed"
+    with pytest.raises(ServiceValidationError):
+        await reconcile(raw=2 if address == 25 else 801)
+    await reader.acquisition.start(3600, [])
+    with pytest.raises(ServiceValidationError):
+        await reconcile()
+    await reader.acquisition.stop()
+    assert not calls and guard.pending == pending
+
+    started = asyncio.Event()
+    original_wait = reader._poll_finished.wait
+
+    async def waiting():
+        started.set()
+        return await original_wait()
+
+    monkeypatch.setattr(reader._poll_finished, "wait", waiting)
+
+    async def request():
+        started.clear()
+        task = asyncio.create_task(reconcile())
+        await asyncio.wait_for(started.wait(), 2)
+        assert not calls and not task.done()
+        return task
+
+    # Even though the setup poll already matched, a fresh mismatch must fail.
+    task = await request()
+    words[3, address] = before
+    await reader.async_refresh()
+    with pytest.raises(ServiceValidationError):
+        await task
+    assert calls == list(REFERENCE_RANGES) and guard.pending == pending
+    calls.clear()
+    task = await request()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert not calls and guard.pending == pending
+
+    words[3, address] = target
+    # A communication failure after H0 and H25 invalidates the entire sample.
+    mode[0] = "partial"
+    task = await request()
+    await reader.async_refresh()
+    with pytest.raises(ServiceValidationError):
+        await task
+    assert not reader.last_update_success and guard.pending == pending
+    assert calls == list(REFERENCE_RANGES)
+    calls.clear()
+    mode[0] = "ok"
+    await reader.async_refresh()
+    assert calls == list(REFERENCE_RANGES)
+    assert reader.last_update_success and guard.pending == pending
+    calls.clear()
+    task = await request()
+    await reader.async_refresh()
+    result = await task
+    assert result["status"] == "explicitly_reconciled"
+    assert result["operation_id"] == token
+    assert result["address"] == address and result["after_raw"] == target
+    assert result["acknowledged"] is False and result["write_attempted"] is False
+    assert calls == list(REFERENCE_RANGES)
+    assert reader.read_diagnostics["reference"]["pending"] is None
+    await guard.reload()
+    assert guard.pending is None
+    calls.clear()
+    with pytest.raises(ServiceValidationError):
+        await reconcile()
+    assert not calls
+    await reader.async_refresh()
+    assert calls == list(REFERENCE_RANGES)
+
+
+@pytest.mark.parametrize("strategy", c.T300_BLOCK_STRATEGIES)
+async def test_fixed_counter_block_only_in_pure_reader(hass, calendar_entry, strategy):
+    entry, calls, _, _, _ = calendar_entry
+    owner = entry.runtime_data
+    calls.clear()
+    before = dict(owner.last_poll)
+    original = dict(owner.data)
+
+    async def request(**extra):
+        return await hass.services.async_call(
+            c.DOMAIN,
+            "read_t300_counter_words",
+            {"config_entry_id": entry.entry_id, **extra},
+            blocking=True,
+            return_response=True,
+        )
+
+    with pytest.raises(vol.Invalid):
+        await request(address=47)
+    with pytest.raises(ValueError):
+        await owner.unit.read_input_registers(47, 10)
+    if strategy != c.T300_READ_ESPHOME_REFERENCE:
+        with pytest.raises(ServiceValidationError):
+            await request()
+        with pytest.raises(strict.StrictPortError):
+            await owner.unit.read_counter_words(lambda: None)
+        assert not calls
+        return
+    await owner.acquisition.start(3600, [])
+    with pytest.raises(ServiceValidationError):
+        await request()
+    await owner.acquisition.stop()
+    assert not calls
+
+    assert await request() == {
+        "function": 4,
+        "address": 47,
+        "count": 10,
+        "software": "0038",
+        "observed_from_utc": "2026-01-02T15:13:30+00:00",
+        "observed_until_utc": "2026-01-02T15:13:30+00:00",
+        "words": list(range(47, 57)),
+    }
+    assert calls == [(4, 47, 10)]
+    assert owner.last_poll == before and owner.data == original
+    await owner.async_refresh()
+    assert calls == [(4, 47, 10), *REFERENCE_RANGES]
+
+
+@pytest.mark.parametrize("strategy", [c.T300_READ_ESPHOME_REFERENCE])
+@pytest.mark.parametrize("fault", ["short_counter", "counter_timeout"])
+async def test_counter_failure_no_fallback(hass, calendar_entry, fault):
+    entry, calls, _, _, mode = calendar_entry
+    calls.clear()
+    mode[0] = fault
+    with pytest.raises(HomeAssistantError) as error:
+        await hass.services.async_call(
+            c.DOMAIN,
+            "read_t300_counter_words",
+            {"config_entry_id": entry.entry_id},
+            blocking=True,
+            return_response=True,
+        )
+    assert error.value.translation_key == "t300_counter_read_failed"
+    assert calls == [(4, 47, 10)]
+    owner = entry.runtime_data
+    mode[0] = None
+    calls.clear()
+    await owner.async_refresh()
+    if fault == "short_counter":
+        assert owner.reference_stopped
+        assert calls == []
+    else:
+        assert owner.last_update_success and not owner.reference_stopped
+        assert calls == list(REFERENCE_RANGES)
+
+
+@pytest.mark.parametrize("strategy", c.T300_BLOCK_STRATEGIES)
+async def test_manual_snapshot_never_enters_a_poll(hass, monkeypatch, calendar_entry):
+    entry, calls, _, clock, _ = calendar_entry
+    runtime = entry.runtime_data
+
+    async def snapshot():
+        return await hass.services.async_call(
+            c.DOMAIN,
+            "read_t300_clock",
+            {"config_entry_id": entry.entry_id},
+            blocking=True,
+            return_response=True,
+        )
+
+    assert calls == [(4, 81, 1), *REFERENCE_RANGES]
+    calls.clear()
+    before = runtime.read_diagnostics["reference"]["last_complete_poll_reads"]
+    old_poll = dict(runtime.last_poll)
+    with pytest.raises(ValueError):
+        await runtime.unit.read_holding_registers(200, 7)
+    with monkeypatch.context() as m:
+        m.setattr(type(runtime.acquisition), "recording", property(lambda _: True))
+        with pytest.raises(ServiceValidationError):
+            await snapshot()
+    assert calls == []
+    result = await snapshot()
+    assert calls == [(3, 200, 7)]
+    assert result["words"] == clock
+    assert (
+        result["device_date"],
+        result["device_time"],
+        result["iso_weekday"],
+    ) == ("2026-01-02", "16:13", 5)
+    assert result["device_minus_ha_seconds_min"] == -30
+    assert result["device_minus_ha_seconds_max_exclusive"] == 30
+    assert result["display_comparison"] == {"status": "same_minute", "differences": {}}
+    assert runtime.last_poll == old_poll
+    assert runtime.read_diagnostics["reference"]["last_complete_poll_reads"] == before
+    assert runtime.control_state["clock_words"] is None
+    clock[2] = 4
+    with pytest.raises(HomeAssistantError):
+        await snapshot()
+    assert calls == [(3, 200, 7)] * 2
+    calls.clear()
+    await runtime.async_refresh()
+    assert calls == list(REFERENCE_RANGES)
+
+
+@pytest.mark.parametrize("strategy", c.T300_BLOCK_STRATEGIES)
+async def test_only_clock_variant_can_change_h201(hass, calendar_entry, strategy):
+    entry, calls, words, clock, mode = calendar_entry
+    runtime = entry.runtime_data
+    assert calls == [(4, 81, 1), *REFERENCE_RANGES]
+    calls.clear()
+    expected = list(clock)
+    block = (3, 200, 7)
+    preflight = [(4, 81, 1), (3, 39, 1)]
+
+    async def qualify():
+        return await hass.services.async_call(
+            c.DOMAIN,
+            "qualify_t300_clock_minute",
+            {
+                "config_entry_id": entry.entry_id,
+                "expected_words": expected,
+                "target_minute": 15,
+            },
+            blocking=True,
+            return_response=True,
+        )
+
+    if strategy != c.T300_READ_ESPHOME_CLOCK:
+        with pytest.raises(ServiceValidationError):
+            await qualify()
+        assert calls == []
+        return
+    assert runtime.control_capabilities == {"clock_minute_qualification"}
+    assert runtime.acquisition.summary()["control_mode"] == "h201"
+    assert runtime.acquisition.recorder.records_since(0)["read_strategy"] == strategy
+    with pytest.raises(strict.StrictPortError):
+        await runtime.unit.write_register_once(25, 1)
+    words[3, 39] = 0
+    with pytest.raises(ServiceValidationError):
+        await qualify()
+    assert calls == preflight
+    words[3, 39] = 1
+    mode[0] = "rollover"
+    calls.clear()
+    with pytest.raises(ServiceValidationError):
+        await qualify()
+    assert calls == [*preflight, block, block]
+    assert runtime.commands.write_guard.pending is None
+    clock[:] = expected
+    calls.clear()
+    mode[0] = "ok"
+    response = await qualify()
+    assert calls == [*preflight, block, block, (6, 201, 15), block, block]
+    assert response["status"] == "readback_verified" and response["acknowledged"]
+    assert runtime.commands.write_guard.pending is None
+    assert runtime.control_state["clock_words"] == clock
+    assert len(response["before_observation"]["requests"]) == 2
+    assert len(response["after_observations"][0]["requests"]) == 2
+    calls.clear()
+    await runtime.async_refresh()
+    assert calls == list(REFERENCE_RANGES)
+
+
+@pytest.mark.parametrize("strategy", [c.T300_READ_ESPHOME_CLOCK])
+@pytest.mark.parametrize("return_to_reader", [False, True])
+async def test_clock_link_loss_is_reconciled_without_second_write(
+    hass, calendar_entry, monkeypatch, return_to_reader
+):
+    entry, calls, words, clock, mode = calendar_entry
+    runtime = entry.runtime_data
+    mode[0] = "lost"
+    calls.clear()
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            c.DOMAIN,
+            "qualify_t300_clock_minute",
+            {
+                "config_entry_id": entry.entry_id,
+                "expected_words": list(clock),
+                "target_minute": 15,
+            },
+            blocking=True,
+            return_response=True,
+        )
+    pending = runtime.commands.write_guard.pending
+    assert pending and clock[1] == 15
+    assert [call for call in calls if call[0] == 6] == [(6, 201, 15)]
+    calls.clear()
+    await runtime.async_refresh()
+    assert calls == list(REFERENCE_RANGES)
+    assert runtime.commands.write_guard.pending == pending
+    calls.clear()
+    words[3, 39] = 0
+    if return_to_reader:
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        hass.config_entries.async_update_entry(
+            entry,
+            options={
+                **entry.options,
+                c.CONF_T300_READ_STRATEGY: c.T300_READ_ESPHOME_REFERENCE,
+                c.CONF_T300_CLOCK_MINUTE_QUALIFICATION: False,
+                c.CONF_T300_LEGIONELLA_CONTROL: False,
+            },
+        )
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        runtime = entry.runtime_data
+        assert runtime.commands is None and runtime.control_owner is None
+        assert runtime.unit.reference_read_only
+        assert not runtime.control_capabilities
+        assert calls == [(4, 81, 1), *REFERENCE_RANGES]
+        assert runtime.unit.reference_firmware_verified
+        calls.clear()
+        # The previous firmware observation must not qualify a new connection.
+        mode[0] = "counter_timeout"
+        with pytest.raises(TimeoutError):
+            await runtime.async_read_counter_words()
+        mode[0] = None
+        await runtime.async_refresh()
+        assert calls == [(4, 47, 10), *REFERENCE_RANGES]
+        assert not runtime.unit.reference_firmware_verified
+        calls.clear()
+    guard = runtime.reference_guard
+    assert guard.pending == pending
+    last_poll = runtime.last_poll.copy()
+    token = pending["operation_id"]
+
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            c.DOMAIN,
+            "reconcile_t300_command",
+            {
+                "config_entry_id": entry.entry_id,
+                "operation_id": token,
+                "expected_raw": 1,
+            },
+            blocking=True,
+            return_response=True,
+        )
+    assert not calls and guard.pending == pending
+
+    async def reconcile(operation_id=token):
+        return await hass.services.async_call(
+            c.DOMAIN,
+            "reconcile_t300_clock_minute",
+            {
+                "config_entry_id": entry.entry_id,
+                "expected_words": list(clock),
+                "operation_id": operation_id,
+            },
+            blocking=True,
+            return_response=True,
+        )
+
+    with pytest.raises(ServiceValidationError):
+        await reconcile(("1" if token[0] == "0" else "0") + token[1:])
+    with monkeypatch.context() as m:
+        m.setattr(type(runtime.acquisition), "recording", property(lambda _: True))
+        with pytest.raises(ServiceValidationError):
+            await reconcile()
+    with monkeypatch.context() as m:
+        m.setattr(t300, "_utcnow", lambda: datetime(2026, 1, 2, 15, 15, 58, tzinfo=UTC))
+        with pytest.raises(ServiceValidationError):
+            await reconcile()
+    assert not calls and guard.pending == pending
+    with monkeypatch.context() as m:
+        m.setattr(
+            t300,
+            "_utcnow",
+            lambda: datetime(
+                2026, 1, 2, 15, 15, 58 if (3, 200, 7) in calls else 30, tzinfo=UTC
+            ),
+        )
+        with pytest.raises(ServiceValidationError):
+            await reconcile()
+    assert calls == [(4, 81, 1), (3, 200, 7)] and guard.pending == pending
+    calls.clear()
+    mode[0] = "rollover"
+    with pytest.raises(ServiceValidationError):
+        await reconcile()
+    requests = ([] if return_to_reader else [(4, 81, 1)]) + [(3, 200, 7)] * 2
+    assert calls == requests and guard.pending == pending
+    mode[0] = None
+    calls.clear()
+    response = await reconcile()
+    assert calls == requests
+    assert (
+        response["status"] == "explicitly_reconciled" and not response["acknowledged"]
+    )
+    assert not response["write_attempted"]
+    assert guard.pending is None and runtime.last_poll == last_poll
+    assert runtime.control_state["clock_words"] == clock
+    calls.clear()
+    with pytest.raises(ServiceValidationError):
+        await reconcile()
+    assert calls == []
+    await runtime.async_refresh()
+    assert calls == list(REFERENCE_RANGES)
+
+
+@pytest.mark.parametrize("strategy", [c.T300_READ_ESPHOME_CLOCK])
+async def test_minute_pause_at_final_dispatch_keeps_intent(
+    hass, calendar_entry, monkeypatch
+):
+    entry, calls, _, clock, mode = calendar_entry
+    runtime = entry.runtime_data
+    original = runtime.unit.write_register_once
+
+    async def cross_boundary(*args, **kwargs):
+        with monkeypatch.context() as m:
+            m.setattr(
+                t300, "_utcnow", lambda: datetime(2026, 1, 2, 15, 13, 57, tzinfo=UTC)
+            )
+            return await original(*args, **kwargs)
+
+    monkeypatch.setattr(runtime.unit, "write_register_once", cross_boundary)
+    calls.clear()
+    mode[0] = "ok"
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            c.DOMAIN,
+            "qualify_t300_clock_minute",
+            {
+                "config_entry_id": entry.entry_id,
+                "expected_words": list(clock),
+                "target_minute": 15,
+            },
+            blocking=True,
+            return_response=True,
+        )
+    assert calls == [(4, 81, 1), (3, 39, 1), (3, 200, 7), (3, 200, 7)]
+    assert clock[1] == 13 and runtime.reference_guard.pending is not None
+    calls.clear()
+    await runtime.async_refresh()
+    assert calls == list(REFERENCE_RANGES)

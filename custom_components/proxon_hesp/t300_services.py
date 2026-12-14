@@ -7,6 +7,8 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.update_coordinator import UpdateFailed
+from modbus_connection import ModbusError
 
 from .const import CONF_PROFILE, DOMAIN, PROFILE_T300
 from .t300_acquisition import CANDIDATES
@@ -128,15 +130,16 @@ def async_register_t300_services(hass: HomeAssistant) -> None:
 
     async def reconcile(call: ServiceCall) -> dict:
         coordinator = runtime(call)
-        commands = getattr(coordinator, "commands", None)
-        if commands is None:
+        if getattr(coordinator, "commands", None) is None and not getattr(
+            coordinator, "reference_read_only", False
+        ):
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="t300_control_unavailable"
             )
         try:
-            result = await commands.reconcile(
+            result = await coordinator.async_reconcile_command(
                 expected_raw=call.data["expected_raw"],
-                expected_operation_id=call.data["operation_id"],
+                operation_id=call.data["operation_id"],
             )
         except CommandRejected:
             raise ServiceValidationError(
@@ -144,6 +147,33 @@ def async_register_t300_services(hass: HomeAssistant) -> None:
                 translation_key="t300_reconciliation_failed",
             ) from None
         return asdict(result)
+
+    async def read_counter_words(call: ServiceCall) -> dict:
+        coordinator = runtime(call)
+        try:
+            return await coordinator.async_read_counter_words()
+        except UpdateFailed:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="t300_counter_read_unavailable",
+            ) from None
+        except ModbusError, OSError, ValueError:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="t300_counter_read_failed"
+            ) from None
+
+    async def read_clock(call: ServiceCall) -> dict:
+        coordinator = runtime(call)
+        try:
+            return await coordinator.async_read_clock()
+        except UpdateFailed:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="t300_clock_read_unavailable"
+            ) from None
+        except ModbusError, OSError, ValueError:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="t300_clock_read_failed"
+            ) from None
 
     async def qualify_clock_minute(call: ServiceCall) -> dict:
         coordinator = runtime(call)
@@ -201,6 +231,20 @@ def async_register_t300_services(hass: HomeAssistant) -> None:
         "read_t300_acquisition",
         read,
         schema=READ_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "read_t300_counter_words",
+        read_counter_words,
+        schema=vol.Schema(ENTRY_SCHEMA),
+        supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "read_t300_clock",
+        read_clock,
+        schema=vol.Schema(ENTRY_SCHEMA),
         supports_response=SupportsResponse.ONLY,
     )
     hass.services.async_register(
