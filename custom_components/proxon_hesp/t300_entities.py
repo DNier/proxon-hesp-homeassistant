@@ -22,7 +22,7 @@ from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
 )
 
-from .const import DOMAIN, T300_READ_ESPHOME_REFERENCE
+from .const import DOMAIN, T300_BLOCK_STRATEGIES
 from .t300_reference import read_strategy
 
 type T300ConfigEntry = ConfigEntry[DataUpdateCoordinator[dict[str, Any]]]
@@ -147,7 +147,7 @@ async def async_setup_t300_sensors(
 ) -> None:
     """Expose the T300 sensor allowlist without HESP entities or room children."""
     descriptions = SENSOR_DESCRIPTIONS
-    if read_strategy(entry.options) == T300_READ_ESPHOME_REFERENCE:
+    if read_strategy(entry.options) in T300_BLOCK_STRATEGIES:
         descriptions = (*descriptions, *REFERENCE_SENSOR_DESCRIPTIONS)
     async_add_entities(T300Sensor(entry, item) for item in descriptions)
 
@@ -159,7 +159,7 @@ async def async_setup_t300_binary_sensors(
 ) -> None:
     """Expose reported T300 relay and configuration states without controls."""
     descriptions = BINARY_SENSOR_DESCRIPTIONS
-    if read_strategy(entry.options) == T300_READ_ESPHOME_REFERENCE:
+    if read_strategy(entry.options) in T300_BLOCK_STRATEGIES:
         descriptions = (*descriptions, *REFERENCE_BINARY_SENSOR_DESCRIPTIONS)
     async_add_entities(T300BinarySensor(entry, item) for item in descriptions)
 

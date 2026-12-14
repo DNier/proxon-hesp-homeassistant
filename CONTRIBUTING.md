@@ -15,7 +15,9 @@ welcome. Preserve the protocol boundary between the two profiles:
   pinned block ranges with a strict read-only owner. It never repeats a
   request, reopens only a link its port closed, and latches its stop after
   three consecutive failed cycles or at once on any other fault. Keep its
-  writes and extra candidate queries disabled. Writes exist only behind the
+  writes and extra candidate queries disabled. A separate D04 strategy uses
+  the same blocks and stop behavior. Only an explicit switch request can
+  write H25 in that strategy. Writes exist only behind the
   explicit, disabled-by-default D04 and clock-minute options with their
   durable guard. Preserve the existing profile/device IDs and durable history.
   Use serialized requests and an exclusive connection lifecycle. Do not add

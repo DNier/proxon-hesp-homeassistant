@@ -22,7 +22,7 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DOMAIN
+from .const import DOMAIN, T300_READ_ESPHOME_D04
 from .t300_commands import CommandRejected, CommandUnconfirmed
 from .t300_entities import T300ConfigEntry, T300Entity
 from .t300_write_plan import WriteRange
@@ -131,7 +131,16 @@ class T300Control(T300Entity):
             and getattr(port, "single_frame_writes_verified", False) is True
             and callable(getattr(port, "write_register_once", None))
             and data.get("software") == "0038"
-            and data.get("modbus_write_enabled") is True
+            # F17 is read by the command immediately before D04, never polled.
+            and (
+                data.get("modbus_write_enabled") is True
+                or (
+                    capability == "legionella_config"
+                    and getattr(self.coordinator, "strategy", None)
+                    == T300_READ_ESPHOME_D04
+                    and not self.coordinator.reference_stopped
+                )
+            )
             and not getattr(
                 getattr(self.coordinator, "acquisition", None), "recording", False
             )

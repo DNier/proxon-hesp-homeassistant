@@ -14,7 +14,7 @@ from array import array
 from bisect import bisect_right
 from datetime import UTC, datetime
 
-from .const import T300_READ_ESPHOME_REFERENCE
+from .const import T300_READ_ESPHOME_D04, T300_READ_ESPHOME_REFERENCE
 from .t300_reference import REFERENCE_RANGES
 
 MAX_DURATION_SECONDS = 48 * 60 * 60
@@ -60,10 +60,22 @@ class T300EvidenceRecorder:
         max_entries=MAX_ENTRIES,
         max_bytes=MAX_BYTES,
         reference_read_only=False,
+        d04_control=False,
     ):
         if type(reference_read_only) is not bool:
             raise ValueError("invalid_reference_read_only")
+        if type(d04_control) is not bool or (d04_control and reference_read_only):
+            raise ValueError("invalid_reference_control_mode")
         self.reference_read_only = reference_read_only
+        self.uses_reference_blocks = reference_read_only or d04_control
+        self._strategy_fields = {}
+        if d04_control:
+            self._strategy_fields = {
+                "read_strategy": T300_READ_ESPHOME_D04,
+                "control_mode": "d04",
+            }
+        elif reference_read_only:
+            self._strategy_fields = {"read_strategy": T300_READ_ESPHOME_REFERENCE}
         self.max_entries = _integer(max_entries, 1, MAX_ENTRIES, "max_entries")
         self.max_bytes = _integer(max_bytes, 1, MAX_BYTES, "max_bytes")
         self._sequence = 0
@@ -161,9 +173,9 @@ class T300EvidenceRecorder:
         try:
             _integer(function, 3, 4, "function")
             _integer(address, 0, 0xFFFF, "address")
-            _integer(count, 1, 6 if self.reference_read_only else 1, "count")
+            _integer(count, 1, 6 if self.uses_reference_blocks else 1, "count")
             if (
-                self.reference_read_only
+                self.uses_reference_blocks
                 and (function, address, count) not in REFERENCE_RANGES
             ):
                 raise ValueError("invalid_reference_request")
@@ -255,11 +267,7 @@ class T300EvidenceRecorder:
             end = self._stop_ns if self._stop_ns is not None else time.monotonic_ns()
             elapsed_ns = max(0, min(end, self._deadline_ns) - self._start_ns)
         return {
-            **(
-                {"read_strategy": T300_READ_ESPHOME_REFERENCE}
-                if self.reference_read_only
-                else {}
-            ),
+            **self._strategy_fields,
             "format_version": 1,
             "format": "raw_register_words",
             "validation": "backend_validated_response",

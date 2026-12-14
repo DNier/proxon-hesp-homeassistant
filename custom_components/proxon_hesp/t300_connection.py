@@ -16,12 +16,14 @@ from modbus_connection import ModbusError, ModbusSerialParams
 from .const import (
     CONF_PROFILE,
     CONF_T300_CLOCK_MINUTE_QUALIFICATION,
+    CONF_T300_CONTROL_GUARD_CREATED,
     CONF_T300_LEGIONELLA_CONTROL,
     CONF_T300_REFERENCE_STOPPED,
     CONF_UNIT_ID,
     DEFAULT_T300_UNIT_ID,
     PROFILE_T300,
-    T300_READ_ESPHOME_REFERENCE,
+    T300_BLOCK_STRATEGIES,
+    T300_READ_ESPHOME_D04,
 )
 from .hesp.transport import NoSupportedData
 from .t300 import T300Coordinator
@@ -147,8 +149,11 @@ async def async_setup_t300_entry(hass: HomeAssistant, entry: ConfigEntry) -> boo
         strategy = read_strategy(entry.options)
     except ValueError as err:
         raise ConfigEntryError("Invalid T300 read strategy") from err
-    if strategy == T300_READ_ESPHOME_REFERENCE:
-        return await _async_setup_reference_entry(hass, entry)
+    if strategy in T300_BLOCK_STRATEGIES:
+        with_d04 = strategy == T300_READ_ESPHOME_D04
+        if with_d04 and entry.options.get(CONF_T300_LEGIONELLA_CONTROL) is not True:
+            raise ConfigEntryError("D04 control requires explicit permission")
+        return await _async_setup_reference_entry(hass, entry, with_d04=with_d04)
 
     from .t300_control_setup import (
         ControlSetupError,
@@ -247,13 +252,18 @@ async def async_setup_t300_entry(hass: HomeAssistant, entry: ConfigEntry) -> boo
     return True
 
 
-async def _async_setup_reference_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def _async_setup_reference_entry(
+    hass: HomeAssistant, entry: ConfigEntry, *, with_d04: bool
+) -> bool:
     """Let HA retry an unreachable gateway only before the first read.
 
-    Saved write opt-ins and durable history stay intact. The reference reader
-    never prepares a writer or a reconciliation command owner.
+    Both strategies share the start and stop rules. The read-only selection
+    never prepares a writer, even with a saved control opt-in.
     """
-    from .t300_control_setup import async_load_control_guard
+    from .t300_control_setup import (
+        async_load_control_guard,
+        async_prepare_control_owner,
+    )
     from .t300_strict_port import (
         StrictPortConfig,
         StrictPortError,
@@ -261,9 +271,11 @@ async def _async_setup_reference_entry(hass: HomeAssistant, entry: ConfigEntry) 
         T300StrictPort,
     )
 
-    initial = entry.unique_id, entry.title, dict(entry.data), dict(entry.options)
+    options = dict(entry.options)
+    initial = entry.unique_id, entry.title, dict(entry.data), options
     coordinator = None
     unit = None
+    owner = None
     published = False
     opening = False
 
@@ -281,25 +293,41 @@ async def _async_setup_reference_entry(hass: HomeAssistant, entry: ConfigEntry) 
 
     try:
         ensure_current()
-        readonly_guard = await async_load_control_guard(hass, entry)
+        if with_d04:
+            policy = WritePolicy(
+                enabled=True, allowed_capabilities=frozenset({"legionella_config"})
+            )
+            owner = await async_prepare_control_owner(hass, entry, policy)
+            unit = owner.port
+            guard = owner.guard
+            # Creating the journal can set this one internal marker on first use.
+            options[CONF_T300_CONTROL_GUARD_CREATED] = True
+        else:
+            guard = await async_load_control_guard(hass, entry)
+            ensure_current()
+            unit = T300StrictPort(
+                StrictPortConfig(
+                    entry.data[CONF_HOST].strip().lower(),
+                    entry.data[CONF_PORT],
+                    entry.data.get(CONF_UNIT_ID, DEFAULT_T300_UNIT_ID),
+                    timeout_seconds=REFERENCE_TIMEOUT_SECONDS,
+                    message_spacing_seconds=REFERENCE_SPACING_SECONDS,
+                ),
+                reference_read_only=True,
+            )
         ensure_current()
-        unit = T300StrictPort(
-            StrictPortConfig(
-                entry.data[CONF_HOST].strip().lower(),
-                entry.data[CONF_PORT],
-                entry.data.get(CONF_UNIT_ID, DEFAULT_T300_UNIT_ID),
-                timeout_seconds=REFERENCE_TIMEOUT_SECONDS,
-                message_spacing_seconds=REFERENCE_SPACING_SECONDS,
-            ),
-            reference_read_only=True,
-        )
         opening = True
-        await unit.start()
+        if owner is None:
+            await unit.start()
+        else:
+            await owner.async_start()
         opening = False
         ensure_current()
         coordinator = T300Coordinator(hass, entry, unit)
-        coordinator.control_owner = None
-        coordinator.reference_guard = readonly_guard
+        coordinator.control_owner = owner
+        coordinator.reference_guard = guard
+        if owner is not None:
+            coordinator.prepare_controls(guard, owner.policy)
         await coordinator.async_config_entry_first_refresh()
         ensure_current()
         entry.runtime_data = coordinator
@@ -311,6 +339,8 @@ async def _async_setup_reference_entry(hass: HomeAssistant, entry: ConfigEntry) 
     except BaseException as err:
         if coordinator is not None:
             coordinator.closing = True
+            if getattr(coordinator, "commands", None) is not None:
+                coordinator.commands.close()
         retry_connect = (
             opening
             and isinstance(err, (StrictPortTimeoutError, StrictPortError))
@@ -326,7 +356,7 @@ async def _async_setup_reference_entry(hass: HomeAssistant, entry: ConfigEntry) 
                 latch_error = stop_error
         try:
             if unit is not None:
-                await _close_link(unit)
+                await _close_link(unit, owner)
         except BaseException as cleanup_error:
             if retry_connect:
                 _latch_reference_stop(hass, entry)
@@ -374,7 +404,7 @@ async def async_update_t300_entry(hass: HomeAssistant, entry: ConfigEntry) -> No
     runtime = getattr(entry, "runtime_data", None)
     if runtime is None:
         return
-    if getattr(runtime, "reference_read_only", False) and (
+    if getattr(runtime, "uses_reference_blocks", False) and (
         getattr(runtime, "reference_stopped", False)
         or entry.options.get(CONF_T300_REFERENCE_STOPPED) is True
     ):

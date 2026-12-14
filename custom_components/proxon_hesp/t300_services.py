@@ -79,7 +79,7 @@ def async_register_t300_services(hass: HomeAssistant) -> None:
                         translation_key="t300_no_recent_data",
                     )
                 if (
-                    getattr(coordinator, "reference_read_only", False)
+                    getattr(coordinator, "uses_reference_blocks", False)
                     and call.data["candidates"]
                 ):
                     raise ServiceValidationError(

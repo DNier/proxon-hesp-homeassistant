@@ -14,6 +14,7 @@ import os
 import re
 import stat
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 from homeassistant.const import CONF_HOST, CONF_PORT
@@ -22,9 +23,11 @@ from .const import (
     CONF_T300_CLOCK_MINUTE_QUALIFICATION,
     CONF_T300_CONTROL_GUARD_CREATED,
     CONF_T300_LEGIONELLA_CONTROL,
+    CONF_T300_READ_STRATEGY,
     CONF_UNIT_ID,
     DEFAULT_T300_UNIT_ID,
     DOMAIN,
+    T300_READ_ESPHOME_D04,
 )
 from .t300_commands import WritePolicy
 from .t300_strict_port import StrictPortConfig, T300StrictPort
@@ -236,6 +239,11 @@ class PreparedControlOwner:
         _opted_in(self._entry, self.policy)
         if (
             self._hass.is_stopping
+            or self.config.reference_d04
+            != (
+                self._entry.options.get(CONF_T300_READ_STRATEGY)
+                == T300_READ_ESPHOME_D04
+            )
             or self.port.config != self.config
             or self.guard.binding != _binding(self._entry, self.config)
             or self._entry.options.get(CONF_T300_CONTROL_GUARD_CREATED) is not True
@@ -253,6 +261,7 @@ class PreparedControlOwner:
         )
         if not valid:
             _fail("t300_control_marker_missing")
+        await self.guard.verify_current()
         # Disk verification yields to options/reconfigure/stop callbacks.
         self._validate_current()
         try:
@@ -277,6 +286,10 @@ class PreparedControlOwner:
         )
         self._validate_current()
         if not valid or not is_current():
+            _fail("t300_control_owner_changed")
+        await self.guard.verify_current()
+        self._validate_current()
+        if not is_current():
             _fail("t300_control_owner_changed")
         await self.port.reconnect_for_read(is_current)
         self._validate_current()
@@ -338,6 +351,7 @@ async def async_load_control_guard(hass, entry):
                 binding=binding,
                 executor=hass.async_add_executor_job,
                 require_existing=True,
+                marker_valid=partial(_marker, marker_path, expected),
             )
             await guard.initialize()
             if hass.is_stopping or guard.binding != _binding(entry, config):
@@ -369,6 +383,9 @@ async def async_prepare_control_owner(hass, entry, policy):
     ):
         _fail("invalid_t300_control_entry")
     _opted_in(entry, policy)
+    reference_d04 = entry.options.get(CONF_T300_READ_STRATEGY) == T300_READ_ESPHOME_D04
+    if reference_d04 and policy.allowed_capabilities != {"legionella_config"}:
+        _fail("invalid_t300_control_policy")
     locks = hass.data.setdefault(_LOCKS_KEY, {})
     lock = locks.setdefault(entry.entry_id, asyncio.Lock())
     async with lock:
@@ -377,6 +394,7 @@ async def async_prepare_control_owner(hass, entry, policy):
                 entry.data[CONF_HOST].strip().lower(),
                 entry.data[CONF_PORT],
                 entry.data.get(CONF_UNIT_ID, DEFAULT_T300_UNIT_ID),
+                reference_d04=reference_d04,
             )
             binding = _binding(entry, config)
             marker_path = Path(
@@ -408,6 +426,7 @@ async def async_prepare_control_owner(hass, entry, policy):
                 binding=binding,
                 executor=hass.async_add_executor_job,
                 require_existing=marker_present,
+                marker_valid=partial(_marker, marker_path, data),
             )
             await guard.initialize()
             if not marker_present:

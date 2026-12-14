@@ -9,7 +9,7 @@ from .const import (
     CONF_PROFILE,
     CONF_T300_REFERENCE_STOPPED,
     PROFILE_T300,
-    T300_READ_ESPHOME_REFERENCE,
+    T300_BLOCK_STRATEGIES,
 )
 from .t300_reference import read_strategy
 
@@ -26,7 +26,7 @@ async def async_get_config_entry_diagnostics(
                 "read_strategy_error": "invalid_t300_read_strategy",
             }
         if (
-            strategy_info["read_strategy"] == T300_READ_ESPHOME_REFERENCE
+            strategy_info["read_strategy"] in T300_BLOCK_STRATEGIES
             or CONF_T300_REFERENCE_STOPPED in entry.options
         ):
             stopped = entry.options.get(CONF_T300_REFERENCE_STOPPED, False)

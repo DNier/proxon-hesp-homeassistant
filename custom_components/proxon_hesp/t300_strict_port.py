@@ -84,8 +84,11 @@ class StrictPortConfig:
     unit_id: int
     timeout_seconds: float = 2.0
     message_spacing_seconds: float = 0.1
+    reference_d04: bool = False
 
     def __post_init__(self):
+        if type(self.reference_d04) is not bool:
+            raise ValueError("invalid_reference_d04")
         if not isinstance(self.host, str) or not self.host or len(self.host) > 253:
             raise ValueError("invalid_host")
         host = self.host
@@ -224,6 +227,8 @@ class T300StrictPort:
             raise ValueError("invalid_state_callback")
         if type(reference_read_only) is not bool:
             raise ValueError("invalid_reference_read_only")
+        if config.reference_d04 and reference_read_only:
+            raise ValueError("conflicting_reference_modes")
         self._config = config
         self._reference_read_only = reference_read_only
         self._reference_firmware_attempted = False
@@ -280,6 +285,9 @@ class T300StrictPort:
             proof["writes_allowed"] = False
             proof["reconnect_allowed"] = False
             proof["reopen_after_failed_cycle"] = True
+        if self.config.reference_d04:
+            proof["reference_ranges"] = [list(item) for item in REFERENCE_RANGES]
+            proof["write_registers"] = [25]
         return proof
 
     @property
@@ -499,11 +507,18 @@ class T300StrictPort:
         if not self.connected:
             raise StrictPortError("port_not_open")
 
-    async def _execute(self, operation):
+    async def _execute(self, operation, *, before_dispatch=None):
         if self._closing:
             raise StrictPortError("port_closing")
         async with self._lock:
             self._require_open()
+            if before_dispatch is not None:
+                # Wait under this owner's lock, before the final synchronous
+                # decision. Keep the SDK limits unchanged. At 19200 8E1 the
+                # 3.5-character RTU pause is just over 2 ms.
+                await asyncio.sleep(max(0.003, self.config.message_spacing_seconds))
+                self._require_open()
+                before_dispatch()
             try:
                 return await operation(self._client)
             except asyncio.CancelledError:
@@ -518,10 +533,16 @@ class T300StrictPort:
 
     async def _read(self, function, address, count):
         _integer(address, 0, 65535, "address")
-        _integer(count, 1, 6 if self._reference_read_only else 1, "count")
+        blocks = self._reference_read_only or self.config.reference_d04
+        _integer(count, 1, 6 if blocks else 1, "count")
         firmware_read = (function, address, count) == (4, 81, 1)
-        if self._reference_read_only and (
-            (function, address, count) not in REFERENCE_RANGES and not firmware_read
+        if (
+            blocks
+            and (function, address, count) not in REFERENCE_RANGES
+            and not firmware_read
+            and not (
+                self.config.reference_d04 and (function, address, count) == (3, 39, 1)
+            )
         ):
             raise StrictPortError("reference_read_not_allowed")
         if (
@@ -583,15 +604,23 @@ class T300StrictPort:
     async def read_holding_registers(self, address: int, count: int) -> list[int]:
         return await self._read(3, address, count)
 
-    async def write_register_once(self, address: int, value: int) -> None:
+    async def write_register_once(
+        self,
+        address: int,
+        value: int,
+        *,
+        before_dispatch: Callable[[], None] | None = None,
+    ) -> None:
         if self._reference_read_only:
             raise StrictPortError("reference_read_only")
         _integer(address, 0, 65535, "address")
         _integer(value, 0, 65535, "value")
+        if self.config.reference_d04 and (address != 25 or value not in (0, 1)):
+            raise StrictPortError("reference_d04_only")
 
         async def write(client):
             echoed = await client.write_single_register(address, value)
             if type(echoed) is not int or echoed != value:
                 raise StrictPortError("invalid_write_echo")
 
-        await self._execute(write)
+        await self._execute(write, before_dispatch=before_dispatch)
