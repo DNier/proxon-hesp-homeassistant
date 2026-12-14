@@ -21,6 +21,7 @@ from modbus_connection import ModbusError, ModbusUnit
 from .const import (
     CONF_T300_CLOCK_MINUTE_QUALIFICATION,
     CONF_T300_LEGIONELLA_CONTROL,
+    CONF_T300_REFERENCE_RECOVERY,
     CONF_T300_REFERENCE_STOPPED,
     CONF_UNIT_ID,
     DEFAULT_T300_UNIT_ID,
@@ -202,6 +203,10 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
         self.strategy = read_strategy(entry.options if entry is not None else {})
         self.reference_read_only = self.strategy == T300_READ_ESPHOME_REFERENCE
         self.uses_reference_blocks = self.strategy in T300_BLOCK_STRATEGIES
+        self.reference_recovery_enabled = (
+            self.reference_read_only
+            and entry.options.get(CONF_T300_REFERENCE_RECOVERY) is True
+        )
         self.reference_guard = None
         self._reference_software = None
         self._reference_firmware_observation = None
@@ -233,7 +238,6 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
         )
         self.last_poll: dict = {}
         self._poll_id = 0
-        self._timezone = ZoneInfo(hass.config.time_zone)
         # The default remains the same 17 reads. An explicitly opted-in setup
         # can bind one strict owner and its durable guard below.
         self.commands: T300Commands | None = None
@@ -338,10 +342,8 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                     and self._entry.options.get(CONF_T300_REFERENCE_STOPPED) is True
                 ),
                 "cleanup_failed": self._reference_cleanup_failed,
-                # No request is repeated and no reconnect happens inside a
-                # cycle. A link the port closed is reopened at the next
-                # cycle, bounded by the consecutive failed-cycle stop.
-                "automatic_reconnect": False,
+                # Even when opted in, never retry a request inside a cycle.
+                "automatic_reconnect": self.reference_recovery_enabled,
                 "reopen_after_failed_cycle": True,
                 "stop_rule": {
                     "timeout_seconds": REFERENCE_TIMEOUT_SECONDS,
@@ -658,7 +660,8 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
     async def async_read_clock(self) -> dict:
         """One user-requested calendar snapshot on the existing reference link."""
         words, start, end = await self._manual_snapshot(counters=False)
-        return describe_clock(words, self._timezone, start, end)
+        # HA can change its local zone without reloading the integration.
+        return describe_clock(words, ZoneInfo(self.hass.config.time_zone), start, end)
 
     async def async_read_counter_words(self) -> dict:
         """Return raw evidence only. No units, inferred labels or sensor updates."""
@@ -1145,7 +1148,7 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                         try:
                             decode_clock(
                                 words[:7],
-                                timezone=self._timezone,
+                                timezone=ZoneInfo(self.hass.config.time_zone),
                                 observed_at=datetime.now(UTC),
                             )
                         except ValueError as err:
@@ -1184,8 +1187,29 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                 }
         return {"stage": "reference_link"}
 
+    @property
+    def reference_retry_pending(self) -> bool:
+        return (
+            self.reference_recovery_enabled
+            and self._read_recovery.pending
+            and not self.reference_stopped
+        )
+
+    def _reference_retry_allowed(self) -> bool:
+        guard = self.reference_guard
+        return (
+            self.reference_recovery_enabled
+            and not self._entry.pref_disable_polling
+            and not self.acquisition.recording
+            and (guard is None or (guard.ready and guard.pending is None))
+            and (
+                self._entry.state is ConfigEntryState.SETUP_IN_PROGRESS
+                or self._read_recovery_current()
+            )
+        )
+
     def _reference_cycle_failed(self, error):
-        """Count silent cycles; latch on the third in a row or any other fault."""
+        """Back off only on opted-in silent reads with a clean connection owner."""
         # A failed invalidation may preserve the original timeout while its
         # socket or lifecycle callback is no longer trustworthy. Persist the
         # stop before cleanup, even if the resulting error is a local refusal.
@@ -1213,8 +1237,19 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                 **self._reference_failure_context(),
             },
         ][-8:]
+        # Classify only the directly reported failure, never an exception
+        # retained as context by a different, non-transient error.
+        code = getattr(error, "error_code", None)
+        if self._reference_retry_allowed() and code in {
+            "timeout",
+            "connection_error",
+            "connection_not_open",
+        }:
+            self._read_recovery.failed(code)
+            return
         if (
-            self._reference_consecutive_failed_cycles
+            self.reference_retry_pending
+            or self._reference_consecutive_failed_cycles
             >= REFERENCE_STOP_AFTER_FAILED_CYCLES
         ):
             self._stop_reference_reading(error)
@@ -1244,6 +1279,8 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
     def _stop_reference_reading(self, error):
         """Latch before closing: queued/manual refreshes must never add I/O."""
         if self._reference_failure is None:
+            if self.reference_retry_pending:
+                self._read_recovery.block(error_code(error))
             self._reference_failure = {
                 "observed_utc": datetime.now(UTC).isoformat(),
                 "observed_monotonic_ns": time.monotonic_ns(),
@@ -1326,6 +1363,16 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
         # Also reserved for the complete future pre-read/write/readback operation.
         async with self.operation_lock:
             self._ensure_reading_allowed()
+            if self.reference_retry_pending:
+                if not self._reference_retry_allowed():
+                    raise _ReadingNotAllowed("T300 read recovery unavailable")
+                if not self._read_recovery.due:
+                    # A manual refresh cannot bypass or extend the quiet time.
+                    raise UpdateFailed(
+                        "T300 waiting to retry reading",
+                        retry_after=self._read_recovery.remaining_seconds,
+                    )
+                self._read_recovery.begin()
             self._poll_id += 1
             started = datetime.now(UTC)
             mono = time.monotonic_ns()
@@ -1340,6 +1387,8 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                 self._ensure_reading_allowed()
                 successful = True
                 if self.uses_reference_blocks:
+                    if self.reference_retry_pending:
+                        self._read_recovery.connected()
                     self._reference_consecutive_failed_cycles = 0
                     self._read_failure_logged = False
                 return values
@@ -1355,7 +1404,12 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                 if self.uses_reference_blocks:
                     self._reference_cycle_failed(error)
                     if isinstance(error, (ModbusError, OSError)):
-                        raise UpdateFailed("T300 reference read failed") from error
+                        raise UpdateFailed(
+                            "T300 reference read failed",
+                            retry_after=self._read_recovery.backoff_seconds
+                            if self.reference_retry_pending
+                            else None,
+                        ) from error
                 raise
             finally:
                 reference_cleanup_error = None

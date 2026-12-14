@@ -15,6 +15,8 @@
     tank_middle: ["Tank Mitte", "Middle"],
     tank_bottom: ["Tank unten", "Bottom"],
     target_temperature: ["Sollwert", "Target"],
+    legionella_configured: ["Legionellenschutz", "Legionella protection"],
+    boost_configured: ["Boost", "Boost"],
   };
   const roles = new Map(Object.keys(labels).map(k => ["t300_" + k, k]));
   const groups = [
@@ -22,7 +24,12 @@
     ["fan_relay", "fan_percent"], ["compressor_relay", "temp_compressor"],
     ["temp_evaporator", "temp_before_evaporator", "defrost_relay"], ["heat_rod_relay", "heat_rod_target"]
   ];
-  const domain = k => k.endsWith("_relay") ? "binary_sensor" : "sensor";
+  // Only bind the reported settings, never the optional control switch.
+  const settings = {
+    legionella_configured: ["Gespeicherte Einstellung D04", "Saved D04 setting"],
+    boost_configured: ["Gespeicherte Einstellung in Menü C", "Saved setting in menu C"],
+  };
+  const domain = k => k.endsWith("_relay") || k in settings ? "binary_sensor" : "sensor";
 
   // Registry keys survive both a translation change and renamed entity IDs.
   // Never pick a first match from a different tank when a sensor is absent.
@@ -71,10 +78,11 @@
     if (element.getAttribute(name) !== value) element.setAttribute(name, value);
   }
 
-  const section = (key, compact = false) => '<button type="button" disabled data-key="' + key +
-    '" class="' + (compact ? "detail" : "reading") + '"><span></span><strong>–</strong></button>';
+  const section = (key, kind = "reading") => '<button type="button" disabled data-key="' + key +
+    '" class="' + kind + '"><span></span><strong>–</strong></button>';
   const callouts = groups.map(([key, ...details]) => '<div class="tile ' + key + '">' +
-    section(key) + details.map(detail => section(detail, true)).join("") + '</div>').join("");
+    section(key) + details.map(detail => section(detail, "detail")).join("") + '</div>').join("");
+  const footer = Object.keys(settings).map(key => section(key, "setting")).join("");
   // Same fan and compressor symbols as the airflow card. Each module loads independently.
   const schematic = `<svg class="machine" viewBox="0 0 220 408" aria-hidden="true">
     <defs>
@@ -87,8 +95,6 @@
         <path class="coil-fins" d="M1 0V14"/>
       </pattern>
     </defs>
-    <path class="port-collar" d="M56 389v11h21v-11m67 0v11h21v-11M50 24V10h40v14m40 0V10h40v14"/>
-    <path class="port-lip" d="M49 10h42m38 0h42"/>
     <path class="case-wall" d="M32 22h122q34 0 34 36v324q0 11-11 11H43q-11 0-11-11Z"/>
     <path class="case-interior" d="M39 29h110q31 0 31 30v46H39Z"/>
     <path class="rail" d="M41 110H179M41 386H179"/>
@@ -119,13 +125,16 @@
       <path class="case-interior" d="M42 146Q42 117 110 117T178 146V355Q178 382 110 382T42 355Z"/>
       <path class="wash" d="M46 147Q46 121 110 121T174 147V354Q174 378 110 378T46 354Z" fill="url(#water)"/>
       <path class="rail" d="M43 146h133M43 355h133"/>
+      <!-- Fixed port directions. No sensor reports water flow. -->
       <g class="pipes">
-        <path d="M6 135h36l14 11M6 368h36l14-13"/>
-        <path d="M6 135h36l14 11" stroke="var(--red)" stroke-width="8"/>
-        <path d="M6 368h36l14-13" stroke="var(--blue)" stroke-width="8"/>
+        <path d="M32 135h10l14 11M32 368h10l14-13"/>
+        <path d="M32 135h10l14 11" stroke="var(--red)" stroke-width="10"/>
+        <path d="M32 368h10l14-13" stroke="var(--blue)" stroke-width="10"/>
       </g>
-      <rect class="port-collar" x="3" y="128" width="6" height="14" rx="1"/>
-      <rect class="port-collar" x="3" y="361" width="6" height="14" rx="1"/>
+      <path class="water-arrow" fill="var(--red)" d="M2 135l15-12v7h15v10H17v7Z"/>
+      <path class="water-arrow" fill="var(--blue)" d="M29 368l-15-12v7H2v10h12v7Z"/>
+      <rect class="port-collar" x="29" y="126" width="6" height="18" rx="1"/>
+      <rect class="port-collar" x="29" y="359" width="6" height="18" rx="1"/>
       <path class="tube" d="M16 236h26" stroke-width="7"/>
       <path class="tube" d="M17 289h25q42 0 87 12M18 342h25q47 0 93 13" stroke-width="4"/>
       <g class="tube" opacity=".83" stroke-width="2.6">
@@ -206,11 +215,12 @@ h2{font-size:clamp(1.05rem,2.1cqw,1.5rem);font-weight:680;line-height:1.2;overfl
 .pump-head { fill: var(--machine-inset, #263846); stroke: var(--machine-detail, #8dabc0); stroke-width: 1.15; }
 .pump-mount { fill: none; stroke: var(--machine-detail, #8dabc0); stroke-width: 1.25; stroke-linecap: round; }
 .coil-fins { stroke: var(--machine-detail, #90a5b1); stroke-width: 1.35; }
-.port-lip{stroke:var(--machine-detail,#b7cada);stroke-width:3}
 .display{fill:var(--machine-inset,#172a39);stroke:var(--machine-detail,#7c93aa);stroke-width:1.2}
 .coil-frame{fill:var(--machine-metal,#364852);stroke:var(--blue);stroke-width:1.15}
 .coil-tube{fill:none;stroke:var(--blue);stroke-width:2}
-.pipes{stroke:var(--duct-edge-color,#22303a);stroke-width:11;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.pipes,.water-arrow{stroke:var(--duct-edge-color,#22303a);stroke-linejoin:round}
+.pipes{stroke-width:13;fill:none;stroke-linecap:round}
+.water-arrow{stroke-width:1.6}
 .tube{fill:none;stroke:var(--machine-detail,#8199a8)}
 .middle,.bottom{stroke:#132031;stroke-width:1.3}
 .middle{fill:var(--red)}.bottom{fill:var(--blue)}
@@ -363,6 +373,8 @@ button strong{font-size:clamp(.93rem,1.66cqw,1.22rem);font-weight:650;font-varia
     .reading span{gap:4px}
     .target_temperature span{font-size:.66rem}
     .target_temperature strong{font-size:.86rem}
+    /* Leave space between the water arrows and the two left readouts. */
+    .machine,.target_temperature{left:51.5%}
     .machine{width:39%}
   }
   @container schematic (width > 510px) {
@@ -386,13 +398,27 @@ button strong{font-size:clamp(.93rem,1.66cqw,1.22rem);font-weight:650;font-varia
     .reading strong{font-size:clamp(.83rem,3.58cqw,1.05rem)}
   }
 }
+.settings{display:flex;gap:2px;margin:6px 0 -10px}
+.settings:not(:has(button:not([hidden]))){display:none}
+.setting{flex:1;justify-content:center;min-height:44px;gap:7px;padding:4px 6px}
+.setting span{font-size:.82rem;font-weight:400;gap:7px}
+.setting strong{font-size:.86rem;font-weight:650}
+.setting span:before{content:"";flex:none;width:7px;height:7px;box-sizing:border-box;
+  border:1px solid currentColor;border-radius:50%}
+.setting[data-on="true"] span:before{background:#46e1a0;border-color:#46e1a0}
+.setting[data-known="true"][data-on="false"] span:before{background:currentColor;opacity:.65}
+@container (width < 425px){
+  .settings{flex-wrap:wrap;border-top:1px solid var(--line);margin-top:10px}
+  .setting{flex:1 1 auto;width:auto;gap:5px;padding-inline:5px}
+  .setting span{font-size:.8rem;gap:5px}
+}
 </style>` +
     '<ha-card><header><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">' +
     '<path d="M12 2C10 6 5 10 5 14a7 7 0 0 0 14 0C19 10 14 6 12 2Z"/><path d="M8.5 14a3.5 3.5 0 0 0 3.5 3.5"/></svg></span>' +
     '<h2></h2><span class="status" role="status"><span class="long"></span><span class="short"></span></span></header><div class="schematic"><div class="diagram">' +
     '<div class="plot">' + schematic + '<svg class="leads" viewBox="0 0 1000 408" preserveAspectRatio="none" aria-hidden="true">' +
     '<path/>' +
-    '</svg>' + callouts + '</div></div></div></ha-card>';
+    '</svg>' + callouts + '</div></div></div><div class="settings">' + footer + '</div></ha-card>';
 
   class TankCard extends HTMLElement {
     static getConfigForm() {
@@ -502,9 +528,11 @@ button strong{font-size:clamp(.93rem,1.66cqw,1.22rem);font-weight:650;font-varia
         setIfChanged(button.querySelector("span"), "textContent", label);
         setIfChanged(button.querySelector("strong"), "textContent", text ?? "–");
         const detail = button.classList.contains("detail");
-        setIfChanged(button, "hidden", (detail || k === "target_temperature") && !id);
+        const setting = settings[k]?.[lang];
+        if (setting) setIfChanged(button, "title", setting);
+        setIfChanged(button, "hidden", (detail || setting || k === "target_temperature") && !id);
         setAttributeIfChanged(button, "aria-label", (detail ? labels[button.parentElement.classList[1]][lang] + ", " : "") +
-          label + ", " + (text ?? ["Nicht verfügbar","Unavailable"][lang]));
+          label + ", " + (setting ? setting + ", " : "") + (text ?? ["Nicht verfügbar","Unavailable"][lang]));
         if (k === "tank_bottom" || k === "tank_middle") tankValues += Number(text !== null);
         if (k.endsWith("_relay")) setIfChanged(plot.dataset, k.split("_")[0], text === null ? "unknown" : obj.state);
       }

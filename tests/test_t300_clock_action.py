@@ -55,6 +55,8 @@ async def calendar_entry(hass, monkeypatch, tmp_path, strategy):
                     raise TimeoutError
                 return list(range(47, 56 if mode[0] == "short_counter" else 57))
             if (fn, addr, count) == (3, 200, 7):
+                if mode[0] == "clock_timeout":
+                    raise TimeoutError
                 if calls.count((3, 200, 7)) == 2 and mode[0] == "rollover":
                     clock[1] += 1
                 return list(clock)
@@ -354,12 +356,90 @@ async def test_manual_snapshot_never_enters_a_poll(hass, monkeypatch, calendar_e
     assert runtime.read_diagnostics["reference"]["last_complete_poll_reads"] == before
     assert runtime.control_state["clock_words"] is None
     clock[2] = 4
-    with pytest.raises(HomeAssistantError):
+    with pytest.raises(HomeAssistantError) as error:
         await snapshot()
+    assert error.value.translation_key == "t300_invalid_clock_weekday"
+    assert error.value.translation_placeholders == {
+        "date": "2026-01-02",
+        "reported": "4",
+        "expected": "5",
+    }
     assert calls == [(3, 200, 7)] * 2
+    assert runtime.control_state["clock_words"] is None
     calls.clear()
     await runtime.async_refresh()
     assert calls == list(REFERENCE_RANGES)
+
+
+@pytest.mark.parametrize("strategy", [c.T300_READ_ESPHOME_REFERENCE])
+@pytest.mark.parametrize(
+    ("words", "reason", "fields"),
+    [
+        (
+            [2, 30, 7, 29, 3, 26, 1],
+            "nonexistent_local_minute",
+            {"local": "2026-03-29 02:30", "zone": "Europe/Berlin"},
+        ),
+        (
+            [2, 30, 7, 25, 10, 26, 1],
+            "ambiguous_local_minute",
+            {"local": "2026-10-25 02:30", "zone": "Europe/Berlin"},
+        ),
+        (
+            [11, 0, 7, 31, 2, 26, 1],
+            "invalid_clock_calendar",
+            {"date": "2026-02-31", "time": "11:00"},
+        ),
+        ([11, 0, 7, 25, 10, 26, 0], "ambiguous_12h_clock", {}),
+        ([11, 0, 7, 25, 10, 26, 2], "invalid_clock_format", {"value": "2"}),
+        (None, "clock_read_failed", {}),
+    ],
+)
+async def test_manual_clock_explains_unusable_reply_without_retry(
+    hass, calendar_entry, words, reason, fields
+):
+    entry, calls, _, clock, mode = calendar_entry
+    calls.clear()
+    if words is None:
+        mode[0] = "clock_timeout"
+    else:
+        clock[:] = words
+    with pytest.raises(HomeAssistantError) as error:
+        await hass.services.async_call(
+            c.DOMAIN,
+            "read_t300_clock",
+            {"config_entry_id": entry.entry_id},
+            blocking=True,
+            return_response=True,
+        )
+    assert error.value.translation_key == "t300_" + reason
+    assert (error.value.translation_placeholders or {}) == fields
+    assert calls == [(3, 200, 7)]
+    assert entry.runtime_data.control_state["clock_words"] is None
+
+
+@pytest.mark.parametrize("strategy", [c.T300_READ_ESPHOME_REFERENCE])
+async def test_manual_clock_uses_current_ha_timezone_without_reload(
+    hass, calendar_entry
+):
+    entry, calls, _, clock, _ = calendar_entry
+    calls.clear()
+    await hass.config.async_set_time_zone("Europe/London")
+    response = await hass.services.async_call(
+        c.DOMAIN,
+        "read_t300_clock",
+        {"config_entry_id": entry.entry_id},
+        blocking=True,
+        return_response=True,
+    )
+    assert response["assumed_timezone"] == "Europe/London"
+    assert response["ha_local"] == "2026-01-02T15:13:30+00:00"
+    assert response["words"] == clock
+    assert response["display_comparison"] == {
+        "status": "device_ahead",
+        "differences": {"hour": {"device": 16, "ha": 15}},
+    }
+    assert calls == [(3, 200, 7)]
 
 
 @pytest.mark.parametrize("strategy", c.T300_BLOCK_STRATEGIES)

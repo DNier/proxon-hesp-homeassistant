@@ -477,17 +477,19 @@
       },
       "t300": {
         "title": "T300 – Lesen und Bedienung",
-        "description": "Die ESPHome-Profile lesen alle 30 Sekunden. Das reine Leseprofil lässt keine Bedienung zu. Für D04 wähle das Profil mit Schalter und aktiviere die D04-Bedienung. Ist das Gateway vor der ersten Abfrage nicht erreichbar, versucht HA die Einrichtung erneut. Im Betrieb stoppen drei Fehlzyklen in Folge das Lesen. Ungültige Antworten und Fehler beim Schließen oder Verwalten der Verbindung stoppen es sofort. Eine gespeicherte Sperre bleibt nach einem Neustart erhalten.",
+        "description": "Die ESPHome-Profile lesen alle 30 Sekunden. Das reine Leseprofil lässt keine Bedienung zu. Für D04 wähle das Profil mit Schalter und aktiviere die D04-Bedienung. Ist das Gateway vor der ersten Abfrage nicht erreichbar, versucht HA die Einrichtung erneut. Standardmäßig stoppen drei Fehlzyklen in Folge das Lesen. Ungültige Antworten und Fehler beim Schließen oder Verwalten der Verbindung stoppen es sofort. Eine gespeicherte Sperre bleibt nach einem Neustart erhalten.",
         "data": {
           "t300_legionella_control": "Legionellenfunktion D04 bedienen",
           "t300_clock_minute_qualification": "Begrenzte Minutenprüfung der Geräteuhr freigeben",
           "t300_read_strategy": "Lesestrategie",
+          "t300_reference_recovery": "Nach Ausfall automatisch wieder lesen",
           "t300_reference_reset": "Fehlersperre für neuen Referenztest zurücksetzen"
         },
         "data_description": {
           "t300_legionella_control": "Fügt einen Schalter für die gespeicherte D04-Auswahl hinzu. Einschalten am Schalter kann die geräteeigene Hochtemperaturfunktion aktivieren. Diese Option kann während eines laufenden Mitschnitts nicht geändert werden.",
           "t300_clock_minute_qualification": "Standardmäßig aus. Gibt nur die ausdrücklich aufgerufene Diagnoseaktion für eine Änderung von Minute +2 frei. Erfordert ein frisches vollständiges Kalender-Vorbild, Format 24h, Firmware 0038 und F17. D04 erteilt diese Freigabe nicht. Nicht während einer Erfassung änderbar; keine automatische Zeitsynchronisation, Datums- oder DST-Änderung.",
           "t300_read_strategy": "Alle Referenzprofile lesen dieselben sieben Blöcke. Menü B erlaubt nur das Einstellen der Wassertemperatur in 0,1-°C-Schritten. D04 und die Minutenprüfung benötigen jeweils die zugehörige Option. Das reine Leseprofil erlaubt keine Änderungen.",
+          "t300_reference_recovery": "Nur im reinen ESPHome-Leseprofil. Bei Zeitüberschreitungen und Verbindungsfehlern wartet HA 30 Sekunden bis 5 Minuten zwischen Versuchen. Während der Einrichtung bestimmt HA den Abstand. Gespeicherte Sperren bleiben bestehen.",
           "t300_reference_reset": "Nur ausdrücklich für den nächsten gemeinsam vereinbarten Test. Zum Zurücksetzen muss dieser Eintrag deaktiviert sein und eine gespeicherte Fehlersperre vorliegen. Die Aktion startet keine Verbindung und aktiviert den Eintrag nicht. Alle anderen Einstellungen und die Schreibhistorie bleiben erhalten."
         }
       }
@@ -762,6 +764,24 @@
     },
     "t300_clock_read_failed": {
       "message": "Die T300 hat keine eindeutig lesbare Uhrzeit im 24-Stunden-Format geliefert. Die Uhr wurde nicht verstellt."
+    },
+    "t300_invalid_clock_weekday": {
+      "message": "D06 meldet Tag {reported}. Zum Datum {date} gehört Tag {expected} (Montag = 1, Sonntag = 7). Prüfe „Datum“ und „Tag“ am Display."
+    },
+    "t300_invalid_clock_calendar": {
+      "message": "D06 meldet das Datum {date} und die Uhrzeit {time}. Prüfe beide Angaben am Display."
+    },
+    "t300_ambiguous_12h_clock": {
+      "message": "D06 verwendet das 12-Stunden-Format. Aus der Antwort lässt sich nicht sicher ablesen, ob es vor oder nach Mittag ist."
+    },
+    "t300_invalid_clock_format": {
+      "message": "D06 meldet ein unbekanntes Uhrzeitformat ({value})."
+    },
+    "t300_nonexistent_local_minute": {
+      "message": "D06 meldet {local}. Bei der Zeitumstellung in {zone} wird diese Minute übersprungen."
+    },
+    "t300_ambiguous_local_minute": {
+      "message": "D06 meldet {local}. Bei der Zeitumstellung in {zone} kommt diese Minute zweimal vor. Der Zeitversatz ist deshalb unklar."
     },
     "t300_no_recent_data": {
       "message": "Für den Start ist eine erfolgreiche T300-Aktualisierung erforderlich."

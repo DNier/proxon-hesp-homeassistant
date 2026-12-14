@@ -477,17 +477,19 @@
       },
       "t300": {
         "title": "T300 reading and controls",
-        "description": "The ESPHome profiles read every 30 seconds. The read-only profile blocks all writes. To control D04, select the profile with the switch and enable D04 control. If the gateway is unreachable before the first read, HA retries setup. During operation, three consecutive failed cycles stop polling. Invalid replies and connection cleanup or lifecycle faults stop it immediately. A saved stop survives restarts.",
+        "description": "The ESPHome profiles read every 30 seconds. The read-only profile blocks all writes. To control D04, select the profile with the switch and enable D04 control. If the gateway is unreachable before the first read, HA retries setup. By default, three consecutive failed cycles stop polling. Invalid replies and connection cleanup or lifecycle faults stop it immediately. A saved stop survives restarts.",
         "data": {
           "t300_legionella_control": "Control legionella setting D04",
           "t300_clock_minute_qualification": "Allow bounded device-clock minute qualification",
           "t300_read_strategy": "Read strategy",
+          "t300_reference_recovery": "Automatically resume reading after an outage",
           "t300_reference_reset": "Reset the error stop for a new reference test"
         },
         "data_description": {
           "t300_legionella_control": "Adds a switch for the configured D04 selection. Turning on that switch can enable the device’s high-temperature function. This option cannot be changed during an active acquisition.",
           "t300_clock_minute_qualification": "Off by default. Allows only the explicitly invoked diagnostic action that advances the minute by two. Requires a fresh complete calendar baseline, 24-hour format, firmware 0038 and F17. D04 never grants this permission. Cannot be changed during an acquisition; no automatic time synchronization, date or DST change.",
           "t300_read_strategy": "All reference profiles poll the same seven blocks. Menu B only allows water temperature changes in 0.1 °C steps. D04 and minute qualification each require their own option. The read-only profile permits no changes.",
+          "t300_reference_recovery": "Only in the read-only ESPHome profile. After a timeout or connection loss, HA waits 30 seconds to 5 minutes between attempts. During setup HA schedules retries. Saved stops remain in effect.",
           "t300_reference_reset": "Only explicitly for the next agreed test. This entry must be disabled and have a stored reference error stop. Resetting starts no connection and does not enable the entry. All other settings and write history are retained."
         }
       }
@@ -762,6 +764,24 @@
     },
     "t300_clock_read_failed": {
       "message": "The T300 returned no unambiguous 24-hour time. The clock was not changed."
+    },
+    "t300_invalid_clock_weekday": {
+      "message": "D06 reports day {reported}. The date {date} corresponds to day {expected} (Monday = 1, Sunday = 7). Check Date and Day on the display."
+    },
+    "t300_invalid_clock_calendar": {
+      "message": "D06 reports {date} at {time}. Check the date and time on the display."
+    },
+    "t300_ambiguous_12h_clock": {
+      "message": "D06 uses the 12-hour format. The response does not distinguish AM from PM reliably."
+    },
+    "t300_invalid_clock_format": {
+      "message": "D06 reports an unknown time format ({value})."
+    },
+    "t300_nonexistent_local_minute": {
+      "message": "D06 reports {local}. The clock skips this minute in {zone}."
+    },
+    "t300_ambiguous_local_minute": {
+      "message": "D06 reports {local}. This minute occurs twice in {zone}, so the time difference is uncertain."
     },
     "t300_no_recent_data": {
       "message": "A successful T300 update is required before starting acquisition."

@@ -23,6 +23,7 @@ from .const import (
     CONF_T300_CLOCK_MINUTE_QUALIFICATION,
     CONF_T300_LEGIONELLA_CONTROL,
     CONF_T300_READ_STRATEGY,
+    CONF_T300_REFERENCE_RECOVERY,
     CONF_T300_REFERENCE_RESET,
     CONF_T300_REFERENCE_STOPPED,
     CONF_UNIT_ID,
@@ -188,7 +189,11 @@ class T300OptionsFlow(OptionsFlow):
 
     async def async_step_init(self, user_input=None) -> ConfigFlowResult:
         errors = {}
-        keys = (CONF_T300_LEGIONELLA_CONTROL, CONF_T300_CLOCK_MINUTE_QUALIFICATION)
+        keys = (
+            CONF_T300_LEGIONELLA_CONTROL,
+            CONF_T300_CLOCK_MINUTE_QUALIFICATION,
+            CONF_T300_REFERENCE_RECOVERY,
+        )
         enabled = {key: self.config_entry.options.get(key) is True for key in keys}
         strategy = self.config_entry.options.get(
             CONF_T300_READ_STRATEGY, T300_READ_STANDARD
