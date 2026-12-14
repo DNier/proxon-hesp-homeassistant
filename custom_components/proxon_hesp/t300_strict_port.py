@@ -227,8 +227,9 @@ class T300StrictPort:
         self._config = config
         self._reference_read_only = reference_read_only
         self._reference_firmware_attempted = False
-        self._proof = _runtime_proof()
-        self._runtime_ok = True
+        # Package metadata and source hashes require disk I/O. Only verify
+        # them in the worker used by _open_locked, before creating a client.
+        self._proof = {}
         self._state = "new"
         self._closing = False
         self._client = None
@@ -249,7 +250,7 @@ class T300StrictPort:
 
     @property
     def single_frame_writes_verified(self) -> bool:
-        return self._runtime_ok and not self._reference_read_only
+        return bool(self._proof) and not self._reference_read_only
 
     @property
     def reference_read_only(self) -> bool:
@@ -336,9 +337,8 @@ class T300StrictPort:
             return False
 
     async def _open_locked(self, is_current=None):
-        self._runtime_ok = False
+        self._proof = {}
         self._proof = await asyncio.to_thread(_runtime_proof)
-        self._runtime_ok = True
         if self._closing or (is_current is not None and not is_current()):
             raise StrictPortError("port_closing")
         self._claim()

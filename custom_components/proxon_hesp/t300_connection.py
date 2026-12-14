@@ -9,7 +9,7 @@ from homeassistant.components.modbus import async_get_temporary_unit, async_get_
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PORT, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryError
+from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
 from homeassistant.helpers.update_coordinator import UpdateFailed
 from modbus_connection import ModbusError, ModbusSerialParams
 
@@ -248,18 +248,24 @@ async def async_setup_t300_entry(hass: HomeAssistant, entry: ConfigEntry) -> boo
 
 
 async def _async_setup_reference_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Start one explicit reference reader; a failed setup is never retried.
+    """Let HA retry an unreachable gateway only before the first read.
 
     Saved write opt-ins and durable history stay intact. The reference reader
     never prepares a writer or a reconciliation command owner.
     """
     from .t300_control_setup import async_load_control_guard
-    from .t300_strict_port import StrictPortConfig, T300StrictPort
+    from .t300_strict_port import (
+        StrictPortConfig,
+        StrictPortError,
+        StrictPortTimeoutError,
+        T300StrictPort,
+    )
 
     initial = entry.unique_id, entry.title, dict(entry.data), dict(entry.options)
     coordinator = None
     unit = None
     published = False
+    opening = False
 
     def ensure_current():
         if (
@@ -287,7 +293,9 @@ async def _async_setup_reference_entry(hass: HomeAssistant, entry: ConfigEntry) 
             ),
             reference_read_only=True,
         )
+        opening = True
         await unit.start()
+        opening = False
         ensure_current()
         coordinator = T300Coordinator(hass, entry, unit)
         coordinator.control_owner = None
@@ -303,8 +311,15 @@ async def _async_setup_reference_entry(hass: HomeAssistant, entry: ConfigEntry) 
     except BaseException as err:
         if coordinator is not None:
             coordinator.closing = True
+        retry_connect = (
+            opening
+            and isinstance(err, (StrictPortTimeoutError, StrictPortError))
+            and err.error_code in {"timeout", "connection_error", "connection_not_open"}
+            and not unit.cleanup_failed
+            and not unit.callback_failed
+        )
         latch_error = None
-        if not isinstance(err, asyncio.CancelledError):
+        if not retry_connect and not isinstance(err, asyncio.CancelledError):
             try:
                 _latch_reference_stop(hass, entry)
             except Exception as stop_error:
@@ -313,6 +328,8 @@ async def _async_setup_reference_entry(hass: HomeAssistant, entry: ConfigEntry) 
             if unit is not None:
                 await _close_link(unit)
         except BaseException as cleanup_error:
+            if retry_connect:
+                _latch_reference_stop(hass, entry)
             if isinstance(err, asyncio.CancelledError) or isinstance(
                 cleanup_error, asyncio.CancelledError
             ):
@@ -326,6 +343,12 @@ async def _async_setup_reference_entry(hass: HomeAssistant, entry: ConfigEntry) 
             raise ConfigEntryError(
                 "T300 reference setup stopped; stop marker could not be saved"
             ) from latch_error
+        if retry_connect:
+            ensure_current()
+            raise ConfigEntryNotReady(
+                f"T300 gateway unavailable before the first register read "
+                f"({err.error_code})"
+            ) from err
         raise ConfigEntryError(
             "T300 reference setup stopped; explicit retry required"
         ) from err

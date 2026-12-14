@@ -146,12 +146,13 @@ test("each reading has one control in the reading order of the mobile cutaway", 
   const bindings = [...diagram.matchAll(/<button[^>]+data-entity="([^"]+)"/g)]
     .map(([, key]) => key);
   assert.deepEqual(bindings, [
-    "supply_rpm", "supply_control_percent", "bypass_status",
-    "extract_rpm", "extract_control_percent", "outside_temperature", "extract_temperature",
-    "exhaust_temperature", "supply_temperature", "compressor_rpm", "preheat_outlet_temperature",
+    "outside_temperature", "extract_temperature", "exhaust_temperature", "supply_temperature",
+    "supply_rpm", "supply_control_percent", "extract_rpm", "extract_control_percent",
+    "compressor_rpm", "bypass_status", "preheat_outlet_temperature",
     "temperature_before_evaporator", "temperature_before_condenser",
     "evaporator_temperature", "condenser_temperature",
-    "compressor_command_percent", "compressor_temperature", "filter_days",
+    "compressor_command_percent", "compressor_temperature",
+    "bde_green_led", "compressor_running", "defrost_valve", "heat_cool_valve", "filter_days",
   ]);
   assert.equal((diagram.match(/<button\b/g) ?? []).length, bindings.length);
   const arrows = [...diagram.matchAll(/class="terminal terminal--(\w+) line--\w+" transform="translate\((\d+) (\d+)\) scale\((-?1) 1\)"/g)]
@@ -161,6 +162,27 @@ test("each reading has one control in the reading order of the mobile cutaway", 
     exhaust: [106, 300, -1], supply: [974, 300, 1],
   });
   assert.doesNotMatch(diagram, /class="port-direction"/);
+});
+
+test("the card observes width independently of the changing diagram height", () => {
+  const { card, context } = harness();
+  let observed, resize;
+  context.ResizeObserver = class {
+    constructor(callback) { resize = width => callback([{ contentRect: { width } }]); }
+    observe(target) { observed = target; }
+    disconnect() { observed = undefined; }
+  };
+  card.connectedCallback();
+  assert.match(card.shadowRoot.innerHTML, /<div class="layout-width" aria-hidden="true"><\/div>/);
+  assert.equal(observed, card.shadowRoot.querySelector(".layout-width"));
+  resize(730);
+  assert.equal(card.diagnostics.dataset.layout, "compact");
+  resize(730.875);
+  assert.equal(card.diagnostics.dataset.layout, "compact");
+  resize(731);
+  assert.equal(card.diagnostics.dataset.layout, "wide");
+  card.disconnectedCallback();
+  assert.equal(observed, undefined);
 });
 
 test("the native mobile disclosure keeps its state and reuses the same detail controls", () => {
@@ -256,6 +278,32 @@ test("optional drive commands and bypass status remain independent of airflow", 
   card.setConfig({ entities: { ...entities, supply_control_percent: undefined } });
   setStates();
   assert.equal(field(card, "supply_control_percent").hidden, true);
+});
+
+test("mobile fan bars track valid percentages and clear on raw fallback or stale data", () => {
+  const { card, setStates } = harness();
+  card.setConfig({ entities: { ...entities, ...rawControls } });
+  const bar = key => field(card, key).style.getPropertyValue("--fan-control");
+  const supply = "supply_control_percent";
+  const extract = "extract_control_percent";
+  setStates({ [supply]: "52.5", [extract]: "0" });
+  assert.equal(bar(supply), "52.5%");
+  assert.equal(bar(extract), "0%");
+  assert.equal(bar("compressor_command_percent"), "");
+
+  for (const invalid of ["-1", "101", "unknown", "unavailable", null]) {
+    setStates({ [supply]: invalid, supply_control_raw: "5200", [extract]: invalid });
+    assert.equal(detailName(card, supply), "Stellwert (Rohwert)");
+    assert.equal(bar(supply), "");
+    assert.equal(bar(extract), "");
+  }
+
+  setStates({ [supply]: "100", [extract]: "42" });
+  assert.equal(bar(supply), "100%");
+  assert.equal(bar(extract), "42%");
+  setStates({ last_update: "unknown" });
+  assert.equal(bar(supply), "");
+  assert.equal(bar(extract), "");
 });
 
 test("each fan shows a fresh unitless raw value only when its percentage is missing", () => {
@@ -383,6 +431,48 @@ test("coil colors reflect local temperature differences with fresh compressor an
     assert.deepEqual(tones(), ["unknown", "unknown"]);
     assert.equal(compressor.dataset.state, "unknown");
   }
+});
+
+test("the optional status row uses distinct binary sources, honors expiry and opens details", () => {
+  const { card, setStates, timers, advance } = harness();
+  const led = "binary_sensor.led";
+  const compressor = "binary_sensor.motor";
+  const valves = { defrost_valve: "binary_sensor.defrost", heat_cool_valve: "binary_sensor.reversing" };
+  const registry = {
+    [entities.connection]: registered(entities.connection, "connection"),
+    [entities.last_update]: registered(entities.last_update, "last_valid_received"),
+    [led]: registered(led, "bde_green_led"),
+    [compressor]: registered(compressor, "compressor_running"),
+    "binary_sensor.other": registered("binary_sensor.other", "bde_green_led", "other"),
+  };
+  const update = (connected = true) => setStates({}, undefined, {
+    connected, entities: registry,
+    states: {
+      [entities.connection]: { state: "on" },
+      [entities.last_update]: { state: new Date(initialTime).toISOString() },
+      [led]: { state: "on", attributes: { state_basis: "inferred_continuity" } },
+      [compressor]: { state: "off" },
+      [valves.defrost_valve]: { state: "unavailable" },
+      [valves.heat_cool_valve]: { state: "on" },
+    },
+  });
+  card.setConfig({});
+  update();
+  assert.equal(card.switchRow.hidden, true);
+  card.setConfig({ show_switch_states: true, entities: valves });
+  assert.equal(card.switchRow.hidden, false);
+  assert.equal(value(card, "bde_green_led"), "≈ Ein");
+  assert.equal(value(card, "compressor_running"), "Aus");
+  assert.equal(value(card, "defrost_valve"), "–");
+  assert.equal(value(card, "heat_cool_valve"), "Ein");
+  field(card, "heat_cool_valve").click();
+  assert.equal(card.lastEvent.detail.entityId, valves.heat_cool_valve);
+  advance(31000);
+  [...timers.values()][0].handler();
+  assert.equal(value(card, "heat_cool_valve"), "–");
+  update(false);
+  assert.equal(field(card, "bde_green_led").disabled, true);
+  assert.equal(value(card, "bde_green_led"), "–");
 });
 
 test("the automatically matched filter timer shows a shared, read-only alert at zero days", () => {

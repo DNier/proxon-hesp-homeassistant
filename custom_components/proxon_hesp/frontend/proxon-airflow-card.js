@@ -34,13 +34,22 @@
     { key: "temperature_before_condenser", name: "Vor Verflüssiger", position: "before-condenser", x: 739 },
   ];
   const BYPASS = { key: "bypass_status", name: "Bypass", position: "bypass" };
+  const SWITCH_STATES = [
+    { key: "bde_green_led", name: "BDE-LED" },
+    { key: "compressor_running", name: "Verdichter" },
+    { key: "defrost_valve", name: "Abtauventil" },
+    { key: "heat_cool_valve", name: "Umschaltventil" },
+  ];
+  const BINARY_KEYS = new Set(["connection", "bypass_status", ...SWITCH_STATES.map(({ key }) => key)]);
   const PRIMARY = [...TEMPERATURES, ...DRIVES, BYPASS];
   const OPTIONAL_READINGS = [...COMPONENTS, ...AIR_PROBES];
   const COMPRESSOR_DETAILS = DRIVES[2].details;
-  const WIDE_DIAGRAM_MIN = 730;
+  // An inclusive whole-pixel cutoff keeps fractional widths in sync with WebKit.
+  const WIDE_DIAGRAM_MIN = 731;
   const FIELDS = [...PRIMARY, ...OPTIONAL_READINGS, ...DRIVES.flatMap(({ details }) => details)];
   const KEYS = [
     "connection", "last_update", "controller_fan_level", "filter_days",
+    ...SWITCH_STATES.map(({ key }) => key),
     ...FIELDS.flatMap(({ key, rawKey }) => rawKey ? [key, rawKey] : [key]),
   ];
   const ROLES = new Map([
@@ -65,6 +74,7 @@
     ["compressor_command_percent", "compressor_command_percent"],
     ["bypass_status", "bypass_status"],
     ["filter_days", "filter_days"],
+    ...SWITCH_STATES.map(({ key }) => [key, key]),
   ]);
   const GATEWAY_ROLES = [...TEMPERATURES.map(({ key }) => key), "connection", "last_update"];
   const ENGLISH = {
@@ -102,10 +112,17 @@
       "Central unit with filters, fans, heat exchanger, summer bypass and compressor",
     "Gateway-Details öffnen": "Open gateway details",
     "Verbindung getrennt": "Disconnected",
+    "HA getrennt": "HA disconnected",
     "Verbindung unbekannt": "Connection unknown",
     "Empfangszeit fehlt": "No receipt timestamp",
     "Daten veraltet": "Data is stale",
     "Empfang aktiv": "Reception active",
+    "Schaltzustände anzeigen": "Show switching states",
+    "Schaltzustände": "Switching states",
+    "BDE-LED": "BDE LED",
+    "Abtauventil": "Defrost valve",
+    "Umschaltventil": "Reversing valve",
+    "Abgeleitet": "Inferred",
     "Messwerte verfügbar": "Readings available",
     "Keine Daten": "No data",
     "Wärmer als Abluft": "Warmer than extract air",
@@ -269,6 +286,36 @@
       .receiver:focus-visible { outline: 2px solid var(--primary-color, #4288b2); outline-offset: 2px; }
       .receiver::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
       .receiver[data-state="fresh"]::before { background: var(--outside-air); }
+      .switch-states {
+        display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
+        margin: 6px 0 -10px; gap: 2px;
+      }
+      .switch-state {
+        position: relative; display: flex; align-items: center; justify-content: center;
+        gap: 7px; padding: 4px 6px; min-width: 0; min-height: 44px;
+        border: 0; border-radius: 8px; background: none; font: inherit;
+        font-size: .82rem; color: var(--muted); cursor: pointer;
+      }
+      .switch-state::before {
+        content: ""; flex: none; width: 7px; height: 7px; box-sizing: border-box;
+        border: 1px solid currentColor; border-radius: 50%;
+      }
+      .switch-state[data-state="on"]::before { background: var(--outside-air); border-color: var(--outside-air); }
+      .switch-state[data-state="off"]::before { background: currentColor; opacity: .65; }
+      .switch-state .metric-value { font-size: .86rem; font-weight: 650; color: var(--ink); }
+      .switch-state:disabled { cursor: default; opacity: 1; }
+      .switch-state:enabled:hover { background: var(--tint); }
+      .switch-state:focus-visible { outline: 2px solid var(--primary-color, #4288b2); outline-offset: -2px; }
+      @container (width < 700px) {
+        .switch-states { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr));
+          border-top: 1px solid var(--line); margin-top: 10px; }
+        .switch-state { justify-content: flex-start; font-size: .8rem; gap: 5px; padding-inline: 5px; }
+        .switch-state .metric-value { margin-inline-start: auto; }
+      }
+      @container (width < 350px) {
+        .switch-state { display: grid; grid-template-columns: auto 1fr; gap: 2px 6px; text-align: start; }
+        .switch-state .metric-value { grid-column: 2; margin: 0; }
+      }
       .diagram {
         --supply-outlet: var(--unknown-air);
         --exhaust-outlet: var(--unknown-air);
@@ -458,6 +505,7 @@
       .filter-notice:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
       .filter-notice svg { width: 18px; height: 18px; flex: none; }
       .diagnostics { grid-area: diagnostics; min-width: 0; }
+      .diagnostic-readings h3 { display: none; }
       .diagnostics[data-layout="wide"], .diagnostics[data-layout="wide"] .diagnostic-readings { display: contents; }
       .diagnostics[data-layout="wide"] > summary { display: none; }
       .diagnostics > summary {
@@ -587,7 +635,7 @@
       .diagram:has(.readout--condenser:not([hidden])) .label--condenser { display: none; }
       @keyframes cross-flow { to { stroke-dashoffset: -52; } }
       @keyframes fan-turn { to { transform: rotate(360deg); } }
-      @container schematic (${WIDE_DIAGRAM_MIN}px < width <= 1150px) {
+      @container schematic (${WIDE_DIAGRAM_MIN}px <= width <= 1150px) {
         /* Give the detail rows more room below the unchanged SVG viewport. */
         .diagram {
           --bottom-space: 22px;
@@ -612,32 +660,43 @@
         .component-probe .probe-wide { display: none; }
         .component-probe .probe-medium { display: initial; }
       }
-      @container schematic (max-width: ${WIDE_DIAGRAM_MIN}px) {
+      @container schematic (width < ${WIDE_DIAGRAM_MIN}px) {
         .diagram {
-          --diagram-gap: 8px;
-          aspect-ratio: auto; display: grid; align-items: start;
-          grid-template-columns: repeat(6, minmax(0,1fr));
+          --diagram-gap: 6px;
+          aspect-ratio: auto; display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
           grid-template-areas:
-            "supply-fan supply-fan bypass bypass extract-fan extract-fan"
-            "outside outside outside extract extract extract"
-            "device device device device device device"
-            "exhaust exhaust exhaust supply supply supply"
-            "compressor compressor compressor compressor compressor compressor"
-            "diagnostics diagnostics diagnostics diagnostics diagnostics diagnostics";
-          gap: var(--diagram-gap) 5px; padding: 9px 7px 12px;
+            "outside extract"
+            "device device"
+            "exhaust supply"
+            "supply-fan extract-fan"
+            "compressor bypass"
+            "diagnostics diagnostics";
+          gap: var(--diagram-gap) 12px;
+          padding: 0; border: 0; background: none;
         }
-        .core { position: relative; inset: auto; grid-area: device; aspect-ratio: 1080 / 300; overflow: clip; margin-inline: -6px; }
+        .core { position: relative; inset: auto; grid-area: device; width: 100%; aspect-ratio: 1080 / 300; overflow: clip; }
         .machine { position: absolute; left: 0; top: 50%; transform: translateY(-51.6%); }
-        .readout { position: relative; inset: auto; translate: none; justify-self: center; }
-        .readout--outside { grid-area: outside; justify-self: start; }
-        .readout--extract { grid-area: extract; justify-self: end; }
-        .readout--exhaust { grid-area: exhaust; justify-self: start; }
-        .readout--supply { grid-area: supply; justify-self: end; }
+        .readout { position: relative; inset: auto; translate: none; }
+        .readout--outside { grid-area: outside; }
+        .readout--extract { grid-area: extract; }
+        .readout--exhaust { grid-area: exhaust; }
+        .readout--supply { grid-area: supply; }
+        .reading { min-height: 48px; padding: 5px 8px; gap: 4px; }
+        .metric-name { font-size: .92rem; white-space: normal; overflow-wrap: anywhere; }
+        .metric-value { font-size: 1.2rem; white-space: normal; overflow-wrap: anywhere; }
+        .metric-status, .detail-name { font-size: .82rem; line-height: 1.25; }
         :is(${PORTS}) {
-          width: min(100%, 150px); min-width: 0;
-          /* Match the SVG risers at 43 / 1080 of the inset core width. */
-          --lead-offset: calc((100cqw - 6px) * .039815 - 6px);
+          width: 100%; min-width: 0;
+          /* The four leads meet the SVG risers at x = 43 and 1037. */
+          --lead-offset: calc(100cqw * 43 / 1080);
         }
+        :is(${PORTS}) .reading {
+          height: 100%; min-height: 58px; padding: 8px 12px;
+          align-content: start; border: none;
+        }
+        :is(${PORTS}) .metric-name { color: var(--ink); font-weight: 500; }
+        :is(${PORTS}) .metric-value { font-size: clamp(1.38rem, 6.4cqw, 1.75rem); }
         :is(${PORTS})::after {
           content: ""; position: absolute; width: 2px; height: var(--diagram-gap);
           background: color-mix(in srgb, var(--accent) 65%, var(--surface));
@@ -650,74 +709,94 @@
         .port-riser { display: initial; stroke: color-mix(in srgb, var(--port-color) 65%, var(--surface)); stroke-width: 2px; vector-effect: non-scaling-stroke; }
         .diagram[data-receipt="unavailable"] .port-riser { stroke: var(--muted); opacity: .55; }
         .diagram[data-receipt="unavailable"] :is(${PORTS})::after { background: var(--muted); opacity: .55; }
-        .readout--supply-fan { grid-area: supply-fan; justify-self: end; }
-        .readout--extract-fan { grid-area: extract-fan; justify-self: start; }
+        .diagram[data-receipt="unavailable"] :is(${PORTS}) .reading { background: var(--well); }
+
+        .readout--supply-fan { grid-area: supply-fan; }
+        .readout--extract-fan { grid-area: extract-fan; }
+        .readout--compressor { grid-area: compressor; }
         .readout--bypass { grid-area: bypass; }
-        .readout--compressor {
-          grid-area: compressor; width: min(100%, 285px); box-sizing: border-box;
+        .diagram > .readout:not(:is(${PORTS})) { background: none; border: none; }
+        :is(.readout--supply-fan, .readout--extract-fan) {
+          margin-top: 6px; grid-template-rows: 1fr auto;
         }
-        .readout--compressor > .reading {
-          grid-template-columns: minmax(0, 1fr) max-content; align-items: center;
-          min-height: 44px; padding-inline: 8px;
+        :is(.readout--supply-fan, .readout--extract-fan) .reading { align-content: start; }
+        :is(.readout--supply-fan, .readout--extract-fan) .detail {
+          position: relative; min-height: 44px; padding: 4px 8px 15px;
+          gap: 2px 6px; flex-wrap: wrap;
+        }
+        .detail .metric-value { font-size: .86rem; }
+        /* No gradient when a fan percentage is missing or replaced by a raw value. */
+        :is(.readout--supply-fan, .readout--extract-fan) .detail::after {
+          content: ""; position: absolute; inset: auto 8px 6px; height: 4px; border-radius: 2px;
+          background: linear-gradient(to right, var(--accent) var(--fan-control), var(--line) 0);
+        }
+        :is(.readout--compressor, .readout--bypass) { align-content: stretch; }
+        :is(.readout--compressor, .readout--bypass) .reading {
+          display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px;
+          background: var(--well); padding: 9px 10px; align-content: start;
+        }
+        :is(.readout--compressor, .readout--bypass) .metric-name { width: 100%; }
+        :is(.readout--compressor, .readout--bypass) .metric-value { font-size: 1.06rem; }
+        .diagnostics > summary {
+          border: 0; padding-inline: 8px; font-size: .95rem;
         }
         .diagnostic-readings {
           display: grid; grid-template-columns: repeat(2, minmax(0,1fr));
-          gap: 5px; margin-top: 5px;
+          gap: 8px; margin-top: 4px;
         }
-        .diagnostic-readings .readout { justify-self: stretch; }
+        /* Keep inlet and coil readings in matching columns, even with missing sensors. */
+        .diagnostic-readings .readout--preheat { grid-column: 1 / -1; }
+        .diagnostic-readings :is(.readout--before-evaporator, .readout--evaporator) { grid-column: 1; }
+        .diagnostic-readings :is(.readout--before-condenser, .readout--condenser) { grid-column: 2; }
+        .diagnostic-readings .readout--preheat .reading {
+          display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+        }
+        .diagnostic-readings h3:has(~ .detail:not([hidden])) {
+          display: block; grid-column: 1 / -1; font-size: .92rem; margin: 6px 8px 0;
+        }
         .diagnostic-readings .reading, .diagnostic-readings .detail {
-          min-height: 44px; padding: 6px 8px; align-content: center;
+          min-height: 48px; padding: 8px; align-content: center;
         }
         .diagnostic-readings .detail {
           display: grid; gap: 3px; border: 1px solid var(--line);
           border-radius: 8px; background: var(--surface);
         }
         .diagnostic-readings .detail:not(:disabled):hover { background: var(--tint); }
-        .diagnostic-readings :is(.metric-name, .detail-name) { font-size: .74rem; white-space: normal; }
-        .diagnostic-readings .metric-value { font-size: .94rem; }
+        .diagnostic-readings :is(.metric-name, .detail-name) { font-size: .86rem; white-space: normal; }
+        .diagnostic-readings .metric-value { font-size: 1.06rem; }
         .diagnostic-readings .metric-status {
           position: static; clip-path: none; width: auto; height: auto;
         }
-        .component-probe path, .reading-leader { display: none; }
+        .component-probe path, .reading-leader, .leader-end { display: none; }
         .air-probe path {
           display: initial; stroke: var(--probe); stroke-width: 1px;
           vector-effect: non-scaling-stroke;
         }
         .air-probe circle { r: 6px; vector-effect: non-scaling-stroke; }
         :is(.probe--evaporator, .probe--condenser) circle { r: 6px; }
-      }
-      @container schematic (max-width: 500px) {
-        .diagram { --diagram-gap: 6px; column-gap: 4px; }
-        .core { width: min(88%, 365px); margin-inline: 0; justify-self: center; }
-        .port-riser, :is(${PORTS})::after { display: none; }
-        .reading { padding: 4px 5px; }
-        :is(${PORTS}) .reading { min-height: 46px; padding: 5px 6px 5px 7px; }
-        :is(${PORTS}) .metric-value { font-size: 1.14rem; }
-        .detail { padding: 4px 5px; gap: 3px; }
-        .metric-name { font-size: .67rem; gap: 4px; }
-        .metric-name::before { width: 4px; height: 4px; }
-        .metric-value { font-size: .875rem; }
-        .detail-name, .detail .metric-value { font-size: .60rem; }
-        .metric-status { font-size: .62rem; }
-        .component-label { font-size: 25px; }
-        .component-label--secondary { display: none; }
+        .component-label--secondary, .label-leader { display: none; }
         .heat-stamp {
-          transform: translateY(-132px);
-          font-size: 32px;
-          opacity: .92;
-          paint-order: stroke;
-          stroke: var(--machine-chamber, #172535);
-          stroke-width: 4px;
+          transform: translateY(-132px); font-size: 32px;
+          stroke: var(--machine-chamber, #172535); stroke-width: 4px;
         }
       }
-      @container schematic (max-width: 332px) {
-        .metric-name::before { display: none; }
-        :is(.diagnostic-readings, .readout--compressor) .metric-name::before { display: initial; }
-        .metric-value { font-size: .8rem; }
-        :is(${PORTS}) .metric-value { font-size: 1.05rem; }
-        .detail { flex-wrap: wrap; }
+      @container schematic (max-width: 285px) {
+        .reading, .detail { overflow-wrap: anywhere; }
+        .metric-value { font-size: 1.05rem; }
+        .metric-name { gap: 4px; }
+        :is(.readout--compressor, .readout--bypass) .reading { padding-inline: 6px; }
       }
-      @container (max-width: 500px) { .heading-icon { display: none; } }
+      ha-card:has(.diagnostics[data-layout="compact"]) .receiver {
+        border: 0; padding: 4px; min-height: 44px; font-size: .82rem; max-width: 44%;
+      }
+      @container (width > 500px) {
+        /* Keep the header aligned with the 38px icon while retaining a 44px touch target. */
+        ha-card:has(.diagnostics[data-layout="compact"]) .receiver { margin-block: -3px; }
+      }
+      @container (max-width: 500px) {
+        header { gap: 6px; margin-block: -6px 6px; overflow-wrap: anywhere; }
+        .heading-icon { display: none; }
+      }
       @media (prefers-reduced-motion: reduce) {
         .duct[data-state="running"] .duct-flow, .machine-fan[data-state="running"] .fan-blades { animation: none; }
       }
@@ -735,10 +814,8 @@
         <button type="button" class="receiver" disabled></button>
       </header>
       <div class="schematic">
+      <div class="layout-width" aria-hidden="true"></div>
       <div class="diagram" role="group" data-aria-label="Frischluft zur Zuluft, Abluft zur Fortluft">
-        ${controls(DRIVES[0])}
-        ${controls(BYPASS)}
-        ${controls(DRIVES[1])}
         ${TEMPERATURES.slice(0, 2).map(controls).join("")}
         <div class="core" role="img" data-aria-label="Zentralgerät mit Filtern, Ventilatoren, Wärmetauscher, Sommerbypass und Verdichter">
           <svg class="machine" viewBox="0 0 1080 459" aria-hidden="true" focusable="false">
@@ -828,16 +905,26 @@
           </svg>
         </div>
         ${TEMPERATURES.slice(2).map(controls).join("")}
+        ${controls(DRIVES[0])}
+        ${controls(DRIVES[1])}
         ${controls({ ...DRIVES[2], details: [] })}
+        ${controls(BYPASS)}
         <details class="diagnostics" hidden>
           <summary data-label="Weitere Messwerte">Weitere Messwerte</summary>
           <div class="diagnostic-readings">
             ${[COMPONENTS[0], ...AIR_PROBES, ...COMPONENTS.slice(1)].map((field) =>
               controls({ ...field, optional: true })).join("")}
+            <h3 data-label="${DRIVES[2].name}"></h3>
             ${detailControls(COMPRESSOR_DETAILS)}
           </div>
         </details>
       </div>
+      </div>
+      <div class="switch-states" role="group" data-aria-label="Schaltzustände" hidden>
+        ${SWITCH_STATES.map(({ key, name }) => `
+          <button type="button" class="switch-state" data-entity="${key}" disabled hidden>
+            <span data-label="${name}"></span><span class="metric-value">–</span>
+          </button>`).join("")}
       </div>
       <button type="button" class="filter-notice" data-entity="filter_days" hidden>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -853,7 +940,8 @@
       if (entity.platform !== DOMAIN || !entity.device_id) continue;
       const role = ROLES.get(entity.translation_key);
       if (!role) continue;
-      const domain = role === "connection" || role === "bypass_status" ? "binary_sensor" : "sensor";
+      const domain = BINARY_KEYS.has(role) ? "binary_sensor" : "sensor";
+      if (entity.disabled_by && SWITCH_STATES.some(({ key }) => key === role)) continue;
       if (!entity.entity_id.startsWith(`${domain}.`)) continue;
       if (!devices.has(entity.device_id)) devices.set(entity.device_id, {});
       devices.get(entity.device_id)[role] = entity.entity_id;
@@ -942,9 +1030,11 @@
       this.heading = this.shadowRoot.querySelector("h2");
       this.receiver = this.shadowRoot.querySelector(".receiver");
       this.receiver.addEventListener("click", () => this.openDetails("connection"));
+      this.switchRow = this.shadowRoot.querySelector(".switch-states");
+      this.switches = SWITCH_STATES.map(({ key, name }) => ({ key, name, ...this.bindReading(key) }));
       this.filterNotice = this.shadowRoot.querySelector(".filter-notice");
       this.filterNotice.addEventListener("click", () => this.openDetails("filter_days"));
-      this.schematic = this.shadowRoot.querySelector(".schematic");
+      this.layoutWidth = this.shadowRoot.querySelector(".layout-width");
       this.diagram = this.shadowRoot.querySelector(".diagram");
       this.diagnostics = this.shadowRoot.querySelector(".diagnostics");
       this.diagnosticReadings = this.shadowRoot.querySelector(".diagnostic-readings");
@@ -994,8 +1084,13 @@
             ] } },
           },
           { name: "name", selector: { text: {} } },
+          { name: "show_switch_states", selector: { boolean: {} } },
         ],
-        computeLabel: (field) => field.name === "device_id" ? translate("PROXON-Zentralgerät", language) : undefined,
+        computeLabel: (field) => {
+          if (field.name === "show_switch_states") return translate("Schaltzustände anzeigen", language);
+          if (field.name === "device_id") return translate("PROXON-Zentralgerät", language);
+          return undefined;
+        },
         computeHelper: (field) => field.name === "device_id"
           ? translate("Bei einer einzelnen Anlage erfolgt die Auswahl automatisch.", language)
           : undefined,
@@ -1039,6 +1134,7 @@
       this.config = {
         name: typeof config.name === "string" && config.name.trim() ? config.name : undefined,
         deviceId: config.device_id,
+        showSwitchStates: config.show_switch_states === true,
         overrides,
         maximumAge: maximumAge * SECOND,
       };
@@ -1071,7 +1167,8 @@
     connectedCallback() {
       if (typeof ResizeObserver === "function" && !this.layoutObserver) {
         this.layoutObserver = new ResizeObserver(([entry]) => this.updateReadoutLayout(entry.contentRect.width));
-        this.layoutObserver.observe(this.schematic);
+        // Moving the diagnostic controls changes the diagram height. Observe width only.
+        this.layoutObserver.observe(this.layoutWidth);
       }
       this.render();
     }
@@ -1084,7 +1181,7 @@
     }
 
     updateReadoutLayout(width) {
-      const wide = width > WIDE_DIAGRAM_MIN;
+      const wide = width >= WIDE_DIAGRAM_MIN;
       if (wide === this.wideLayout) return;
       this.wideLayout = wide;
       if (wide) this.compactDiagnosticsOpen = this.diagnostics.open;
@@ -1110,13 +1207,38 @@
         this.bindings = resolveBindings(registry, this.config);
       }
       const now = Date.now();
-      const receiver = receiverState(states, this.bindings, now, this.config.maximumAge);
-      this.renderReadings(states, this.bindings.entities, receiver, receiver.fresh === true);
+      // The companion app can retain the last HA snapshot while disconnected.
+      const offline = this.ha.connected === false || this.ha.connection?.connected === false;
+      const receiver = offline ? { status: "HA getrennt" }
+        : receiverState(states, this.bindings, now, this.config.maximumAge);
+      this.renderReadings(offline ? {} : states, this.bindings.entities, receiver, receiver.fresh === true);
       clearTimeout(this.timer);
       this.timer = receiver.expires === undefined ? undefined : setTimeout(() => this.render(), receiver.expires - now);
     }
 
+    renderSwitchStates(states, entities, fresh) {
+      let visible = false;
+      for (const { key, name, button, value } of this.switches) {
+        button.hidden = !this.config.showSwitchStates || !entities[key];
+        if (button.hidden) continue;
+        visible = true;
+        const source = states[entities[key]];
+        const state = fresh ? source?.state : undefined;
+        const known = state === "on" || state === "off";
+        const inferred = known && key === "bde_green_led" && source.attributes?.state_basis === "inferred_continuity";
+        const label = known ? this.text(state === "on" ? "Ein" : "Aus") : "–";
+        button.disabled = !source;
+        button.dataset.state = known ? state : "unknown";
+        value.textContent = inferred ? `≈ ${label}` : label;
+        button.title = inferred ? this.text("Abgeleitet") : "";
+        button.setAttribute("aria-label", [this.text(name), known ? label : this.text("Keine Daten"), button.title]
+          .filter(Boolean).join(", "));
+      }
+      this.switchRow.hidden = !visible;
+    }
+
     renderReadings(states, entities, receiver, fresh) {
+      this.renderSwitchStates(states, entities, fresh);
       this.receiver.textContent = this.text(receiver.status);
       this.receiver.disabled = !states[entities.connection];
 
@@ -1168,6 +1290,10 @@
         const rawKnown = rawReading !== null && rawReading >= 0 && rawReading <= 10000;
         const showRaw = rawEntityId && (!entityId || (!known && rawKnown));
         field.entityId = showRaw ? rawEntityId : entityId;
+        if (rawKey) {
+          if (known) button.style.setProperty("--fan-control", `${reading}%`);
+          else button.style.removeProperty("--fan-control");
+        }
         if (detailName) detailName.textContent = this.text(showRaw ? "Stellwert (Rohwert)" : name);
         const bypassKnown = isBypass && fresh && (source?.state === "on" || source?.state === "off");
         const state = !(known || (showRaw && rawKnown)) ? "unknown" : isDrive && reading > 0 ? "running" : "stopped";
