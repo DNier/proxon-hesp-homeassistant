@@ -14,6 +14,16 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 
 
+class ClockDisplayError(ValueError):
+    """A complete D06 reply that cannot identify a unique local minute."""
+
+    def __init__(self, reason: str, **fields: str) -> None:
+        # Preserve the decoder's existing error codes in acquisition logs.
+        super().__init__(reason)
+        self.reason = reason
+        self.fields = fields
+
+
 @dataclass(frozen=True, slots=True)
 class T300Clock:
     """One decoded local minute, with an independent host observation time.
@@ -43,10 +53,12 @@ def _local_minute(local: datetime, timezone: ZoneInfo) -> datetime:
             raise ValueError("clock_timezone_out_of_range") from err
         if roundtrip.replace(tzinfo=None) == local:
             candidates.setdefault(instant, candidate)
-    if not candidates:
-        raise ValueError("nonexistent_local_minute")
     if len(candidates) != 1:
-        raise ValueError("ambiguous_local_minute")
+        raise ClockDisplayError(
+            "ambiguous_local_minute" if candidates else "nonexistent_local_minute",
+            local=local.isoformat(sep=" ", timespec="minutes"),
+            zone=timezone.key,
+        )
     return next(iter(candidates.values()))
 
 
@@ -73,15 +85,24 @@ def decode_clock(
 
     hour, minute, weekday, day, month, year_offset, display_format = words
     if display_format not in (0, 1):
-        raise ValueError("invalid_clock_format")
+        raise ClockDisplayError("invalid_clock_format", value=str(display_format))
     if display_format == 0:
-        raise ValueError("ambiguous_12h_clock")
+        raise ClockDisplayError("ambiguous_12h_clock")
     try:
         local = datetime(2000 + year_offset, month, day, hour, minute)
     except ValueError as err:
-        raise ValueError("invalid_clock_calendar") from err
+        raise ClockDisplayError(
+            "invalid_clock_calendar",
+            date=f"{2000 + year_offset:04}-{month:02}-{day:02}",
+            time=f"{hour:02}:{minute:02}",
+        ) from err
     if not 1 <= weekday <= 7 or local.isoweekday() != weekday:
-        raise ValueError("invalid_clock_weekday")
+        raise ClockDisplayError(
+            "invalid_clock_weekday",
+            date=local.date().isoformat(),
+            reported=str(weekday),
+            expected=str(local.isoweekday()),
+        )
 
     device_minute = _local_minute(local, timezone)
     try:

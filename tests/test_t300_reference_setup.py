@@ -24,6 +24,7 @@ from custom_components.proxon_hesp.const import (
     CONF_T300_CONTROL_GUARD_CREATED,
     CONF_T300_LEGIONELLA_CONTROL,
     CONF_T300_READ_STRATEGY,
+    CONF_T300_REFERENCE_RECOVERY,
     CONF_T300_REFERENCE_RESET,
     CONF_T300_REFERENCE_STOPPED,
     DOMAIN,
@@ -42,6 +43,7 @@ from custom_components.proxon_hesp.t300_strict_port import (
 )
 from custom_components.proxon_hesp.t300_write_guard import T300WriteGuard
 from tests.test_t300 import WORDS, FakeUnit
+from tests.test_t300_read_recovery import Clock
 from tests.test_t300_write_guard import INTENT
 
 BASE = {
@@ -65,6 +67,7 @@ async def reference_state(hass, monkeypatch):
         fail_start=False,
         connect_error=None,
         fail_read=False,
+        read_error=None,
         fail_at=None,
         fail_close=False,
         start_entered=asyncio.Event(),
@@ -117,6 +120,8 @@ async def reference_state(hass, monkeypatch):
         async def _read(self, function, address, count):
             self.calls.append((function, address, count))
             await asyncio.sleep(0)
+            if state.read_error is not None:
+                raise state.read_error
             if state.fail_read or state.fail_at == (function, address):
                 raise ModbusError("synthetic read failure")
             return [words[function, address + offset] for offset in range(count)]
@@ -764,3 +769,78 @@ async def test_disabled_update_listener_never_touches_a_still_loaded_runtime(has
     runtime.commands.close.assert_not_called()
     assert runtime.closing is False
     entry._async_set_state(hass, ConfigEntryState.NOT_LOADED, None)
+
+
+@pytest.mark.parametrize("opted_in", [False, True])
+async def test_first_register_timeout_retry_is_opt_in(hass, reference_state, opted_in):
+    entry = reference_state.entry(options={CONF_T300_REFERENCE_RECOVERY: opted_in})
+    reference_state.read_error = StrictPortTimeoutError()
+    assert not await hass.config_entries.async_setup(entry.entry_id)
+    (first,) = reference_state.ports
+    assert first.calls == [(4, 81, 1)] and not first.connected
+    if not opted_in:
+        assert entry.state is ConfigEntryState.SETUP_ERROR
+        assert entry.options[CONF_T300_REFERENCE_STOPPED] is True
+        return
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert CONF_T300_REFERENCE_STOPPED not in entry.options
+    reference_state.read_error = None
+    async_fire_time_changed(hass, datetime.now(UTC) + timedelta(seconds=30))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.runtime_data.unit.calls == [(4, 81, 1), *REFERENCE_RANGES]
+    reference_state.prepare.assert_not_called()
+
+
+async def test_retry_option_does_not_clear_saved_stop_or_enable_entry(
+    hass, reference_state
+):
+    entry = reference_state.entry(
+        options={CONF_T300_REFERENCE_STOPPED: True}, disabled=True
+    )
+    form = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        form["flow_id"], {CONF_T300_REFERENCE_RECOVERY: True}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options[CONF_T300_REFERENCE_RECOVERY] is True
+    assert entry.options[CONF_T300_REFERENCE_STOPPED] is True
+    assert entry.disabled_by is ConfigEntryDisabler.USER
+    reference_state.strict.assert_not_called()
+
+
+async def test_tank_sensors_resume_after_ninety_minute_outage(
+    hass, reference_state, monkeypatch
+):
+    entry = reference_state.entry(options={CONF_T300_REFERENCE_RECOVERY: True})
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    runtime = entry.runtime_data
+    clock = Clock()
+    monkeypatch.setattr(runtime._read_recovery, "_clock", clock)
+    sensors = [
+        er.async_get(hass).async_get_entity_id(
+            "sensor", DOMAIN, f"{entry.unique_id}_{key}"
+        )
+        for key in ("tank_middle", "tank_bottom")
+    ]
+    reference_state.read_error = StrictPortTimeoutError()
+    elapsed = 0
+    while elapsed < 90 * 60:
+        await runtime.async_refresh()
+        assert all(hass.states.get(key).state == "unavailable" for key in sensors)
+        assert not runtime.reference_stopped
+        delay = runtime.last_exception.retry_after
+        assert 30 <= delay <= 300
+        elapsed += delay
+        clock.advance(delay)
+        reference_state.read_error = StrictPortError("connection_not_open")
+
+    reference_state.read_error = None
+    reference_state.words.update({(4, 14): 1501, (4, 13): 1374})
+    await runtime.async_refresh()
+    assert elapsed < 95 * 60
+    assert [hass.states.get(key).state for key in sensors] == ["50.1", "37.4"]
+    assert entry.runtime_data is runtime
+    assert runtime.read_diagnostics["recovery"]["recovery_count"] == 1
+    assert runtime.commands is None

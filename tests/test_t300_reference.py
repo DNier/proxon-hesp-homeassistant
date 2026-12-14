@@ -2,10 +2,11 @@
 
 import asyncio
 from copy import deepcopy
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.exceptions import ServiceValidationError
 from modbus_connection import ModbusError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -15,13 +16,18 @@ from custom_components.proxon_hesp.const import (
     CONF_T300_CLOCK_MINUTE_QUALIFICATION,
     CONF_T300_LEGIONELLA_CONTROL,
     CONF_T300_READ_STRATEGY,
+    CONF_T300_REFERENCE_RECOVERY,
     DOMAIN,
     T300_READ_ESPHOME_REFERENCE,
 )
 from custom_components.proxon_hesp.t300_commands import CommandRejected
 from custom_components.proxon_hesp.t300_services import async_register_t300_services
-from custom_components.proxon_hesp.t300_strict_port import StrictPortError
+from custom_components.proxon_hesp.t300_strict_port import (
+    StrictPortError,
+    StrictPortTimeoutError,
+)
 from tests.test_t300 import WORDS
+from tests.test_t300_read_recovery import Clock
 
 # Independently checked request order from the original ESPHome range-builder run.
 EXPECTED = [
@@ -489,6 +495,89 @@ async def test_refused_reopen_latches_the_stop_at_once(reference):
     diag = owner.read_diagnostics["reference"]
     assert diag["stopped"]
     assert diag["first_failure"]["consecutive_failed_cycles"] == 1
+
+
+@pytest.fixture
+async def recovering_reference(hass, reference, monkeypatch):
+    entry, _, unit = reference
+    hass.config_entries.async_update_entry(
+        entry,
+        options={
+            CONF_T300_READ_STRATEGY: T300_READ_ESPHOME_REFERENCE,
+            CONF_T300_REFERENCE_RECOVERY: True,
+        },
+    )
+    owner = t300.T300Coordinator(hass, entry, unit)
+    entry.runtime_data = owner
+    owner.reference_guard = SimpleNamespace(ready=True, pending=None)
+    clock = Clock()
+    monkeypatch.setattr(owner._read_recovery, "_clock", clock)
+    await owner.async_refresh()
+    assert owner.last_update_success and unit.calls == [(4, 81, 1), *EXPECTED]
+    unit.drop_on_failure = True
+    unit.fail_at, unit.reply = (3, 0), StrictPortTimeoutError()
+    await owner.async_refresh()
+    assert not owner.last_update_success and not unit.connected
+    assert unit.calls == [(4, 81, 1), *EXPECTED, EXPECTED[0]]
+    yield entry, owner, unit, clock
+    owner.closing = True
+    owner.update_interval = None
+
+
+@pytest.mark.parametrize("fail_reopen", [False, True])
+async def test_reference_recovery_backoff_and_full_poll(
+    recovering_reference, fail_reopen
+):
+    _, owner, unit, clock = recovering_reference
+    recovery = owner._read_recovery
+    if fail_reopen:
+        unit.reopen_error = StrictPortError("connection_error")
+    for attempt, delay in enumerate((30, 60, 120, 240, 300, 300), 1):
+        assert recovery.pending and recovery.backoff_seconds == delay
+        assert not owner.reference_stopped and owner.update_interval is not None
+        before = list(unit.calls)
+        clock.advance(delay - 1)
+        await owner.async_refresh()
+        assert unit.calls == before and unit.reopen_calls == attempt - 1
+        assert not owner.last_update_success and recovery.recovery_count == 0
+        if attempt == 6:
+            unit.fail_at = unit.reopen_error = None
+            unit.words[3, 0] = 500
+        clock.advance(1)
+        await owner.async_refresh()
+        assert unit.reopen_calls == attempt
+        if attempt < 6:
+            assert not owner.last_update_success
+            assert unit.calls == before + ([] if fail_reopen else EXPECTED[:1])
+    assert owner.last_update_success and unit.calls == before + EXPECTED
+    assert owner.data["target_temperature"] == 50.0
+    assert not recovery.pending and recovery.recovery_count == 1
+    assert recovery.failure_count == recovery.backoff_seconds == 0
+    assert recovery.next_attempt_monotonic is None
+    rule = owner.read_diagnostics["reference"]["stop_rule"]
+    assert rule["consecutive_failed_cycles"] == 0
+
+
+async def test_reference_recovery_invalid_reply_still_stops(recovering_reference):
+    _, owner, unit, clock = recovering_reference
+    unit.reply = StrictPortError("invalid_response")
+    clock.advance(30)
+    await owner.async_refresh()
+    assert owner.reference_stopped and owner.update_interval is None
+    before = list(unit.calls)
+    clock.advance(300)
+    await owner.async_refresh()
+    assert unit.calls == before and unit.reopen_calls == 1
+
+
+async def test_reference_recovery_does_not_reopen_disabled_entry(recovering_reference):
+    entry, owner, unit, clock = recovering_reference
+    entry.disabled_by = ConfigEntryDisabler.USER
+    before = list(unit.calls)
+    clock.advance(30)
+    await owner.async_refresh()
+    assert not owner.last_update_success
+    assert unit.calls == before and unit.reopen_calls == 0
 
 
 async def test_slow_valid_response_is_logged_not_counted(reference):

@@ -3,6 +3,32 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.17.2b12 – T300-Wiederanlauf, Statuszeile und Uhrvergleich
+
+**Der zeitweise Bedienausfall der T300 bleibt offen.** Auch im reinen
+Referenzprofil wurde ein nicht reagierendes Display beobachtet. Bei
+fehlender Reaktion auf ESC den T300-Eintrag deaktivieren und die
+[Hinweise zum Bedienausfall](https://github.com/DNier/proxon-hesp-homeassistant/blob/v0.17.2b12/docs/T300.md#zeitweiser-bedienausfall) beachten.
+
+- Im reinen ESPHome-Leseprofil lässt sich **Nach Ausfall automatisch wieder
+  lesen** aktivieren. Nach Zeitüberschreitungen oder Verbindungsfehlern
+  steigt die Wartezeit von 30 Sekunden auf höchstens fünf Minuten. Bei der
+  Einrichtung gilt der Zeitplan von HA. Nach einem vollständigen Lesezyklus
+  erscheinen die Messwerte wieder. Die Option ist standardmäßig aus.
+- Die Speicherkarte zeigt unter der Grafik die gespeicherten Einstellungen
+  für Legionellenschutz und Boost an, sofern die zugehörigen Binärsensoren
+  vorhanden sind. Ein Tipp öffnet die Sensordetails.
+- Pfeile zeigen die Richtung von Kaltwasserzulauf und Warmwasserauslauf.
+  Sie geben keine aktuelle Wasserentnahme an. Die oberen Luftanschlüsse
+  und die Standfüße entfallen in der Grafik.
+- Beim manuellen Uhrvergleich unterscheidet Home Assistant ungültige
+  Kalenderdaten, einen unpassenden Wochentag, Formatprobleme und mehrdeutige
+  oder fehlende Ortszeiten. Die Geräteuhr bleibt unverändert.
+
+Die Registerblöcke, die Schreibfreigaben und ein gespeicherter Lesestopp
+bleiben erhalten. Nach dem Update über Marketplace Home Assistant neu
+starten und die Dashboardseite neu laden.
+
 ## 0.17.2b11 – T300-Uhrvergleich und optionale Bedienung
 
 **Die bestehende Lesestrategie bleibt erhalten.** Die Referenzprofile lesen
