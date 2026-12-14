@@ -11,9 +11,9 @@ Version 0.17.0 also supports a separately connected **PROXON T300** with softwar
 identifier `0038` as its own configuration entry and device. This explicitly
 selected profile polls Modbus registers every 30 seconds.
 
-> On one installation the **T300 control panel stopped responding twice**
-> during Modbus polling. The cause remains
-> unresolved. Before setup, read the
+> On one installation the **T300 control panel stopped responding on
+> several occasions**, including with the read-only seven-block profile.
+> The cause remains unresolved. Before setup, read the
 > [observations and when to stop polling (German)](docs/T300.md#zeitweiser-bedienausfall).
 
 ![PROXON airflow card showing four colour-coded air paths, temperatures and fan speeds](docs/images/proxon-airflow-card.png#gh-dark-mode-only)
@@ -157,6 +157,9 @@ In the dashboard, choose **Add card** and search for **PROXON T300**.
 For one tank, `type: custom:proxon-t300-card` is enough. Select the device
 if you have several tanks. The card uses existing Home Assistant entities.
 Tap any reading to open its details. Missing readings show a dash.
+When the corresponding binary sensors are present, the footer shows the
+saved Legionella protection and Boost settings. These settings alone do
+not indicate whether a heating cycle is running or has completed.
 
 Add the airflow and tank cards separately so you can edit and move each one.
 For a [three-column section](docs/T300.md#dashboard), give the airflow card

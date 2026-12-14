@@ -11,8 +11,9 @@ Ab Version 0.17.0 kann eine separat angeschlossene **PROXON T300** mit
 Softwarekennung `0038` als eigenes Gerät eingerichtet werden. Das ausdrücklich
 gewählte T300-Profil liest Modbus-Register im 30-Sekunden-Intervall.
 
-> Bei den bisherigen Modbus-Abfragen war die **T300 an einer Referenzanlage
-> zweimal vorübergehend auch am Gerät nicht bedienbar**. Die Ursache ist offen.
+> An einer Referenzanlage reagierte das **Bedienteil der T300 mehrfach
+> nicht auf Eingaben**, auch im reinen Leseprofil mit sieben Blöcken.
+> Die Ursache ist offen.
 > Vor dem Einrichten die [Hinweise zum Bedienausfall](docs/T300.md#zeitweiser-bedienausfall) lesen.
 
 ![PROXON-Luftstromkarte mit vier farbigen Luftwegen, Temperaturen und Lüfterdrehzahlen](docs/images/proxon-airflow-card.png#gh-dark-mode-only)
@@ -153,6 +154,8 @@ Im Dashboard unter **Karte hinzufügen** nach **PROXON T300** suchen.
 Bei einem Speicher genügt `type: custom:proxon-t300-card`. Bei mehreren
 Speichern das gewünschte Gerät auswählen. Die Karte nutzt vorhandene
 HA-Entitäten. Ein Tipp auf einen Messwert öffnet dessen Details.
+Unter der Grafik erscheinen die Einstellungen für Legionellenschutz
+und Boost, sofern ihre Binärsensoren vorhanden sind.
 
 Luftstrom und Warmwasserspeicher sind zwei eigene Karten. Du kannst sie
 getrennt bearbeiten und verschieben. Im [Beispiel für einen Abschnitt](docs/T300.md#dashboard)

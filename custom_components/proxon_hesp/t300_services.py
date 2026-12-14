@@ -12,6 +12,7 @@ from modbus_connection import ModbusError
 
 from .const import CONF_PROFILE, DOMAIN, PROFILE_T300
 from .t300_acquisition import CANDIDATES
+from .t300_clock import ClockDisplayError
 from .t300_commands import CommandRejected, CommandUnconfirmed
 
 
@@ -169,6 +170,12 @@ def async_register_t300_services(hass: HomeAssistant) -> None:
         except UpdateFailed:
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="t300_clock_read_unavailable"
+            ) from None
+        except ClockDisplayError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key=f"t300_{err.reason}",
+                translation_placeholders=err.fields,
             ) from None
         except ModbusError, OSError, ValueError:
             raise HomeAssistantError(

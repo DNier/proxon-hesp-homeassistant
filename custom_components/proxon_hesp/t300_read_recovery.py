@@ -34,6 +34,11 @@ class ReadRecovery:
             and self._clock() >= self.next_attempt_monotonic
         )
 
+    @property
+    def remaining_seconds(self):
+        """HA rounds scheduled refreshes to seconds and can fire slightly early."""
+        return max(1.0, self.next_attempt_monotonic - self._clock())
+
     def failed(self, code):
         # Repeated local refusals must neither increase nor postpone backoff.
         if self.pending and (not self.in_progress or self._attempt_failed):

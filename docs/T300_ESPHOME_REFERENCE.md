@@ -107,7 +107,7 @@ part of this offline grouping proof. A bounded read-only appliance comparison
 must preserve the integration's durable write guard and user identities, issue
 no writes, keep additional diagnostic queries disabled and never repeat a
 request. Since 0.17.2b8 a cycle without a valid answer fails on its own; three
-consecutive failed cycles latch the stop. Invalid protocol replies, failed
+consecutive failed cycles latch the stop by default. Invalid replies, failed
 transport cleanup and failed lifecycle callbacks latch immediately, retaining
 the original read error and transport-fault flags in diagnostics. The saved
 stop remains set even if final cleanup also fails.
@@ -116,6 +116,16 @@ From 0.17.2b10, if the gateway is unreachable before the first register read,
 Home Assistant can retry setup after clean connection teardown. The integration
 never repeats a Modbus request during this step. An existing saved stop still
 prevents the entry from contacting the gateway.
+
+With `t300_reference_recovery` enabled, only the read-only reference profile
+can keep reading after repeated timeouts or connection failures. The live
+coordinator requests a retry after 30, 60, 120, 240 and then 300 seconds.
+An early refresh cannot initiate traffic or extend the deadline. After a
+failed first read, HA schedules setup again using its own timing. Manual
+disabling, unresolved writes, active captures and saved stops take precedence.
+Only a complete cycle restores sensor availability. This option is separate
+from the ESPHome register grouping proof.
+
 The runtime checks read package metadata and hash library files in a worker
 before each connection. A failed check prevents client creation.
 

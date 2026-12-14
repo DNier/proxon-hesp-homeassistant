@@ -269,10 +269,9 @@ async def async_setup_t300_entry(hass: HomeAssistant, entry: ConfigEntry) -> boo
 async def _async_setup_reference_entry(
     hass: HomeAssistant, entry: ConfigEntry, *, control: str | None
 ) -> bool:
-    """Let HA retry an unreachable gateway only before the first read.
+    """Let HA retry a cleanly closed gateway or an opted-in first read.
 
-    All block profiles share the start and stop rules. The read-only selection
-    never prepares a writer, even with a saved control opt-in.
+    The read-only profile never prepares a writer, even with a saved control opt-in.
     """
     from .t300_control_setup import (
         async_load_control_guard,
@@ -360,12 +359,18 @@ async def _async_setup_reference_entry(
             if getattr(coordinator, "commands", None) is not None:
                 coordinator.commands.close()
         retry_connect = (
-            opening
-            and isinstance(err, (StrictPortTimeoutError, StrictPortError))
-            and err.error_code in {"timeout", "connection_error", "connection_not_open"}
-            and not unit.cleanup_failed
-            and not unit.callback_failed
-        )
+            (
+                opening
+                and isinstance(err, (StrictPortTimeoutError, StrictPortError))
+                and err.error_code
+                in {"timeout", "connection_error", "connection_not_open"}
+            )
+            or (
+                not published
+                and coordinator is not None
+                and coordinator.reference_retry_pending
+            )
+        ) and not (unit.cleanup_failed or unit.callback_failed)
         latch_error = None
         if not retry_connect and not isinstance(err, asyncio.CancelledError):
             try:
@@ -393,6 +398,8 @@ async def _async_setup_reference_entry(
             ) from latch_error
         if retry_connect:
             ensure_current()
+            if not opening:
+                raise ConfigEntryNotReady("T300 first read unavailable") from err
             raise ConfigEntryNotReady(
                 f"T300 gateway unavailable before the first register read "
                 f"({err.error_code})"
