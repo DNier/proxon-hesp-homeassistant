@@ -22,6 +22,8 @@ REFERENCE_RANGES = (
 )
 REFERENCE_SOURCE_COMMIT = "074af63b6e975bf26c7a71a1c0127bb3b06e6e6d"
 REFERENCE_ESPHOME_VERSION = "2026.5.0"
+# Separate manual diagnostic only. Direct I47..I56 meanings remain unverified.
+COUNTER_SNAPSHOT = (4, 47, 10)
 # Journals showed longer host-side API durations near full UTC minutes, not
 # wire timings or a localized cause. API duration includes work outside the
 # SDK's response wait. This timeout and the slow-call threshold are separate.

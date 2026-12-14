@@ -3,6 +3,41 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.17.2b11 – T300-Uhrvergleich und optionale Bedienung
+
+**Die bestehende Lesestrategie bleibt erhalten.** Die Referenzprofile lesen
+im normalen Betrieb weiterhin sieben Blöcke mit insgesamt 22 Registerwerten.
+Das Update aktiviert keine Bedienfunktion und ändert keine Geräteeinstellung.
+Nach der Installation über Marketplace Home Assistant neu starten.
+
+- **Mobile Karten** aktualisieren nur geänderte Anzeigen. Das reduziert
+  Scrollsprünge beim Lesen der P2- und T300-Werte. Die Empfangsprüfung der P2
+  bleibt auch bei gleichbleibenden Messwerten aktiv.
+- **Uhrvergleich** zeigt auf Anforderung Datum, Uhrzeit und Wochentag der
+  T300 sowie Abweichungen zur Ortszeit von Home Assistant. Die Aktion
+  `proxon_hesp.read_t300_clock` liest D06 einmal über die bestehende Verbindung.
+- **Menü B** bietet als eigene Lesestrategie ein Zahlenfeld für den
+  Warmwasser-Sollwert von 20,0 bis 55,0 °C in Schritten von 0,1 °C.
+  Der bisherige Sollwertsensor und die Heizstab-Einstellung D01 bleiben erhalten.
+- **D04** kann über einen eigenen Modus mit dem bestehenden Schalter und
+  den sieben Leseblöcken bedient werden. Die D04-Option ist zusätzlich
+  erforderlich. Einschalten kann die Hochtemperaturfunktion aktivieren.
+- **D06-Minutenprüfung** erlaubt mit eigener Freigabe einen ausdrücklichen
+  Versuch, die Minute um zwei vorzustellen. Datum und Sommerzeit lassen
+  sich damit nicht ändern. Die Uhr wird nie automatisch gestellt.
+- **Systeminfo** lässt sich im reinen Leseprofil mit der manuellen Aktion
+  `proxon_hesp.read_t300_counter_words` untersuchen. Sie liefert Rohwerte
+  ohne Zuordnung zu Stunden oder Energie.
+- Ein offener Schalt- oder Sollwertauftrag kann nach dem Displayabgleich
+  im reinen Leseprofil anhand des nächsten vollständigen Zyklus geklärt werden.
+  Es gibt keine automatische Wiederholung oder Rückstellung.
+
+Die Bedienvarianten und neuen Blockabrufe sind experimentell. Die erste
+Nutzung am Display begleiten. Bei früheren Verbindungsproblemen reagierte
+eine T300 mit Software `0038` zeitweise nicht auf ESC. Die Ursache bleibt
+offen. Bei ausbleibender Reaktion den T300-Eintrag deaktivieren und die
+Uhrzeit festhalten. [Einrichtung und Grenzen](https://github.com/DNier/proxon-hesp-homeassistant/blob/v0.17.2b11/docs/T300.md)
+
 ## 0.17.2b10 – T300-Speicherkarte und Wiederverbindung beim HA-Start
 
 Die neue Karte **PROXON T300** zeigt die Temperaturen in Mitte und Boden

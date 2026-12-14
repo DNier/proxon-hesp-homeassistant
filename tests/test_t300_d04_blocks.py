@@ -140,7 +140,7 @@ async def test_d04_on_block_plan(hass, monkeypatch, tmp_path, f17, delayed, fail
         )
         assert "modbus_write_enabled" not in unit.data
         assert unit.control_capabilities == {"legionella_config"}
-        assert unit.unit.config.reference_d04
+        assert unit.unit.config.reference_control == "legionella_config"
         with pytest.raises(strict.StrictPortError, match="reference_d04_only"):
             await unit.unit.write_register_once(201, 30)
         with pytest.raises(strict.StrictPortError, match="reference_d04_only"):

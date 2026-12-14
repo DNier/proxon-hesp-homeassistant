@@ -76,14 +76,44 @@ class ClockReadBracket:
 
 
 @dataclass(frozen=True, slots=True)
+class ClockBlockBracket:
+    address: int
+    words: tuple[int, ...]
+    start_utc: str
+    end_utc: str
+    start_monotonic_ns: int
+    end_monotonic_ns: int
+
+
+@dataclass(frozen=True, slots=True)
 class CalendarObservation:
     words: tuple[int, ...]
-    requests: tuple[ClockReadBracket, ...]
+    requests: tuple[ClockReadBracket | ClockBlockBracket, ...]
+
+    @property
+    def complete(self):
+        if len(self.requests) == 2:
+            return all(
+                isinstance(r, ClockBlockBracket)
+                and r.address == 200
+                and r.words == self.words
+                for r in self.requests
+            )
+        return len(self.requests) == 14 and all(
+            isinstance(r, ClockReadBracket) for r in self.requests
+        )
 
     def require_fresh(self):
         # H201 is followed by five reads in each copy. A fresh H206 response
         # cannot establish freshness of the actual word about to be written.
-        target = next((r for r in reversed(self.requests) if r.address == 201), None)
+        target = next(
+            (
+                r
+                for r in reversed(self.requests)
+                if r.address == 201 or isinstance(r, ClockBlockBracket)
+            ),
+            None,
+        )
         if target is None:
             raise ValueError("clock_before_read_expired")
         age = time.monotonic_ns() - target.start_monotonic_ns
@@ -104,18 +134,56 @@ async def before_deadline(awaitable, deadline):
         return await awaitable
 
 
-async def read_calendar(port, deadline) -> CalendarObservation:
+async def read_block_calendar(
+    port, deadline, check_current, *, before_dispatch
+) -> CalendarObservation:
+    """Compare two complete D06 replies without any single-word fallback."""
+    requests = []
+
+    def check_deadline():
+        check_current()
+        if time.monotonic() >= deadline:
+            raise TimeoutError("clock_operation_deadline_expired")
+
+    def check_dispatch():
+        check_deadline()
+        before_dispatch()
+
+    for _ in range(2):
+        utc = datetime.now(UTC)
+        start = time.monotonic_ns()
+        raw = await before_deadline(port.read_clock_words(check_dispatch), deadline)
+        end = time.monotonic_ns()
+        check_deadline()
+        if end < start or type(raw) is not list:
+            raise ValueError("invalid_clock_response")
+        words = calendar_words(raw)
+        requests.append(
+            ClockBlockBracket(
+                200, words, utc.isoformat(), datetime.now(UTC).isoformat(), start, end
+            )
+        )
+    if requests[0].words != requests[1].words:
+        raise ValueError("clock_changed_during_read")
+    return CalendarObservation(requests[0].words, tuple(requests))
+
+
+async def read_calendar(port, deadline, *, check_current=None) -> CalendarObservation:
     """Read all seven fields twice; reject disagreement and slow groups."""
     reads = []
     start = time.monotonic_ns()
     for _ in range(2):
         for address in range(200, 207):
+            if check_current:
+                check_current()
             utc = datetime.now(UTC)
             mono = time.monotonic_ns()
             words = await before_deadline(
                 port.read_holding_registers(address, 1), deadline
             )
             end = time.monotonic_ns()
+            if check_current:
+                check_current()
             if (
                 type(words) is not list
                 or len(words) != 1
@@ -134,6 +202,10 @@ async def read_calendar(port, deadline) -> CalendarObservation:
                     end,
                 )
             )
+    # A transport may return its final word without yielding to asyncio's
+    # timer. The last H206 reply must also precede the common deadline.
+    if time.monotonic() >= deadline:
+        raise TimeoutError("clock_operation_deadline_expired")
     first = tuple(r.word for r in reads[:7])
     if first != tuple(r.word for r in reads[7:]):
         raise ValueError("clock_changed_during_read")

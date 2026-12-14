@@ -10,6 +10,15 @@ from collections import Counter
 from collections.abc import Iterable
 from datetime import UTC, datetime
 
+if __package__:
+    from .t300_journal import (
+        REFERENCE_RANGES,
+        REFERENCE_READ_STRATEGY,
+        reference_fields,
+    )
+else:
+    from t300_journal import REFERENCE_RANGES, REFERENCE_READ_STRATEGY, reference_fields
+
 # Exact mirror of t300.py READ_PLAN; kept independent of its HA dependencies.
 READ_PLAN = (
     (4, 81, "software", "software"),
@@ -616,6 +625,8 @@ class _Analysis:
 def analyze_reference_receipts(
     receipts: Iterable[dict],
     *,
+    read_strategy: str = REFERENCE_READ_STRATEGY,
+    control_mode: str | None = None,
     max_gap_seconds: float = 90,
     integrity_blocked: bool = False,
 ) -> dict:
@@ -626,12 +637,7 @@ def analyze_reference_receipts(
     with one unchanged API interval for the entire block. It creates no synthetic
     single-word receipts, per-word sequence numbers or cycle/physical claims.
     """
-    # The journal module mirrors the runtime allowlist without importing HA.
-    if __package__:
-        from .t300_journal import REFERENCE_RANGES, REFERENCE_READ_STRATEGY
-    else:
-        from t300_journal import REFERENCE_RANGES, REFERENCE_READ_STRATEGY
-
+    fields = reference_fields(read_strategy, control_mode)
     if (
         type(integrity_blocked) is not bool
         or isinstance(max_gap_seconds, bool)
@@ -781,7 +787,7 @@ def analyze_reference_receipts(
             )
     finish_group()
     reference_coverage = {
-        "read_strategy": REFERENCE_READ_STRATEGY,
+        **fields,
         "scope": "words_in_the_seven_reference_requests_only",
         "request_count": counts["receipt_count"],
         "returned_word_count": counts["returned_word_count"],
@@ -800,7 +806,7 @@ def analyze_reference_receipts(
     return {
         "format_version": 1,
         "profile": "t300_v38_modbus",
-        "read_strategy": REFERENCE_READ_STRATEGY,
+        **fields,
         "read_plan": [list(identity) for identity in REFERENCE_RANGES],
         "max_gap_seconds": max_gap_seconds,
         "counts": dict(counts),

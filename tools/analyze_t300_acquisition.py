@@ -16,11 +16,11 @@ from pathlib import Path
 if __package__:
     from .t300_coverage import analyze_coverage
     from .t300_cycles import analyze_receipts, analyze_reference_receipts
-    from .t300_journal import REFERENCE_READ_STRATEGY, JournalError, load_journal
+    from .t300_journal import JournalError, load_journal
 else:
     from t300_coverage import analyze_coverage
     from t300_cycles import analyze_receipts, analyze_reference_receipts
-    from t300_journal import REFERENCE_READ_STRATEGY, JournalError, load_journal
+    from t300_journal import JournalError, load_journal
 
 REQUIRED_SPAN_SECONDS = 24 * 60 * 60
 REQUIRED_CYCLES = 2
@@ -29,10 +29,14 @@ REQUIRED_CYCLES = 2
 def build_report(path: Path, *, max_gap_seconds: float = 90) -> dict:
     """Keep evidence integrity, temporal coverage and device claims separate."""
     journal = load_journal(path)
-    reference = journal.header.get("read_strategy") == REFERENCE_READ_STRATEGY
+    header = journal.header
+    reference = {
+        key: header[key] for key in ("read_strategy", "control_mode") if key in header
+    }
     if reference:
         observations = analyze_reference_receipts(
             journal.receipts,
+            **reference,
             max_gap_seconds=max_gap_seconds,
             integrity_blocked=journal.coverage_blocked,
         )
@@ -53,13 +57,12 @@ def build_report(path: Path, *, max_gap_seconds: float = 90) -> dict:
     cycles_met = cycle_count >= REQUIRED_CYCLES
     same_reference_met = observations["reference_span_24h_and_two_cycles"]
     minimums_met = journal_consistent and same_reference_met
-    header = journal.header
     footer = journal.footer
     return {
         "analysis_format_version": 1,
         "generated_at_utc": datetime.now(UTC).isoformat(),
         "source": {
-            **({"read_strategy": REFERENCE_READ_STRATEGY} if reference else {}),
+            **reference,
             "file": path.name,
             "sha256": journal.source_sha256,
             "size_bytes": journal.source_size_bytes,

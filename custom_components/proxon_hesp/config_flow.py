@@ -33,6 +33,7 @@ from .const import (
     PROFILE,
     PROFILE_T300,
     T300_BLOCK_STRATEGIES,
+    T300_READ_ESPHOME_CLOCK,
     T300_READ_ESPHOME_D04,
     T300_READ_STANDARD,
 )
@@ -208,6 +209,11 @@ class T300OptionsFlow(OptionsFlow):
                 and not desired[CONF_T300_LEGIONELLA_CONTROL]
             ):
                 errors["base"] = "t300_d04_permission_required"
+            elif (
+                desired_strategy == T300_READ_ESPHOME_CLOCK
+                and not desired[CONF_T300_CLOCK_MINUTE_QUALIFICATION]
+            ):
+                errors["base"] = "t300_clock_permission_required"
             elif reset and (
                 self.config_entry.disabled_by is None or stopped is not True
             ):

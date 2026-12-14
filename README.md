@@ -71,13 +71,14 @@ und PV-Vorrang (D05) aus den vorhandenen Abfragen.
 Die Einrichtung prüft das ausgewählte Profil am angegebenen Gateway.
 Seit 0.17.2b3 ergänzt im Standardprofil eine ausdrückliche,
 standardmäßig ausgeschaltete D04-Option einen Schalter für die gespeicherte
-Legionellenfunktion. Die getrennte Variante **ESPHome-Referenz mit D04-Schalter**
-verwendet denselben Schalter und die sieben vorhandenen Leseblöcke. Sie
-erfordert die D04-Option. Das reine Leseprofil bleibt unverändert.
-0.17.2b4 ergänzt eine davon getrennte, ebenfalls zunächst
-ausgeschaltete Qualifikationsaktion ausschließlich für das Minutenwort H201.
-Eine vollständige DateTime-/Kalenderbedienung oder DST-Automatik ist damit nicht
-freigegeben. [Bedienung und Abnahmegrenzen](docs/T300_WRITE_ACCEPTANCE.md).
+Legionellenfunktion. Ab **0.17.2b11** behalten auch die getrennten Varianten für
+D04, den Warmwasser-Sollwert aus Menü B und die Minutenprüfung der Geräteuhr
+die sieben regulären Leseblöcke bei. Der bisherige Eintrag bleibt beim Update
+in seinem gewählten Profil. Im reinen Leseprofil lassen sich Datum und Uhrzeit
+auf Anforderung mit Home Assistant vergleichen. Die Uhr wird dabei nicht gestellt.
+Die neuen Bedienvarianten sind experimentell. Der Test der Minutenänderung
+betrifft nur H201. Die vollständige Kalenderbedienung bleibt offen.
+[Technische Abnahmegrenzen (Englisch)](docs/T300_WRITE_ACCEPTANCE.md).
 [Umfang und Einrichtung](docs/T300.md)
 
 ## Installation und Updates

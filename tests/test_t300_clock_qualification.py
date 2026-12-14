@@ -52,7 +52,9 @@ class Port:
             raise OSError("private synthetic fault")
         return [self.words[address]]
 
-    async def write_register_once(self, address, value):
+    async def write_register_once(self, address, value, *, before_dispatch=None):
+        if before_dispatch:
+            before_dispatch()
         self.calls.append((6, address, value))
         self.writes += 1
         assert address == 201 and value == 32
@@ -92,11 +94,11 @@ async def test_fixed_minute_path_saves_intent_before_one_write(tmp_path):
     original = path.read_bytes()
     writer = command.port.write_register_once
 
-    async def observed(address, value):
+    async def observed(address, value, **kw):
         event = json.loads(path.read_bytes().splitlines()[-1])
         assert event["kind"] == "pending" and event["version"] == 2
         assert event["intent"] == clock.minute_intent(WORDS, 32).guard_intent()
-        await writer(address, value)
+        await writer(address, value, **kw)
 
     command.port.write_register_once = observed
     result = await run(command)
@@ -349,8 +351,8 @@ async def test_transaction_deadline_during_send_retains_one_attempt_and_pending(
     monkeypatch.setattr("custom_components.proxon_hesp.t300_commands.MAX_SECONDS", 0.1)
     writer = command.port.write_register_once
 
-    async def hold(address, value):
-        await writer(address, value)
+    async def hold(address, value, **kw):
+        await writer(address, value, **kw)
         await asyncio.Event().wait()
 
     command.port.write_register_once = hold
@@ -521,3 +523,53 @@ async def test_real_strict_loopback_h201_is_one_fc06_with_global_durable_intent(
             assert peer.connections == peer.peak_connections == 1
         finally:
             await port.close()
+
+
+@pytest.mark.parametrize("at", [1, 2, 5, 16, 17, 18, 30])
+async def test_clock_owner_revocation_stops_following_requests(tmp_path, at):
+    results = []
+    cmd, guard, _ = await setup(tmp_path, on_result=results.append)
+
+    def revoke(_fc, _addr):
+        if len(cmd.port.calls) == at:
+            cmd.revoke_intents()
+
+    write = cmd.port.write_register_once
+
+    async def write_and_check_owner(address, value, **kwargs):
+        await write(address, value, **kwargs)
+        revoke(6, address)
+
+    cmd.port.hook = revoke
+    cmd.port.write_register_once = write_and_check_owner
+    with pytest.raises(CommandRejected if at <= 16 else CommandUnconfirmed):
+        await run(cmd)
+    assert len(cmd.port.calls) == at
+    assert (guard.pending is not None) == (at > 16)
+    assert cmd.port.writes == int(at > 16)
+    assert results == []
+
+
+@pytest.mark.parametrize("reconcile", [True, False])
+async def test_replaced_clock_owner_does_not_publish_terminal_save(tmp_path, reconcile):
+    results = []
+    cmd, guard, _ = await setup(tmp_path, on_result=results.append)
+    original = guard.resolve
+
+    async def resolve_and_revoke(*args, **kwargs):
+        await original(*args, **kwargs)
+        cmd.revoke_intents()
+
+    guard.resolve = resolve_and_revoke
+    if reconcile:
+        token = await guard.arm(clock.minute_intent(WORDS, 32).guard_intent())
+        action = cmd.reconcile_clock_minute(
+            expected_words=WORDS, expected_operation_id=token
+        )
+    else:
+        action = run(cmd)
+    with pytest.raises(CommandRejected, match="intent_revoked"):
+        await action
+    assert guard.pending is None
+    assert cmd.port.writes == int(not reconcile)
+    assert results == []

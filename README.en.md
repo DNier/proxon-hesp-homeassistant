@@ -85,14 +85,13 @@ profile also shows the electric heater setpoint (D01), display standby delay
 (D03), Legionella setting (D04) and PV priority (D05) from existing reads.
 [Register details (German)](docs/T300_REGISTER_MATRIX.md).
 Since 0.17.2b3, the standard profile's explicit, disabled-by-default
-D04 option adds a switch for the configured Legionella function. The separate
-**ESPHome reference with D04 switch** strategy requires the same opt-in
-and reuses the seven existing read blocks. The read-only selection stays
-read-only even with a stored opt-in. Version
-0.17.2b4 adds a separate, also disabled-by-default qualification action for
-the H201 minute word only. This does not qualify full DateTime/calendar controls
-or automatic DST. See [control and acceptance limits](docs/T300_WRITE_ACCEPTANCE.md).
-Setup
+D04 option adds a switch for the configured Legionella function. In **0.17.2b11**, the reference profiles for D04,
+the Menu B tank temperature target and a bounded minute experiment all
+keep the same seven regular reads. The update preserves the selected profile.
+The read-only profile can compare the device calendar with Home Assistant on
+request. The new control profiles remain experimental. The minute action
+targets H201 only. Full calendar adjustment is still unverified.
+See [control and acceptance limits](docs/T300_WRITE_ACCEPTANCE.md). Setup
 validates the chosen profile at the supplied endpoint; it does not search the
 network. Software `0038` and the unit ID are compatibility information, not a
 unique hardware identity. [Details and limits (German)](docs/T300.md)

@@ -27,7 +27,8 @@ from .const import (
     CONF_UNIT_ID,
     DEFAULT_T300_UNIT_ID,
     DOMAIN,
-    T300_READ_ESPHOME_D04,
+    T300_BLOCK_CONTROLS,
+    T300_READ_ESPHOME_TARGET,
 )
 from .t300_commands import WritePolicy
 from .t300_strict_port import StrictPortConfig, T300StrictPort
@@ -211,6 +212,12 @@ def _binding(entry, config):
 
 
 def _opted_in(entry, policy):
+    # Temperature control is a separate, explicitly selected profile. It
+    # cannot be inherited by the standard or read-only strategy.
+    if "target_temperature" in policy.allowed_capabilities and (
+        entry.options.get(CONF_T300_READ_STRATEGY) != T300_READ_ESPHOME_TARGET
+    ):
+        _fail("t300_control_opt_in_required")
     for capability, option in (
         ("legionella_config", CONF_T300_LEGIONELLA_CONTROL),
         ("clock_minute_qualification", CONF_T300_CLOCK_MINUTE_QUALIFICATION),
@@ -239,11 +246,8 @@ class PreparedControlOwner:
         _opted_in(self._entry, self.policy)
         if (
             self._hass.is_stopping
-            or self.config.reference_d04
-            != (
-                self._entry.options.get(CONF_T300_READ_STRATEGY)
-                == T300_READ_ESPHOME_D04
-            )
+            or self.config.reference_control
+            != T300_BLOCK_CONTROLS.get(self._entry.options.get(CONF_T300_READ_STRATEGY))
             or self.port.config != self.config
             or self.guard.binding != _binding(self._entry, self.config)
             or self._entry.options.get(CONF_T300_CONTROL_GUARD_CREATED) is not True
@@ -383,8 +387,10 @@ async def async_prepare_control_owner(hass, entry, policy):
     ):
         _fail("invalid_t300_control_entry")
     _opted_in(entry, policy)
-    reference_d04 = entry.options.get(CONF_T300_READ_STRATEGY) == T300_READ_ESPHOME_D04
-    if reference_d04 and policy.allowed_capabilities != {"legionella_config"}:
+    reference_control = T300_BLOCK_CONTROLS.get(
+        entry.options.get(CONF_T300_READ_STRATEGY)
+    )
+    if reference_control and policy.allowed_capabilities != {reference_control}:
         _fail("invalid_t300_control_policy")
     locks = hass.data.setdefault(_LOCKS_KEY, {})
     lock = locks.setdefault(entry.entry_id, asyncio.Lock())
@@ -394,7 +400,7 @@ async def async_prepare_control_owner(hass, entry, policy):
                 entry.data[CONF_HOST].strip().lower(),
                 entry.data[CONF_PORT],
                 entry.data.get(CONF_UNIT_ID, DEFAULT_T300_UNIT_ID),
-                reference_d04=reference_d04,
+                reference_control=reference_control,
             )
             binding = _binding(entry, config)
             marker_path = Path(

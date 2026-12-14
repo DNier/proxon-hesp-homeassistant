@@ -26,6 +26,11 @@ MAX_INTEGER = (1 << 63) - 1
 MAX_STORED_BYTES = 64 * 1024 * 1024
 # Mirror of the explicit runtime reference allowlist; kept independent of HA.
 REFERENCE_READ_STRATEGY = "esphome_reference_2026_5"
+REFERENCE_CONTROL_MODES = {
+    "esphome_reference_d04": "d04",
+    "esphome_reference_menu_b": "h0",
+    "esphome_reference_clock": "h201",
+}
 REFERENCE_RANGES = (
     (3, 0, 4),
     (3, 9, 2),
@@ -194,11 +199,25 @@ def _decode(raw, line):
     return row
 
 
-def _summary(row, line, issue):
-    if row.keys() not in (_SUMMARY_KEYS, _SUMMARY_KEYS | {"read_strategy"}):
-        raise JournalError("unsupported_summary_fields", line)
-    if "read_strategy" in row and row["read_strategy"] != REFERENCE_READ_STRATEGY:
+def reference_fields(read_strategy, control_mode=None, *, line=None):
+    """Validate the exact recorder profile independently of the shared blocks."""
+    if read_strategy == REFERENCE_READ_STRATEGY and control_mode is None:
+        return {"read_strategy": read_strategy}
+    if type(read_strategy) is not str or read_strategy not in REFERENCE_CONTROL_MODES:
         raise JournalError("unsupported_read_strategy", line)
+    if control_mode != REFERENCE_CONTROL_MODES[read_strategy]:
+        raise JournalError("invalid_reference_control_mode", line)
+    return {"read_strategy": read_strategy, "control_mode": control_mode}
+
+
+def _summary(row, line, issue):
+    fields = (
+        reference_fields(row["read_strategy"], row.get("control_mode"), line=line)
+        if "read_strategy" in row
+        else {}
+    )
+    if row.keys() != _SUMMARY_KEYS | fields.keys():
+        raise JournalError("unsupported_summary_fields", line)
     for key, value in _FIXED.items():
         if type(row[key]) is not type(value) or row[key] != value:
             raise JournalError("unsupported_summary_format", line)
@@ -249,7 +268,7 @@ def _summary(row, line, issue):
         or len(candidates) > 32
     ):
         raise JournalError("invalid_candidate_groups", line)
-    if row.get("read_strategy") == REFERENCE_READ_STRATEGY and (groups or candidates):
+    if fields and (groups or candidates):
         raise JournalError("reference_candidates_disabled", line)
     for key, candidate in candidates.items():
         _code(key, line, nullable=False)
@@ -314,7 +333,7 @@ def _receipt(row, line, header, previous, issue):
         _integer(row[key], line, minimum=1 if key == "sequence" else 0)
     _integer(row["function"], line, minimum=3, maximum=4)
     _integer(row["address"], line, maximum=65535)
-    reference = header.get("read_strategy") == REFERENCE_READ_STRATEGY
+    reference = "read_strategy" in header
     _integer(row["count"], line, minimum=1, maximum=6 if reference else 1)
     if (
         reference
