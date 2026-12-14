@@ -41,6 +41,10 @@
              ambiguous: devices.size > 1 };
   }
 
+  const formats = ["de", "en"].map(locale => [0, 1].map(precision =>
+    new Intl.NumberFormat(locale, { maximumFractionDigits: precision, minimumFractionDigits: precision })
+  ));
+
   function reading(key, obj, lang) {
     const value = obj?.state;
     if (domain(key) === "binary_sensor") {
@@ -54,10 +58,17 @@
     if (typeof value !== "string" || !/^-?\d+(?:\.\d+)?$/.test(value)) return null;
     const n = Number(value);
     if (!Number.isFinite(n) || (percent && (n < 0 || n > 100))) return null;
-    const precision = percent ? 0 : 1;
-    return n.toLocaleString(lang ? "en" : "de", {
-      maximumFractionDigits: precision, minimumFractionDigits: precision
-    }) + "\u00a0" + unit;
+    return formats[lang][percent ? 0 : 1].format(n) + "\u00a0" + unit;
+  }
+
+  // HA also sends updates for unrelated devices. Keep the existing text nodes
+  // and accessibility labels intact when the displayed values have not changed.
+  function setIfChanged(target, key, value) {
+    if (target[key] !== value) target[key] = value;
+  }
+
+  function setAttributeIfChanged(element, name, value) {
+    if (element.getAttribute(name) !== value) element.setAttribute(name, value);
   }
 
   const section = (key, compact = false) => '<button type="button" disabled data-key="' + key +
@@ -456,8 +467,8 @@ button strong{font-size:clamp(.93rem,1.66cqw,1.22rem);font-weight:650;font-varia
         const dx = (endX-originX)*0.27;
         segments.push("M"+originX+" "+originY+"h"+dx+"L"+(endX-dx)+" "+endY+"H"+endX);
       }
-      leads.setAttribute("viewBox", [0,0,frame.width,frame.height].join(" "));
-      leads.querySelector("path").setAttribute("d",segments.join(" "));
+      setAttributeIfChanged(leads, "viewBox", [0,0,frame.width,frame.height].join(" "));
+      setAttributeIfChanged(leads.querySelector("path"), "d", segments.join(" "));
     }
     render() {
       if (!this.ha) return;
@@ -471,43 +482,42 @@ button strong{font-size:clamp(.93rem,1.66cqw,1.22rem);font-weight:650;font-varia
       const { fields, ambiguous } = this.bindings;
       const root = this.shadowRoot;
       const plot = root.querySelector(".plot");
-      plot.dataset.theme = themes?.darkMode ? "dark" : "light";
-      root.querySelector("h2").textContent = this.titleText || ["Warmwasserspeicher", "Hot water tank"][lang];
+      setIfChanged(plot.dataset, "theme", themes?.darkMode ? "dark" : "light");
+      setIfChanged(root.querySelector("h2"), "textContent", this.titleText || ["Warmwasserspeicher", "Hot water tank"][lang]);
       let tankValues = 0;
       for (const button of this.buttons) {
         const k = button.dataset.key;
         const id = fields.get(k);
         const obj = online && id && states?.[id];
         const text = reading(k, obj, lang);
-        button.dataset.entity = id || "";
-        button.disabled = !obj;
-        button.dataset.known = String(text !== null);
-        button.dataset.on = String(obj?.state === "on");
+        setIfChanged(button.dataset, "entity", id || "");
+        setIfChanged(button, "disabled", !obj);
+        setIfChanged(button.dataset, "known", String(text !== null));
+        setIfChanged(button.dataset, "on", String(obj?.state === "on"));
         if (k === "fan_percent") {
-          if (text === null) button.style.removeProperty("--command");
-          else button.style.setProperty("--command", Number(obj.state) + "%");
+          const command = text === null ? "" : Number(obj.state) + "%";
+          if (button.style.getPropertyValue("--command") !== command) button.style.setProperty("--command", command);
         }
         const label = labels[k][lang];
-        button.querySelector("span").textContent = label;
-        button.querySelector("strong").textContent = text ?? "–";
+        setIfChanged(button.querySelector("span"), "textContent", label);
+        setIfChanged(button.querySelector("strong"), "textContent", text ?? "–");
         const detail = button.classList.contains("detail");
-        button.hidden = detail && !id;
-        button.setAttribute("aria-label", (detail ? labels[button.parentElement.classList[1]][lang] + ", " : "") +
+        setIfChanged(button, "hidden", (detail || k === "target_temperature") && !id);
+        setAttributeIfChanged(button, "aria-label", (detail ? labels[button.parentElement.classList[1]][lang] + ", " : "") +
           label + ", " + (text ?? ["Nicht verfügbar","Unavailable"][lang]));
         if (k === "tank_bottom" || k === "tank_middle") tankValues += Number(text !== null);
-        if (k.endsWith("_relay")) plot.dataset[k.split("_")[0]] = text === null ? "unknown" : obj.state;
-        if (k === "target_temperature") button.hidden = !id;
+        if (k.endsWith("_relay")) setIfChanged(plot.dataset, k.split("_")[0], text === null ? "unknown" : obj.state);
       }
       const status = root.querySelector(".status");
-      status.dataset.ready = String(tankValues === 2);
+      setIfChanged(status.dataset, "ready", String(tankValues === 2));
       const description = (!online ? ["HA getrennt","HA disconnected"] :
         ambiguous ? ["T300 wählen","Select tank"] :
         !fields.size ? ["Kein Gerät","No device"] :
         tankValues === 2 ? ["Tankwerte verfügbar", "Tank values available"] :
         tankValues ? ["Teilweise", "Partial"] : ["Keine Werte", "No data"])[lang];
-      status.querySelector(".long").textContent = description;
-      status.querySelector(".short").textContent = tankValues
-        ? tankValues + (lang ? "/2 sensors" : "/2 Fühler") : description;
+      setIfChanged(status.querySelector(".long"), "textContent", description);
+      setIfChanged(status.querySelector(".short"), "textContent", tankValues
+        ? tankValues + (lang ? "/2 sensors" : "/2 Fühler") : description);
     }
   }
   customElements.define(tag, TankCard);

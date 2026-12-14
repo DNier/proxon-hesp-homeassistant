@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from custom_components.proxon_hesp.t300_clock import decode_clock
+from custom_components.proxon_hesp.t300_clock import decode_clock, describe_clock
 
 BERLIN = ZoneInfo("Europe/Berlin")
 OBSERVED = datetime(2026, 12, 5, 14, 35, 42, 123456, tzinfo=UTC)
@@ -39,6 +39,50 @@ def test_raw_words_are_an_immutable_copy():
     assert result.raw_words == tuple(WORDS)
     with pytest.raises(FrozenInstanceError):
         result.display_format = "12h"
+
+
+def test_display_difference_across_midnight_uses_host_date():
+    end = datetime(2026, 12, 5, 23, 3, 34, tzinfo=UTC)
+    observed = describe_clock(
+        [23, 59, 6, 5, 12, 26, 1], BERLIN, end - timedelta(milliseconds=30), end
+    )
+    assert observed["display_comparison"] == {
+        "status": "device_behind",
+        "differences": {
+            "hour": {"device": 23, "ha": 0},
+            "minute": {"device": 59, "ha": 3},
+            "iso_weekday": {"device": 6, "ha": 7},
+            "day": {"device": 5, "ha": 6},
+        },
+    }
+
+
+def test_display_comparison_reports_only_differing_fields():
+    result = describe_clock([15, 36, *WORDS[2:]], BERLIN, OBSERVED, OBSERVED)
+    assert result["display_comparison"] == {
+        "status": "device_ahead",
+        "differences": {"minute": {"device": 36, "ha": 35}},
+    }
+
+
+def test_host_minute_changes_during_read():
+    end = OBSERVED.replace(minute=36, second=0, microsecond=0)
+    response = describe_clock(WORDS, BERLIN, end - timedelta(milliseconds=40), end)
+    assert response["display_comparison"] == {
+        "status": "ha_minute_changed",
+        "differences": None,
+    }
+    assert response["device_minus_ha_seconds_max_exclusive"] == 1
+
+
+def test_repeated_local_hour_orders_observations_by_instant():
+    start = datetime(2026, 10, 25, 2, 59, 59, tzinfo=BERLIN, fold=0)
+    end = datetime(2026, 10, 25, 2, 0, 0, tzinfo=BERLIN, fold=1)
+    words = [1, 59, 7, 25, 10, 26, 1]
+    response = describe_clock(words, BERLIN, start, end)
+    assert response["display_comparison"]["status"] == "ha_minute_changed"
+    with pytest.raises(ValueError, match="invalid_clock_interval"):
+        describe_clock(words, BERLIN, end, start)
 
 
 def test_host_time_is_converted_without_using_it_to_guess_device_date():

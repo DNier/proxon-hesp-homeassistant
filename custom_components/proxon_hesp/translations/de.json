@@ -477,7 +477,7 @@
       },
       "t300": {
         "title": "T300 – Lesen und Bedienung",
-        "description": "Beide ESPHome-Profile lesen alle 30 Sekunden. Das reine Leseprofil lässt keine Bedienung zu. Für D04 wähle das Profil mit Schalter und aktiviere die D04-Bedienung. Ist das Gateway vor der ersten Abfrage nicht erreichbar, versucht HA die Einrichtung erneut. Im Betrieb stoppen drei Fehlzyklen in Folge das Lesen. Ungültige Antworten und Fehler beim Schließen oder Verwalten der Verbindung stoppen es sofort. Eine gespeicherte Sperre bleibt nach einem Neustart erhalten.",
+        "description": "Die ESPHome-Profile lesen alle 30 Sekunden. Das reine Leseprofil lässt keine Bedienung zu. Für D04 wähle das Profil mit Schalter und aktiviere die D04-Bedienung. Ist das Gateway vor der ersten Abfrage nicht erreichbar, versucht HA die Einrichtung erneut. Im Betrieb stoppen drei Fehlzyklen in Folge das Lesen. Ungültige Antworten und Fehler beim Schließen oder Verwalten der Verbindung stoppen es sofort. Eine gespeicherte Sperre bleibt nach einem Neustart erhalten.",
         "data": {
           "t300_legionella_control": "Legionellenfunktion D04 bedienen",
           "t300_clock_minute_qualification": "Begrenzte Minutenprüfung der Geräteuhr freigeben",
@@ -487,7 +487,7 @@
         "data_description": {
           "t300_legionella_control": "Fügt einen Schalter für die gespeicherte D04-Auswahl hinzu. Einschalten am Schalter kann die geräteeigene Hochtemperaturfunktion aktivieren. Diese Option kann während eines laufenden Mitschnitts nicht geändert werden.",
           "t300_clock_minute_qualification": "Standardmäßig aus. Gibt nur die ausdrücklich aufgerufene Diagnoseaktion für eine Änderung von Minute +2 frei. Erfordert ein frisches vollständiges Kalender-Vorbild, Format 24h, Firmware 0038 und F17. D04 erteilt diese Freigabe nicht. Nicht während einer Erfassung änderbar; keine automatische Zeitsynchronisation, Datums- oder DST-Änderung.",
-          "t300_read_strategy": "Beide Referenzprofile lesen dieselben sieben Blöcke. Nur die Variante mit D04-Schalter erlaubt das Ändern der Legionellenfunktion bei aktivierter Bedienung. Die Uhr bleibt in beiden Varianten gesperrt.",
+          "t300_read_strategy": "Alle Referenzprofile lesen dieselben sieben Blöcke. Menü B erlaubt nur das Einstellen der Wassertemperatur in 0,1-°C-Schritten. D04 und die Minutenprüfung benötigen jeweils die zugehörige Option. Das reine Leseprofil erlaubt keine Änderungen.",
           "t300_reference_reset": "Nur ausdrücklich für den nächsten gemeinsam vereinbarten Test. Zum Zurücksetzen muss dieser Eintrag deaktiviert sein und eine gespeicherte Fehlersperre vorliegen. Die Aktion startet keine Verbindung und aktiviert den Eintrag nicht. Alle anderen Einstellungen und die Schreibhistorie bleiben erhalten."
         }
       }
@@ -497,7 +497,8 @@
       "invalid_input": "Bitte einen gültigen Wert eingeben.",
       "t300_acquisition_active": "Der T300-Mitschnitt läuft. Nach dessen Abschluss erneut versuchen.",
       "t300_reference_reset_requires_disabled": "Zum Zurücksetzen muss der Eintrag deaktiviert sein und eine gespeicherte Referenz-Fehlersperre vorliegen.",
-      "t300_d04_permission_required": "Aktiviere die Bedienung von D04 oder wähle die reine Lesestrategie."
+      "t300_d04_permission_required": "Aktiviere die Bedienung von D04 oder wähle die reine Lesestrategie.",
+      "t300_clock_permission_required": "Aktiviere die Minutenprüfung oder wähle das reine Leseprofil."
     }
   },
   "config_subentries": {
@@ -646,7 +647,7 @@
     },
     "reconcile_t300_command": {
       "name": "Offenen T300-Befehl lesend abgleichen",
-      "description": "Liest den aktuellen Wert eines offenen Vorgangs erneut und bestätigt ihn dauerhaft. Sendet keinen Schreibbefehl und setzt nichts zurück. Nach einem Verbindungsfehler die Integration zuvor ausdrücklich neu laden.",
+      "description": "Gleicht den aktuellen Wert von D04 oder Menü B ab. Im reinen Referenzprofil wartet die Aktion auf den nächsten regulären Lesezyklus. Sie sendet keinen Schreibbefehl. Ein fehlendes Echo bleibt unbestätigt.",
       "fields": {
         "config_entry_id": {
           "name": "Integrationseintrag"
@@ -657,7 +658,27 @@
         },
         "expected_raw": {
           "name": "Erwarteter aktueller Rohwert",
-          "description": "Für D04: 0 = aus, 1 = ein. Bei abweichendem Lesewert bleibt der Vorgang gesperrt."
+          "description": "Für D04 steht 0 für Aus und 1 für Ein. Für Menü B gib die Temperatur in Zehntelgrad ein, z. B. 500 für 50,0 °C. Bei Abweichung bleibt der Vorgang offen."
+        }
+      }
+    },
+    "read_t300_counter_words": {
+      "name": "T300 · Zählerregister einmal ablesen",
+      "description": "Liest I47 bis I56 einmal im reinen Referenzprofil. Liefert Rohwerte zum Vergleich mit der Systeminfo. Zuordnung und Einheiten sind offen.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Integrationseintrag",
+          "description": "Den separaten T300-Eintrag auswählen."
+        }
+      }
+    },
+    "read_t300_clock": {
+      "name": "T300 · Datum und Uhrzeit ablesen",
+      "description": "Liest D06 einmal über die bestehende Verbindung. Zeigt den möglichen Zeitversatz und welche Datums- und Uhrzeitfelder von Home Assistant abweichen. Die Geräteuhr bleibt unverändert.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Integrationseintrag",
+          "description": "Den separaten T300-Eintrag auswählen."
         }
       }
     },
@@ -680,14 +701,14 @@
     },
     "reconcile_t300_clock_minute": {
       "name": "Offene T300-Minutenprüfung lesend abgleichen",
-      "description": "Liest einen vollständigen Kalender für genau den offenen Minutenprüfvorgang und gleicht ihn mit dem angegebenen Vorbild ab. Benötigt keine Schreibfreigabe am Gerät und sendet weder Schreibbefehl noch Rückstellung.",
+      "description": "Vergleicht die Geräteuhr zweimal mit dem erwarteten Stand und schließt bei Übereinstimmung den angegebenen Auftrag im HA-Journal ab. Das funktioniert auch im reinen Referenzprofil. Die Uhr bleibt unverändert. Eine fehlende Schreibbestätigung bleibt als solche vermerkt.",
       "fields": {
         "config_entry_id": {
           "name": "Integrationseintrag"
         },
         "expected_words": {
           "name": "Erwartete sieben Kalenderwörter",
-          "description": "Liste in direkter H200–206-Reihenfolge: Stunde, Minute, ISO-Wochentag, Tag, Monat, Jahroffset zu 2000, Format. Bei der Prüfung muss die Ausgangsminute 10–50 und das Ziel genau +2 sein; Format muss 1 sein."
+          "description": "Verwende die sieben Werte aus „Datum und Uhrzeit ablesen“ für den aktuellen Stand. Die Reihenfolge ist Stunde, Minute, ISO-Wochentag, Tag, Monat, Jahr ab 2000 und Anzeigeformat. Für den Abgleich ist jede gültige Minute zulässig."
         },
         "operation_id": {
           "name": "Vorgangs-ID",
@@ -730,6 +751,18 @@
     "t300_entry_required": {
       "message": "Ein separater T300-Eintrag ist erforderlich."
     },
+    "t300_counter_read_unavailable": {
+      "message": "Zum Ablesen der Zählerregister muss das reine Referenzprofil aktuelle Daten liefern. Während eines Mitschnitts ist der Abruf gesperrt."
+    },
+    "t300_counter_read_failed": {
+      "message": "Es liegen keine vollständigen Zählerdaten mit gültigen Zeitangaben vor. Der Abruf wurde nicht wiederholt."
+    },
+    "t300_clock_read_unavailable": {
+      "message": "Die Uhr lässt sich nur bei laufendem Referenzprofil mit aktuellen Daten und ohne Mitschnitt ablesen."
+    },
+    "t300_clock_read_failed": {
+      "message": "Die T300 hat keine eindeutig lesbare Uhrzeit im 24-Stunden-Format geliefert. Die Uhr wurde nicht verstellt."
+    },
     "t300_no_recent_data": {
       "message": "Für den Start ist eine erfolgreiche T300-Aktualisierung erforderlich."
     },
@@ -761,7 +794,7 @@
       "message": "Der offene T300-Befehl konnte nicht lesend abgeglichen werden. Vorgangs-ID, aktuellen Rohwert und Verbindung prüfen; es wurde nichts geschrieben."
     },
     "t300_reference_read_only": {
-      "message": "Beide Referenzprofile zeichnen nur die sieben regulären Blöcke auf. Entferne die zusätzlichen Diagnosegruppen."
+      "message": "Bei einer Aufnahme im Referenzprofil sind keine zusätzlichen Registergruppen möglich."
     }
   },
   "selector": {
@@ -769,7 +802,9 @@
       "options": {
         "standard": "Standard",
         "esphome_reference_2026_5": "ESPHome-Referenz 2026.5 – nur lesen",
-        "esphome_reference_d04": "ESPHome-Referenz mit D04-Schalter"
+        "esphome_reference_d04": "ESPHome-Referenz mit D04-Schalter",
+        "esphome_reference_clock": "ESPHome-Referenz mit D06-Minutenprüfung (+2 min)",
+        "esphome_reference_menu_b": "ESPHome-Referenz mit Warmwasser-Sollwert (Menü B, 20–55 °C)"
       }
     }
   }

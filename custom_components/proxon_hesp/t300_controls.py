@@ -22,7 +22,7 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DOMAIN, T300_READ_ESPHOME_D04
+from .const import DOMAIN, T300_BLOCK_CONTROLS
 from .t300_commands import CommandRejected, CommandUnconfirmed
 from .t300_entities import T300ConfigEntry, T300Entity
 from .t300_write_plan import WriteRange
@@ -131,13 +131,12 @@ class T300Control(T300Entity):
             and getattr(port, "single_frame_writes_verified", False) is True
             and callable(getattr(port, "write_register_once", None))
             and data.get("software") == "0038"
-            # F17 is read by the command immediately before D04, never polled.
+            # Block profiles read F17 only as part of the command.
             and (
                 data.get("modbus_write_enabled") is True
                 or (
-                    capability == "legionella_config"
-                    and getattr(self.coordinator, "strategy", None)
-                    == T300_READ_ESPHOME_D04
+                    T300_BLOCK_CONTROLS.get(getattr(self.coordinator, "strategy", None))
+                    == capability
                     and not self.coordinator.reference_stopped
                 )
             )
@@ -173,6 +172,11 @@ class T300Control(T300Entity):
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="t300_control_failed"
             ) from None
+        finally:
+            # A missing echo can inhibit the control until reconciliation.
+            # Reflect that immediately without initiating a refresh.
+            if self.hass and not self.available and not self.coordinator.closing:
+                self.async_write_ha_state()
 
 
 class T300LegionellaSwitch(T300Control, SwitchEntity):
@@ -214,11 +218,14 @@ class T300TargetTemperatureNumber(T300Control, NumberEntity):
 
     @property
     def available(self) -> bool:
-        return (
-            super().available
-            and _write_range(self.coordinator) is not None
-            and self.native_value is not None
-        )
+        limits = _write_range(self.coordinator)
+        if not super().available or limits is None or self.native_value is None:
+            return False
+        try:
+            limits.raw_value(self.native_value)
+        except ValueError:
+            return False
+        return True
 
     @property
     def native_value(self) -> float | None:

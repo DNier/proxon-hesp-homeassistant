@@ -94,14 +94,14 @@ class T300Acquisition:
         operation_lock: asyncio.Lock | None = None,
         unit_id: int = 20,
         reference_read_only: bool = False,
-        d04_control: bool = False,
+        control_strategy: str | None = None,
     ) -> None:
         self.hass = hass
         self.recorder = T300EvidenceRecorder(
             max_entries=100_000,
             max_bytes=64 * 1024**2,
             reference_read_only=reference_read_only,
-            d04_control=d04_control,
+            control_strategy=control_strategy,
         )
         self.candidates: tuple[str, ...] = ()
         self.results: dict[str, dict] = {}

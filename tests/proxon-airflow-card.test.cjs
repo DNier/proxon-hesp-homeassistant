@@ -33,7 +33,7 @@ const rawControls = {
   supply_control_raw: "sensor.supply_control_raw",
   extract_control_raw: "sensor.extract_control_raw",
 };
-function harness() {
+function harness(writes = []) {
   let now = initialTime;
   let nextTimer = 0;
   const timers = new Map();
@@ -43,11 +43,21 @@ function harness() {
     constructor() {
       this.nodes = new Map();
       this.events = new Map();
-      this.dataset = {};
+      this.dataset = new Proxy({}, {
+        set(target, key, value) { writes.push("data-" + key); return Reflect.set(target, key, value); },
+        deleteProperty(target, key) { writes.push("data-" + key); return Reflect.deleteProperty(target, key); },
+      });
+      for (const key of ["textContent", "disabled", "hidden", "title", "open"]) {
+        let current;
+        Object.defineProperty(this, key, {
+          get: () => current,
+          set(value) { writes.push(key); current = value; },
+        });
+      }
       const style = new Map();
       this.style = {
-        setProperty: (name, value) => style.set(name, value),
-        removeProperty: (name) => style.delete(name),
+        setProperty(name, value) { writes.push(name); style.set(name, value); },
+        removeProperty(name) { writes.push(name); style.delete(name); },
         getPropertyValue: (name) => style.get(name) ?? "",
       };
       this.textContent = "";
@@ -62,7 +72,8 @@ function harness() {
       return [this.querySelector(`${selector}#0`), this.querySelector(`${selector}#1`)];
     }
     append(...children) { for (const child of children) child.parentElement = this; }
-    setAttribute(name, value) { this[name] = value; }
+    getAttribute(name) { return this[name] ?? null; }
+    setAttribute(name, value) { writes.push(name); this[name] = value; }
     addEventListener(type, listener) { this.events.set(type, listener); }
     dispatchEvent(event) { this.lastEvent = event; }
     click() { if (!this.disabled) this.events.get("click")(); }
@@ -208,6 +219,33 @@ test("the native mobile disclosure keeps its state and reuses the same detail co
   assert.equal(card.lastEvent.detail.entityId, entities.compressor_command_percent);
   card.setConfig({ entities: { outside_temperature: entities.outside_temperature } });
   assert.equal(card.diagnostics.hidden, true);
+});
+
+test("unchanged HA updates preserve open details without DOM writes and still expire", () => {
+  const writes = [];
+  const { card, setStates, timers, advance } = harness(writes);
+  card.setConfig({ entities: { ...entities, bde_green_led: "binary_sensor.led" }, show_switch_states: true });
+  card.updateReadoutLayout(350);
+  setStates();
+  card.diagnostics.open = true;
+  writes.length = 0;
+
+  advance(1000);
+  setStates();
+  assert.deepEqual(writes, []);
+  setStates({ supply_rpm: "1801" });
+  assert.deepEqual(writes, ["textContent"]); // Same fan speed bucket.
+  assert.equal(card.diagnostics.open, true);
+
+  const [expiry] = timers.values();
+  assert.equal(expiry.delay, 29000);
+  advance(expiry.delay);
+  expiry.handler();
+  assert.equal(card.receiver.textContent, "Daten veraltet");
+  assert.equal(card.diagnostics.open, true);
+  writes.length = 0;
+  setStates();
+  assert.deepEqual(writes, []);
 });
 
 test("internal temperature probes are optional, independently formatted and freshness-gated", () => {

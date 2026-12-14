@@ -11,7 +11,7 @@ before any write can start.
 import asyncio
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import TYPE_CHECKING, Protocol
@@ -22,10 +22,12 @@ from .t300_clock_qualification import (
 from .t300_clock_qualification import (
     MAX_READBACKS,
     MAX_SECONDS,
+    CalendarObservation,
     ClockMinuteResult,
     before_deadline,
     calendar_words,
     minute_intent,
+    read_block_calendar,
     read_calendar,
 )
 
@@ -109,20 +111,40 @@ class CommandRejected(ValueError):
 
 
 @dataclass(frozen=True, slots=True)
-class _D04Window:
+class _SetpointWindow:
     """Local admission limits. They are not timing claims about the tank."""
 
+    key: str
     requested_ns: int
     preflight_ns: int
 
     def check(self) -> None:
         now = time.monotonic_ns()
         if not self.requested_ns <= self.preflight_ns <= now:
-            raise CommandRejected("t300_d04_preflight_expired")
+            raise CommandRejected(f"t300_{self.key}_preflight_expired")
         if now - self.requested_ns >= 30_000_000_000:
-            raise CommandRejected("t300_d04_request_expired")
+            raise CommandRejected(f"t300_{self.key}_request_expired")
         if now - self.preflight_ns >= 2_000_000_000:
-            raise CommandRejected("t300_d04_preflight_expired")
+            raise CommandRejected(f"t300_{self.key}_preflight_expired")
+
+
+@dataclass(slots=True)
+class _DispatchCheck:
+    """One synchronous final decision, after the port's own admission wait."""
+
+    validate: Callable[[], None]
+    reached: bool = False
+    refusal: CommandRejected | None = None
+
+    def __call__(self) -> None:
+        if self.reached or self.refusal is not None:
+            raise CommandRejected("t300_invalid_dispatch")
+        try:
+            self.validate()
+        except CommandRejected as rejected:
+            self.refusal = rejected
+            raise
+        self.reached = True
 
 
 class CommandUnconfirmed(RuntimeError):
@@ -144,6 +166,63 @@ def _word(words: list[int]) -> int:
     return words[0]
 
 
+def pending_register(pending: dict) -> CommandResult:
+    """Recover a validated single-register intent without inferring an ACK."""
+    if pending["intent"]["capability"] not in (
+        "legionella_config",
+        "target_temperature",
+    ):
+        raise CommandRejected("t300_typed_clock_reconciliation_required")
+    intent = pending["intent"]
+    return CommandResult(
+        "outcome_unconfirmed",
+        intent["capability"],
+        intent["address"],
+        intent["requested_raw"],
+        intent["before_raw"],
+        None,
+        None,
+        False,
+        "pending_durable_intent",
+        pending["operation_id"],
+    )
+
+
+async def reconcile_register_readback(
+    previous: CommandResult, expected_raw: int, after: int, guard: T300WriteGuard | None
+) -> CommandResult:
+    """Persist an explicit observation while the caller owns the operation lock."""
+    if after != expected_raw:
+        raise CommandRejected("t300_reconciliation_value_changed")
+    if guard is not None:
+        try:
+            await guard.resolve(
+                previous.operation_id,
+                {
+                    "after_raw": after,
+                    "acknowledged": False,
+                    "error_code": "explicit_read_reconciliation",
+                },
+                kind="reconciled",
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            raise CommandRejected("t300_reconciliation_not_saved") from None
+    return CommandResult(
+        "explicitly_reconciled",
+        previous.capability,
+        previous.address,
+        previous.requested_raw,
+        previous.before_raw,
+        after,
+        False,
+        previous.acknowledged,
+        previous.error_code,
+        previous.operation_id,
+    )
+
+
 class T300Commands:
     """Serialize complete transactions with the existing owner's operation lock.
 
@@ -161,6 +240,7 @@ class T300Commands:
         write_guard: T300WriteGuard | None = None,
         is_current: Callable[[], bool] | None = None,
         can_write: Callable[[], bool] | None = None,
+        check_clock_request: Callable[[], None] | None = None,
         on_result: Callable[[CommandResult | ClockMinuteResult], None] | None = None,
     ) -> None:
         if not isinstance(policy, WritePolicy):
@@ -170,6 +250,7 @@ class T300Commands:
         self.write_guard = write_guard
         self._is_current = is_current or (lambda: True)
         self._can_write = can_write or (lambda: True)
+        self._check_clock_request = check_clock_request or (lambda: None)
         self._on_result = on_result
         self._closed = False
         self._generation = 0
@@ -262,6 +343,8 @@ class T300Commands:
         if self.write_guard is None or not self.write_guard.ready:
             raise CommandRejected("t300_durable_write_guard_unavailable")
         pending = self.write_guard.pending
+        if own_operation_id is not None and pending is None:
+            raise CommandRejected("t300_durable_write_guard_unavailable")
         if pending is not None and pending["operation_id"] != own_operation_id:
             raise CommandRejected("t300_write_outcome_unconfirmed")
 
@@ -315,9 +398,11 @@ class T300Commands:
     ) -> CommandResult:
         intent = self._intent(intent)
         generation = self._generation
-        requested = (
-            time.monotonic_ns() if intent.capability == "legionella_config" else None
+        bounded = intent.capability == "legionella_config" or (
+            getattr(getattr(self.port, "config", None), "reference_control", None)
+            == "target_temperature"
         )
+        requested = time.monotonic_ns() if bounded else None
         if expected_before_raw is not None and (
             type(expected_before_raw) is not int
             or not 0 <= expected_before_raw < 0xFFFE
@@ -327,7 +412,11 @@ class T300Commands:
             intent = self._intent(intent)
             self._gate(intent, generation)
             window = (
-                _D04Window(requested, time.monotonic_ns())
+                _SetpointWindow(
+                    "d04" if intent.capability == "legionella_config" else "h0",
+                    requested,
+                    time.monotonic_ns(),
+                )
                 if requested is not None
                 else None
             )
@@ -344,6 +433,10 @@ class T300Commands:
                 before = await self._read_target(intent.capability, intent.address)
                 if window:
                     recheck()
+                    if intent.capability == "target_temperature":
+                        # A readable but out-of-range baseline is not an
+                        # accepted Menu B setting. Never clamp it on write.
+                        intent.write_range.raw_value(before / 10)
             except CommandRejected:
                 raise
             except Exception:
@@ -384,35 +477,20 @@ class T300Commands:
             # A disable, unload or disable/re-enable while persisting must not
             # resurrect a queued intent under the new policy/runtime generation.
             intent = self._intent(intent)
-            self._gate(intent, generation, own_operation_id=operation_id)
-            if window:
-                window.check()
-            local_refusal = None
-            reached_dispatch = window is None
 
             def revalidate() -> None:
-                # The port holds its exclusive lock and has waited for spacing.
-                # Only this callback may establish a known pre-dispatch refusal.
-                nonlocal local_refusal, reached_dispatch
-                try:
-                    self._gate(intent, generation, own_operation_id=operation_id)
-                    pending = self.write_guard.pending
-                    if pending is None or pending["operation_id"] != operation_id:
-                        raise CommandRejected("t300_durable_write_guard_unavailable")
-                    if not window or reached_dispatch:
-                        raise CommandRejected("t300_invalid_dispatch")
+                self._gate(intent, generation, own_operation_id=operation_id)
+                if window:
                     window.check()
-                    reached_dispatch = True
-                except CommandRejected as rejected:
-                    local_refusal = rejected
-                    raise
 
+            revalidate()
+            admission = _DispatchCheck(revalidate) if window else None
             acknowledged = False
             error = None
             try:
-                if window:
+                if admission:
                     await self.port.write_register_once(
-                        intent.address, intent.raw_value, before_dispatch=revalidate
+                        intent.address, intent.raw_value, before_dispatch=admission
                     )
                 else:
                     await self.port.write_register_once(
@@ -420,7 +498,7 @@ class T300Commands:
                     )
                 acknowledged = True
             except asyncio.CancelledError:
-                if not reached_dispatch:
+                if admission and not admission.reached:
                     # The pending intent survives cancellation in the local
                     # wait. Do not record an attempted device operation.
                     raise
@@ -433,7 +511,7 @@ class T300Commands:
                 )
                 raise
             except Exception as err:
-                if not reached_dispatch and local_refusal is err:
+                if admission and admission.refusal is err:
                     # Durable intent remains pending. No implicit readback.
                     raise
                 # The only next operation is a read, never another write.
@@ -568,24 +646,10 @@ class T300Commands:
             self._lifecycle_gate(generation)
             previous = self._unconfirmed
             pending = self.write_guard.pending
-            if (
-                pending is not None and pending["intent"]["capability"] == CLOCK_MINUTE
-            ) or (previous is not None and previous.capability == CLOCK_MINUTE):
+            if previous is not None and previous.capability == CLOCK_MINUTE:
                 raise CommandRejected("t300_typed_clock_reconciliation_required")
             if pending is not None:
-                intent = pending["intent"]
-                previous = CommandResult(
-                    "outcome_unconfirmed",
-                    intent["capability"],
-                    intent["address"],
-                    intent["requested_raw"],
-                    intent["before_raw"],
-                    None,
-                    None,
-                    False,
-                    "pending_durable_intent",
-                    pending["operation_id"],
-                )
+                previous = pending_register(pending)
             if previous is None:
                 raise CommandRejected("no_unconfirmed_t300_write")
             if previous.operation_id != expected_operation_id:
@@ -600,38 +664,28 @@ class T300Commands:
             except Exception:
                 raise CommandRejected("t300_reconciliation_read_failed") from None
             self._lifecycle_gate(generation)
-            if after != expected_raw:
-                raise CommandRejected("t300_reconciliation_value_changed")
-            if pending is not None:
-                try:
-                    await self.write_guard.resolve(
-                        pending["operation_id"],
-                        {
-                            "after_raw": after,
-                            "acknowledged": False,
-                            "error_code": "explicit_read_reconciliation",
-                        },
-                        kind="reconciled",
-                    )
-                except asyncio.CancelledError:
-                    raise
-                except Exception:
-                    raise CommandRejected("t300_reconciliation_not_saved") from None
-            result = CommandResult(
-                "explicitly_reconciled",
-                previous.capability,
-                previous.address,
-                previous.requested_raw,
-                previous.before_raw,
+            result = await reconcile_register_readback(
+                previous,
+                expected_raw,
                 after,
-                False,
-                previous.acknowledged,
-                previous.error_code,
-                previous.operation_id,
+                self.write_guard if pending is not None else None,
             )
-            self._unconfirmed = None
             self._lifecycle_gate(generation)
+            self._unconfirmed = None
             return self._confirmed(result)
+
+    async def _clock_observation(self, deadline, generation):
+        control = getattr(getattr(self.port, "config", None), "reference_control", None)
+        if control:
+            return await read_block_calendar(
+                self.port,
+                deadline,
+                lambda: self._lifecycle_gate(generation),
+                before_dispatch=self._check_clock_request,
+            )
+        return await read_calendar(
+            self.port, deadline, check_current=lambda: self._lifecycle_gate(generation)
+        )
 
     async def qualify_clock_minute(
         self, *, expected_words: list[int], target_minute: int
@@ -655,9 +709,15 @@ class T300Commands:
             raise CommandRejected("clock_qualification_expired") from None
         try:
             self._gate(CLOCK_MINUTE, generation)
+
+            def check_before_read():
+                self._gate(CLOCK_MINUTE, generation)
+                self._check_clock_request()
+
             try:
-                await before_deadline(self._preflight(), deadline)
-                before = await read_calendar(self.port, deadline)
+                check_before_read()
+                await before_deadline(self._preflight(check_before_read), deadline)
+                before = await self._clock_observation(deadline, generation)
                 if before.words != intent.before_words:
                     raise CommandRejected("t300_clock_before_value_changed")
                 before.require_fresh()
@@ -666,23 +726,26 @@ class T300Commands:
             except Exception:
                 raise CommandRejected("t300_clock_preflight_read_failed") from None
             self._gate(CLOCK_MINUTE, generation)
+            self._check_clock_request()
             try:
                 operation_id = await self.write_guard.arm(intent.guard_intent())
             except asyncio.CancelledError:
                 raise
             except Exception:
                 raise CommandRejected("t300_durable_intent_not_saved") from None
-            # Synchronous checks immediately before dispatch. In particular,
-            # slow fsync, disable/re-enable, a changed owner or capture start
-            # can never turn an old before-image into a later write.
-            self._gate(CLOCK_MINUTE, generation, own_operation_id=operation_id)
-            try:
-                before.require_fresh()
-                if time.monotonic() >= deadline:
-                    raise ValueError("clock_qualification_expired")
-            except ValueError:
-                raise CommandRejected("clock_before_read_expired") from None
 
+            def recheck_clock() -> None:
+                self._gate(CLOCK_MINUTE, generation, own_operation_id=operation_id)
+                self._check_clock_request()
+                try:
+                    before.require_fresh()
+                    if time.monotonic() >= deadline:
+                        raise ValueError("clock_qualification_expired")
+                except ValueError:
+                    raise CommandRejected("clock_before_read_expired") from None
+
+            recheck_clock()
+            admission = _DispatchCheck(recheck_clock)
             observations = []
             acknowledged = False
             error = None
@@ -705,18 +768,26 @@ class T300Commands:
 
             try:
                 await before_deadline(
-                    self.port.write_register_once(201, intent.requested_raw), deadline
+                    self.port.write_register_once(
+                        201, intent.requested_raw, before_dispatch=admission
+                    ),
+                    deadline,
                 )
                 acknowledged = True
             except asyncio.CancelledError:
-                unconfirmed("cancelled_during_write")
+                if admission.reached:
+                    unconfirmed("cancelled_during_write")
                 raise
             except Exception as err:
+                if admission.refusal is err:
+                    raise
+                if isinstance(err, TimeoutError) and not admission.reached:
+                    raise CommandRejected("clock_qualification_expired") from None
                 error = _error_code(err)
             after = None
             for _ in range(MAX_READBACKS):
                 try:
-                    observation = await read_calendar(self.port, deadline)
+                    observation = await self._clock_observation(deadline, generation)
                 except asyncio.CancelledError:
                     unconfirmed("cancelled_during_readback", after)
                     raise
@@ -760,7 +831,12 @@ class T300Commands:
                 )
             except asyncio.CancelledError:
                 if self.write_guard.ready and self.write_guard.pending is None:
-                    self._confirmed(result)
+                    if (
+                        generation == self._generation
+                        and not self._closed
+                        and self._is_current()
+                    ):
+                        self._confirmed(result)
                 else:
                     unconfirmed("cancelled_during_confirmation_save", after)
                 raise
@@ -768,6 +844,7 @@ class T300Commands:
                 raise CommandUnconfirmed(
                     unconfirmed("confirmation_save_failed", after)
                 ) from None
+            self._lifecycle_gate(generation)
             return self._confirmed(result)
         finally:
             self.operation_lock.release()
@@ -780,79 +857,113 @@ class T300Commands:
         No writer method or transport write proof is needed. This acknowledges
         only the operator-selected observed calendar, never a lost FC06 ACK.
         """
-        try:
-            expected = calendar_words(expected_words)
-        except ValueError:
-            raise CommandRejected("invalid_clock_reconciliation_value") from None
-        if not isinstance(expected_operation_id, str) or not expected_operation_id:
-            raise CommandRejected("invalid_expected_reconciliation_operation")
         generation = self._generation
-        deadline = time.monotonic() + MAX_SECONDS
-        try:
-            await before_deadline(self.operation_lock.acquire(), deadline)
-        except TimeoutError:
-            raise CommandRejected("clock_reconciliation_expired") from None
-        try:
+
+        def check_current():
             self._lifecycle_gate(generation)
-            if self.write_guard is None:
-                raise CommandRejected("t300_durable_write_guard_unavailable")
-            try:
-                await self.write_guard.reload()
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                raise CommandRejected("t300_write_guard_recovery_failed") from None
-            self._lifecycle_gate(generation)
-            pending = self.write_guard.pending
-            if (
-                pending is None
-                or pending["intent"]["capability"] != CLOCK_MINUTE
-                or pending["operation_id"] != expected_operation_id
-            ):
-                raise CommandRejected("t300_clock_reconciliation_operation_changed")
-            try:
-                firmware = _word(
-                    await before_deadline(
-                        self.port.read_input_registers(81, 1), deadline
-                    )
-                )
-                if firmware != 38:
-                    raise CommandRejected("unsupported_t300_firmware")
-                observed = await read_calendar(self.port, deadline)
-            except CommandRejected:
-                raise
-            except Exception:
-                raise CommandRejected("t300_clock_reconciliation_read_failed") from None
-            if observed.words != expected:
-                raise CommandRejected("t300_reconciliation_value_changed")
-            self._lifecycle_gate(generation)
-            try:
-                await self.write_guard.resolve(
-                    expected_operation_id,
-                    {
-                        "after_words": list(expected),
-                        "acknowledged": False,
-                        "error_code": "explicit_read_reconciliation",
-                    },
-                    kind="reconciled",
-                )
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                raise CommandRejected("t300_reconciliation_not_saved") from None
-            intent = pending["intent"]
-            result = ClockMinuteResult(
-                "explicitly_reconciled",
-                intent["requested_raw"],
-                tuple(intent["expected_words"]),
-                expected,
-                False,
-                False,
-                "explicit_read_reconciliation",
-                expected_operation_id,
-                after_observations=(observed,),
+
+        async def observe(deadline):
+            self._check_clock_request()
+            firmware = _word(
+                await before_deadline(self.port.read_input_registers(81, 1), deadline)
             )
+            if firmware != 38:
+                raise CommandRejected("unsupported_t300_firmware")
+            self._lifecycle_gate(generation)
+            return await self._clock_observation(deadline, generation)
+
+        def on_confirmed(result):
             self._unconfirmed = None
-            return self._confirmed(result)
-        finally:
-            self.operation_lock.release()
+            self._confirmed(result)
+
+        return await reconcile_clock_readback(
+            expected_words=expected_words,
+            expected_operation_id=expected_operation_id,
+            operation_lock=self.operation_lock,
+            write_guard=self.write_guard,
+            check_current=check_current,
+            observe=observe,
+            on_confirmed=on_confirmed,
+        )
+
+
+async def reconcile_clock_readback(
+    *,
+    expected_words: list[int],
+    expected_operation_id: str,
+    operation_lock: asyncio.Lock,
+    write_guard: T300WriteGuard | None,
+    check_current: Callable[[], None],
+    observe: Callable[[float], Awaitable[CalendarObservation]],
+    on_confirmed: Callable[[ClockMinuteResult], None],
+) -> ClockMinuteResult:
+    """Resolve exactly one known H201 operation without acquiring a writer."""
+    try:
+        expected = calendar_words(expected_words)
+    except ValueError:
+        raise CommandRejected("invalid_clock_reconciliation_value") from None
+    if not isinstance(expected_operation_id, str) or not expected_operation_id:
+        raise CommandRejected("invalid_expected_reconciliation_operation")
+    deadline = time.monotonic() + MAX_SECONDS
+    try:
+        await before_deadline(operation_lock.acquire(), deadline)
+    except TimeoutError:
+        raise CommandRejected("clock_reconciliation_expired") from None
+    try:
+        check_current()
+        if write_guard is None:
+            raise CommandRejected("t300_durable_write_guard_unavailable")
+        try:
+            await write_guard.reload()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            raise CommandRejected("t300_write_guard_recovery_failed") from None
+        check_current()
+        pending = write_guard.pending
+        if (
+            pending is None
+            or pending["intent"]["capability"] != CLOCK_MINUTE
+            or pending["operation_id"] != expected_operation_id
+        ):
+            raise CommandRejected("t300_clock_reconciliation_operation_changed")
+        try:
+            observed = await observe(deadline)
+        except CommandRejected:
+            raise
+        except Exception:
+            raise CommandRejected("t300_clock_reconciliation_read_failed") from None
+        if not observed.complete or observed.words != expected:
+            raise CommandRejected("t300_reconciliation_value_changed")
+        check_current()
+        try:
+            await write_guard.resolve(
+                expected_operation_id,
+                {
+                    "after_words": list(expected),
+                    "acknowledged": False,
+                    "error_code": "explicit_read_reconciliation",
+                },
+                kind="reconciled",
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            raise CommandRejected("t300_reconciliation_not_saved") from None
+        intent = pending["intent"]
+        result = ClockMinuteResult(
+            "explicitly_reconciled",
+            intent["requested_raw"],
+            tuple(intent["expected_words"]),
+            expected,
+            False,
+            False,
+            "explicit_read_reconciliation",
+            expected_operation_id,
+            after_observations=(observed,),
+        )
+        check_current()
+        on_confirmed(result)
+        return result
+    finally:
+        operation_lock.release()

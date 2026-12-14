@@ -39,6 +39,7 @@ from tmodbus.exceptions import (
 )
 from tmodbus.pdu import WriteSingleRegisterPDU
 
+from .const import T300_BLOCK_CONTROLS
 from .t300_read_diagnostics import (
     BACKEND_INVOKED,
     LOCAL_REFUSAL,
@@ -46,7 +47,7 @@ from .t300_read_diagnostics import (
     begin_read,
     mark_backend,
 )
-from .t300_reference import REFERENCE_RANGES
+from .t300_reference import COUNTER_SNAPSHOT, REFERENCE_RANGES
 
 REQUIRED_VERSIONS = {"tmodbus": "1.1.0", "modbus-connection": "4.12.8"}
 _OWNERS: dict[tuple[str, int], weakref.ReferenceType] = {}
@@ -84,11 +85,14 @@ class StrictPortConfig:
     unit_id: int
     timeout_seconds: float = 2.0
     message_spacing_seconds: float = 0.1
-    reference_d04: bool = False
+    reference_control: str | None = None
 
     def __post_init__(self):
-        if type(self.reference_d04) is not bool:
-            raise ValueError("invalid_reference_d04")
+        if self.reference_control is not None and (
+            type(self.reference_control) is not str
+            or self.reference_control not in T300_BLOCK_CONTROLS.values()
+        ):
+            raise ValueError("invalid_reference_control")
         if not isinstance(self.host, str) or not self.host or len(self.host) > 253:
             raise ValueError("invalid_host")
         host = self.host
@@ -227,11 +231,12 @@ class T300StrictPort:
             raise ValueError("invalid_state_callback")
         if type(reference_read_only) is not bool:
             raise ValueError("invalid_reference_read_only")
-        if config.reference_d04 and reference_read_only:
+        if config.reference_control and reference_read_only:
             raise ValueError("conflicting_reference_modes")
         self._config = config
         self._reference_read_only = reference_read_only
         self._reference_firmware_attempted = False
+        self._reference_firmware_verified = False
         # Package metadata and source hashes require disk I/O. Only verify
         # them in the worker used by _open_locked, before creating a client.
         self._proof = {}
@@ -285,9 +290,13 @@ class T300StrictPort:
             proof["writes_allowed"] = False
             proof["reconnect_allowed"] = False
             proof["reopen_after_failed_cycle"] = True
-        if self.config.reference_d04:
+        if self.config.reference_control:
             proof["reference_ranges"] = [list(item) for item in REFERENCE_RANGES]
-            proof["write_registers"] = [25]
+            proof["write_registers"] = {
+                "legionella_config": [25],
+                "clock_minute_qualification": [201],
+                "target_temperature": [0],
+            }[self.config.reference_control]
         return proof
 
     @property
@@ -502,6 +511,12 @@ class T300StrictPort:
                 await self._open_locked(is_current)
                 if reference_reopen:
                     self._reference_firmware_attempted = False
+                    self._reference_firmware_verified = False
+
+    @property
+    def reference_firmware_verified(self) -> bool:
+        """I81 confirmed on this read-only connection, never a cached poll."""
+        return self.connected and self._reference_firmware_verified
 
     def _require_open(self):
         if not self.connected:
@@ -531,17 +546,34 @@ class T300StrictPort:
                     raise
                 raise _mapped(error) from None
 
-    async def _read(self, function, address, count):
+    async def _read(self, function, address, count, *, snapshot_check=None):
         _integer(address, 0, 65535, "address")
-        blocks = self._reference_read_only or self.config.reference_d04
-        _integer(count, 1, 6 if blocks else 1, "count")
+        blocks = self._reference_read_only or self.config.reference_control
+        # Manual snapshots have fixed shapes and a final owner check.
+        # Generic reads retain the original allowlist and length cap.
+        snapshot = snapshot_check is not None
+        if snapshot:
+            request = (function, address, count)
+            if not (
+                (blocks and request == (3, 200, 7))
+                or (self._reference_read_only and request == COUNTER_SNAPSHOT)
+            ):
+                raise StrictPortError("reference_read_not_allowed")
+        else:
+            _integer(count, 1, 6 if blocks else 1, "count")
         firmware_read = (function, address, count) == (4, 81, 1)
         if (
             blocks
+            and not snapshot
             and (function, address, count) not in REFERENCE_RANGES
             and not firmware_read
             and not (
-                self.config.reference_d04 and (function, address, count) == (3, 39, 1)
+                self.config.reference_control
+                and (function, address, count) == (3, 39, 1)
+            )
+            and not (
+                self.config.reference_control == "target_temperature"
+                and (function, address, count) == (3, 0, 1)
             )
         ):
             raise StrictPortError("reference_read_not_allowed")
@@ -579,10 +611,12 @@ class T300StrictPort:
                 )
             ):
                 raise StrictPortError("invalid_register_response")
+            if self._reference_read_only and firmware_read:
+                self._reference_firmware_verified = words == [38]
             return list(words)
 
         try:
-            words = await self._execute(read)
+            words = await self._execute(read, before_dispatch=snapshot_check)
         except BaseException as error:
             io_state = BACKEND_INVOKED if backend_invoked else LOCAL_REFUSAL
             self._read_observations.record(context, io_state, error=error)
@@ -604,6 +638,14 @@ class T300StrictPort:
     async def read_holding_registers(self, address: int, count: int) -> list[int]:
         return await self._read(3, address, count)
 
+    async def read_clock_words(self, check_current: Callable[[], None]) -> list[int]:
+        """One explicit D06 block. Never used by polling."""
+        return await self._read(3, 200, 7, snapshot_check=check_current)
+
+    async def read_counter_words(self, check_current: Callable[[], None]) -> list[int]:
+        """One fixed input block on the existing read-only connection."""
+        return await self._read(*COUNTER_SNAPSHOT, snapshot_check=check_current)
+
     async def write_register_once(
         self,
         address: int,
@@ -615,7 +657,17 @@ class T300StrictPort:
             raise StrictPortError("reference_read_only")
         _integer(address, 0, 65535, "address")
         _integer(value, 0, 65535, "value")
-        if self.config.reference_d04 and (address != 25 or value not in (0, 1)):
+        if self.config.reference_control == "target_temperature" and (
+            address != 0 or not 200 <= value <= 550 or before_dispatch is None
+        ):
+            raise StrictPortError("reference_menu_b_only")
+        if self.config.reference_control == "clock_minute_qualification" and (
+            address != 201 or not 12 <= value <= 52 or before_dispatch is None
+        ):
+            raise StrictPortError("reference_clock_minute_only")
+        if self.config.reference_control == "legionella_config" and (
+            address != 25 or value not in (0, 1)
+        ):
             raise StrictPortError("reference_d04_only")
 
         async def write(client):
