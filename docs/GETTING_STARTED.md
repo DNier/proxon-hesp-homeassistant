@@ -114,8 +114,8 @@ unterstützte Telegramme. T300 prüft durch gezielte Leseabfragen Softwarekennun
 und beide Tanktemperaturregister. Im Standardprofil sind von 18 Entitäten
 neun aktiviert. Acht Diagnosen und die [Warmwasserprognose](T300_FORECAST.md)
 sind standardmäßig deaktiviert. Die Bedienung
-ist standardmäßig gesperrt. Das rein lesende Referenzprofil ergänzt ab
-0.17.2b9 vier [Anzeigen für D01, D03, D04 und D05](T300_REGISTER_MATRIX.md).
+ist standardmäßig gesperrt. Das rein lesende Referenzprofil ergänzt
+vier [Anzeigen für D01, D03, D04 und D05](T300_REGISTER_MATRIX.md).
 
 Für die **Anzeige** nach dem Neustart das Dashboard neu laden und über
 **Karte hinzufügen** die gewünschte Karte auswählen. Die [P2-Luftstromkarte
@@ -124,8 +124,10 @@ Beide nutzen die vorhandenen Entitäten und benötigen keine Zusatzressource.
 
 Für die **Bedienung** am T300-Eintrag unter **Lese- und Bedienprofil** das
 [gemeinsame Bedienprofil](T300.md#gemeinsames-bedienprofil) auswählen.
-Damit stehen vier Schalter und drei Zahlenfelder bereit. Diese Auswahl ist
-für die Karte optional. Beobachte die erste Änderung am Bedienteil.
+Seit 0.17.2 ist dieses Profil für Software 0038 stabil. Es bietet vier
+Schalter und drei Zahlenfelder. Für die Karte genügt das Leseprofil.
+Beim Update bleibt die bisherige Auswahl erhalten. Prüfe die erste Änderung
+am Bedienteil.
 
 Bei manueller Installation den Ordner `custom_components/proxon_hesp`
 aus dem Release in den Ordner `custom_components` der HA-Konfiguration kopieren.

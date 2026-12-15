@@ -154,7 +154,7 @@ quantities. [Z] [S] [M]
 
 | Menu label | FC / address | Candidate interpretation / unit | Status / source | Required next evidence |
 | --- | --- | --- | --- | --- |
-| D01, Temperatur E-Heizstab | 03 / 3 | `w / 10` °C, heater target | `reference` [Z] [S] | Raw 430 and 440 matched 43.0 and 44.0 °C. The panel supports 0.1 °C steps. Bounds and fractional writes on hardware remain unverified. |
+| D01, Temperatur E-Heizstab | 03 / 3 | `w / 10` °C, heater target | `reference` [Z] [S] | Raw 430 and 440 matched 43.0 and 44.0 °C. With rc1 the readback and display also confirmed 430 → 431 → 430 (43.0 → 43.1 → 43.0 °C). Bounds remain provisional. |
 | D02, Sprache | 03 / 6 | Enumerated language; 0/1 candidates | `foreign` [Z] [SR] | Compare the selected language; reject unknown codes. |
 | D03, Display Standby | 03 / 9 | Configured minutes | `reference` [Z] [ZR] [S] [M] | Panel confirmed 10 → 11 → 10 minutes at raw 10 → 11 → 10. Bounds remain provisional. |
 | D04, Legionellenfunktion | 03 / 25 | Configured flag, `0/1` | `reference` [Z] [S] | Both selections matched the display. Cycle timing and outcome remain separate questions. |

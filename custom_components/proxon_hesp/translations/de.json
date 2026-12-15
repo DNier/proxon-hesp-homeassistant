@@ -495,7 +495,7 @@
       },
       "t300": {
         "title": "T300 – Lesen und Bedienung",
-        "description": "Die ESPHome-Profile lesen alle 30 Sekunden dieselben sieben Blöcke. Das reine Leseprofil erlaubt keine Änderungen. Das gemeinsame Bedienprofil gibt sieben Einstellungen zum Testen frei. Prüfe jede Änderung direkt am Gerät. HA wiederholt nur Leseversuche, niemals Schreibbefehle.",
+        "description": "Die ESPHome-Profile lesen alle 30 Sekunden dieselben sieben Blöcke. Das reine Leseprofil erlaubt keine Änderungen. Mit dem gemeinsamen Bedienprofil kannst du sieben Einstellungen ändern. Prüfe die erste Änderung am Display des Geräts. HA wiederholt nur Leseversuche, niemals Schreibbefehle.",
         "data": {
           "t300_legionella_control": "D04 für Standard- und D04-Profil freigeben",
           "t300_clock_minute_qualification": "Begrenzte Minutenprüfung der Geräteuhr freigeben",
@@ -890,7 +890,7 @@
         "esphome_reference_d04": "ESPHome-Referenz mit D04-Schalter",
         "esphome_reference_clock": "ESPHome-Referenz mit D06-Minutenprüfung (+2 min)",
         "esphome_reference_menu_b": "ESPHome-Referenz mit Warmwasser-Sollwert (Menü B, 20–55 °C)",
-        "esphome_reference_combined": "Gemeinsames Bedienprofil (Beta) – 7 Funktionen mit Wiederverbindung"
+        "esphome_reference_combined": "Gemeinsames Bedienprofil – 7 Funktionen mit Wiederverbindung"
       }
     },
     "t300_d04_display": {

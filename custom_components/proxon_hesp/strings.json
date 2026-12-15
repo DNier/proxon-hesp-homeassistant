@@ -495,7 +495,7 @@
       },
       "t300": {
         "title": "T300 reading and controls",
-        "description": "All ESPHome profiles read the same seven blocks every 30 seconds. The read-only profile permits no changes. Selecting combined controls enables seven settings for testing. Check changes at the device. Home Assistant only retries reads and never repeats a write.",
+        "description": "All ESPHome profiles read the same seven blocks every 30 seconds. The read-only profile permits no changes. Combined controls let you change seven settings. Check the first change on the device display. Home Assistant only retries reads and never repeats a write.",
         "data": {
           "t300_legionella_control": "Allow D04 in the standard and D04 profiles",
           "t300_clock_minute_qualification": "Allow bounded device-clock minute qualification",
@@ -890,7 +890,7 @@
         "esphome_reference_d04": "ESPHome reference with D04 switch",
         "esphome_reference_clock": "ESPHome reference with D06 minute check (+2 min)",
         "esphome_reference_menu_b": "ESPHome reference with water setpoint control (Menu B, 20–55 °C)",
-        "esphome_reference_combined": "Combined controls (beta) – 7 settings with automatic reconnection"
+        "esphome_reference_combined": "Combined controls – 7 settings with automatic reconnection"
       }
     },
     "t300_d04_display": {

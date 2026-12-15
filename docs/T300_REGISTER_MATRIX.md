@@ -27,7 +27,7 @@ wieder. Die elektrische Leistungsaufnahme lässt sich daraus allein nicht bestim
 | H0 | Menü B · Warmwasser-Solltemperatur | `w / 10` °C | 480 entspricht 48,0 °C. 50,0 → 50,1 → 50,0 °C über HA und Display bestätigt. Die Fühler I13 und I14 zeigen die gemessenen Temperaturen. |
 | H1 | BOOST | Schaltwert | Aus → Ein → Aus am Display bestätigt. Das Heizstabrelais meldet I26. |
 | H2 | Betriebsfreigabe | Schaltwert | Ein → Aus → Ein bestätigt. Auch bei »Aus« blieben die sieben Blöcke lesbar. Andere Codes bleiben unverfügbar. |
-| H3 | D01 · Heizstab-Solltemperatur | `w / 10` °C | [Quellenformel][D01] bei 430 → 43,0 °C und 440 → 44,0 °C bestätigt. Das Bedienteil erlaubt 0,1 °C pro Schritt. Grenzen und ein Schreibtest mit Nachkommastelle sind offen. |
+| H3 | D01 · Heizstab-Solltemperatur | `w / 10` °C | [Quellenformel][D01] bei 430 → 43,0 °C und 440 → 44,0 °C bestätigt. Mit rc1 entsprachen 430 → 431 → 430 am Display und in HA 43,0 → 43,1 → 43,0 °C. Die Einstellgrenzen bleiben vorläufig. |
 | H9 | D03 · Display-Standby | `w` min | 10 → 11 → 10 [Minuten][D03m] über HA und Display bestätigt. [steuerlexi][D03s] verwendet Sekunden. |
 | H10 | D05 · PV-Vorrang | Schaltwert | [Registerzuordnung][D05] und [Schalter][PV] für Aus → Ein → Aus bestätigt. Die Reaktion auf ein externes PV-Signal ist offen. |
 | H25 | D04 · Legionellenfunktion | Schaltwert | [Aus → Ein → Aus am Gerät bestätigt](T300_WRITE_ACCEPTANCE.md). Die Auswahl sagt nichts über Start oder Abschluss eines Heizzyklus aus. |
@@ -84,7 +84,7 @@ Sie werden nur im Referenzprofil angelegt und benötigen keine Zusatzabfragen.
   Display-Standby. Als Plausibilitätsprüfung dienen die Rohwertgrenzen
   1 bis 300 aus der Referenz. Die tatsächlich einstellbaren Grenzen sind offen.
 - **D04** (`legionella_configured`) zeigt als Binärsensor die gespeicherte
-  Auswahl an. Die Bedienung bleibt im Referenzprofil gesperrt.
+  Auswahl an. Im reinen Leseprofil bleibt die Bedienung gesperrt.
 - **D05** (`pv_priority_configured`) zeigt die gespeicherte Auswahl.
   Sie sagt nichts über eine angeschlossene PV-Anlage, eine aktuelle
   Überschussanforderung oder den Zustand der Relais aus.

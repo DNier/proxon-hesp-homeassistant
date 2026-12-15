@@ -19,6 +19,7 @@ The bounded minute experiment does not qualify complete date/time control.
 
 ## Combined controls since 0.17.2b16
 
+Version 0.17.2 ships the combined profile as a stable option for software 0038.
 Selecting `esphome_reference_combined` explicitly enables four switches and
 three numbers. The [seven settings](T300.md#gemeinsames-bedienprofil) share
 one connection, one operation lock and one pending-command journal. No
@@ -53,11 +54,19 @@ settings returned to their initial values with no pending command.
 | D04 · Legionella function | H25 | Off → On → Off |
 | D05 · PV priority | H10 | Off → On → Off |
 
+The controller remained reachable with A off. The D04 relay indication
+followed the selection at the sampled points. These checks do not establish
+BOOST heat output, a completed hygiene cycle or a response to an external
+PV signal.
+
 The panel supports D01 in 0.1 °C steps. HA accepted only whole degrees in
-b16. A fractional D01 write still needs a device check. The controller
-remained reachable with A off. The D04 relay indication followed the
-selection at the sampled points. These checks do not establish BOOST heat
-output, a completed hygiene cycle or a response to an external PV signal.
+b16. On software 0038, a second supervised check with 0.17.2rc1 changed
+D01 from 43.0 to 43.1 °C and restored 43.0 °C after display confirmation.
+The FC06 echo, immediate readback and display agreed for each change.
+Regular polls also recorded H3 as 430 → 431 → 430. The other six settings
+stayed unchanged at those points, including Menu B at 50.0 °C. No command
+remained pending. This check covers the step size at the tested values.
+The D01 and D03 input limits remain provisional.
 
 Starting with 0.17.2rc1, D01 uses the provisional-v2 source for tenths. Legacy H3
 intents retain their whole-degree validation. Once either the starting or
