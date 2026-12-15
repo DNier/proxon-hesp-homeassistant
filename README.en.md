@@ -81,24 +81,23 @@ For the HESP profile:
 
 The standard T300 profile creates **18 entities**. Nine are enabled by default.
 Eight diagnostics and the heating end estimate are disabled by default.
-From 0.17.2b9 the read-only reference
-profile also shows the electric heater setpoint (D01), display standby delay
-(D03), Legionella setting (D04) and PV priority (D05) from existing reads.
+The read-only reference profile also shows the heater setpoint (D01), display
+standby delay (D03), Legionella setting (D04) and PV priority (D05).
 [Register details (German)](docs/T300_REGISTER_MATRIX.md).
-Since 0.17.2b3, the standard profile's explicit, disabled-by-default
-D04 option adds a switch for the configured Legionella function. In **0.17.2b11**, the reference profiles for D04,
-the Menu B tank temperature target and a bounded minute experiment all
-keep the same seven regular reads. The update preserves the selected profile.
-The read-only profile can compare the device calendar with Home Assistant on
-request. From **0.17.2b16**, the optional combined profile shares one
-connection for operation enable, BOOST, PV priority, Legionella mode, tank and
-heater targets and display standby. Reads recover automatically after a timeout
-or disconnection. Writes are never replayed. Starting with **0.17.2rc1**,
-Menu B and D01 each support 0.1 °C steps. Once the journal records a
-fractional D01 starting or target value, b16 can no longer load the T300
-entry. Keep the journal and use a version that supports tenths.
-The control profiles remain experimental. The minute action
-targets H201 only. Full calendar adjustment is still unverified.
+
+**T300 controls.** Version 0.17.2 makes the optional
+[combined profile](docs/T300.md#gemeinsames-bedienprofil) stable for software
+0038. Four switches control operation, BOOST, Legionella mode and PV priority.
+Three number fields set the water target (Menu B), heater target (D01) and
+display standby delay (D03). Both targets support 0.1 °C steps. Reads recover
+automatically after a timeout or disconnection. Writes are never replayed.
+
+Updates preserve the selected profile. The card also works in the read-only
+profile, which can compare the device calendar with HA. The separate minute
+experiment targets H201 only. Combined controls do not set the clock or date.
+Once the journal records a fractional D01 starting or target value, b16
+can no longer load the T300 entry. Keep the journal and use a version
+that supports tenths.
 See [control and acceptance limits](docs/T300_WRITE_ACCEPTANCE.md). Setup
 validates the chosen profile at the supplied endpoint; it does not search the
 network. Software `0038` and the unit ID are compatibility information, not a
@@ -163,7 +162,7 @@ the old dashboard resource and refresh the dashboard.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/proxon-t300-card.png">
-  <img src="docs/images/proxon-t300-card-light.png" width="592" alt="T300 with water target, middle and bottom temperatures, D01 heater target, Legionella and Boost settings">
+  <img src="docs/images/proxon-t300-card-light.png" width="592" alt="T300 with estimated heating end at 18:25, tank temperatures, setpoints and switch states">
 </picture>
 
 *Simulated readings in the German interface. The tank target in the centre

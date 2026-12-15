@@ -65,30 +65,24 @@ Für das HESP-Profil:
 
 Das T300-Standardprofil umfasst **18 Entitäten**. Neun sind aktiviert.
 Acht Diagnosen und die [Warmwasserprognose](docs/T300_FORECAST.md) sind
-standardmäßig deaktiviert. Das rein lesende Referenzprofil
-ergänzt ab 0.17.2b9 die Heizstab-Solltemperatur (D01), die Zeit bis zum
-Display-Standby (D03) und die Einstellungen für Legionellenfunktion (D04)
-und PV-Vorrang (D05) aus den vorhandenen Abfragen.
-[Alle 22 Register und ihre Bedeutung](docs/T300_REGISTER_MATRIX.md).
-Die Einrichtung prüft das ausgewählte Profil am angegebenen Gateway.
-Seit 0.17.2b3 ergänzt im Standardprofil eine ausdrückliche,
-standardmäßig ausgeschaltete D04-Option einen Schalter für die gespeicherte
-Legionellenfunktion. Ab **0.17.2b11** behalten auch die getrennten Varianten für
-D04, den Warmwasser-Sollwert aus Menü B und die Minutenprüfung der Geräteuhr
-die sieben regulären Leseblöcke bei. Der bisherige Eintrag bleibt beim Update
-in seinem gewählten Profil. Im reinen Leseprofil lassen sich Datum und Uhrzeit
-auf Anforderung mit Home Assistant vergleichen. Die Uhr wird dabei nicht gestellt.
-Ab **0.17.2b16** gibt es außerdem das optionale
-[gemeinsame Bedienprofil](docs/T300.md#gemeinsames-bedienprofil) für
-Betriebsfreigabe, BOOST, PV-Vorrang, Legionellenfunktion, beide Solltemperaturen
-und Display-Standby. Bei Verbindungsproblemen setzt es das Lesen automatisch
-fort. Schreibbefehle werden nie wiederholt. Ab **0.17.2rc1** lassen sich
-der Warmwasser-Sollwert (Menü B) und der Heizstab-Sollwert (D01) getrennt
-in Schritten von 0,1 °C ändern. Beachte vor der ersten Änderung die
-[Hinweise zum Versionswechsel](docs/GETTING_STARTED.md#updates-und-bestehende-installationen).
-Die Bedienvarianten sind experimentell. Der Test der Minutenänderung
-betrifft nur H201. Die vollständige Kalenderbedienung bleibt offen.
-[Technische Abnahmegrenzen (Englisch)](docs/T300_WRITE_ACCEPTANCE.md).
+standardmäßig deaktiviert. Das reine Referenz-Leseprofil zeigt zusätzlich
+Heizstab-Solltemperatur (D01), Display-Standby (D03), Legionellenfunktion (D04)
+und PV-Vorrang (D05). [Alle 22 Register und ihre Bedeutung](docs/T300_REGISTER_MATRIX.md).
+
+**T300 bedienen.** Mit 0.17.2 ist das optionale
+[gemeinsame Bedienprofil](docs/T300.md#gemeinsames-bedienprofil) für Software
+0038 stabil. Es umfasst vier Schalter für Betriebsfreigabe, BOOST,
+Legionellenfunktion und PV-Vorrang sowie drei Zahlenfelder für Warmwasser
+(Menü B), Heizstab (D01) und Display-Standby (D03). Beide Solltemperaturen
+lassen sich getrennt in Schritten von 0,1 °C ändern. Bei Verbindungsproblemen
+setzt HA die Leseversuche automatisch fort. Es wiederholt keine Schreibbefehle.
+
+Beim Update bleibt dein Profil ausgewählt. Die Karte funktioniert auch im
+reinen Leseprofil. Dort kannst du Datum und Uhrzeit mit HA vergleichen.
+Die separate Minutenprüfung betrifft nur H201. Das gemeinsame Profil
+verstellt weder Uhrzeit noch Datum.
+[Hinweise zum Versionswechsel](docs/GETTING_STARTED.md#updates-und-bestehende-installationen) ·
+[Technische Abnahmegrenzen (Englisch)](docs/T300_WRITE_ACCEPTANCE.md) ·
 [Umfang und Einrichtung](docs/T300.md)
 
 ## Installation und Updates
@@ -161,7 +155,7 @@ prüfen, ob noch weitere Karten die alte Ressource benötigen.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/proxon-t300-card.png">
-  <img src="docs/images/proxon-t300-card-light.png" width="592" alt="T300 mit Warmwasser-Sollwert, Temperaturen in der Mitte und unten, Heizstab-Sollwert D01 und den Einstellungen für Legionellenschutz und Boost">
+  <img src="docs/images/proxon-t300-card-light.png" width="592" alt="T300 mit geschätztem Heizende um 18:25 Uhr, zwei Speichertemperaturen, Sollwerten und Schaltzuständen">
 </picture>
 
 *Beispiel mit simulierten Werten. Der Sollwert im Speicher gehört zu Menü B.
