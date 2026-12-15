@@ -86,7 +86,7 @@ complete successful poll. [I]
 | --- | --- | --- | --- | --- | --- |
 | T20, Behälter unten | `tank_bottom` / on | 04 / 13 | `(w - 1000) / 10` °C | `current17` [I] [Z] [S] | Compare specifically with the lower tank sensor, including display precision. |
 | T21, Behälter Mitte | `tank_middle` / on | 04 / 14 | `(w - 1000) / 10` °C | `current17` [I] [Z] [S] | Compare with the middle sensor; identify main-screen source separately. |
-| B, Temperatur | `target_temperature` / on | 03 / 0 | `w / 10` °C, configured target | `current17` [I] [ZR] [S] | Compare menu B; normal, PV and BOOST targets may differ. |
+| B, Temperatur | `target_temperature` / on | 03 / 0 | `w / 10` °C, configured target | `current17` [I] [ZR] [S] | Menu B confirmed 50.0 → 50.1 → 50.0 °C. PV and BOOST targets may differ. |
 | T5, Vorverdampfer | `temp_before_evaporator` / diag/off | 04 / 11 | `(w - 1000) / 10` °C | `current17` [I] [Z] [S] | Same-device system-information comparison. |
 | T6, Verdampfer | `temp_evaporator` / diag/off | 04 / 12 | `(w - 1000) / 10` °C | `current17` [I] [Z] [S] | Same-device system-information comparison. |
 | T13, Kompressor | `temp_compressor` / diag/off | 04 / 15 | `(w - 1000) / 10` °C | `current17` [I] [Z] [S] | Compare sensor label; temperature is not compressor runtime or power. |
@@ -98,8 +98,8 @@ complete successful poll. [I]
 | R4, E-Heizstab | `heat_rod_relay` / on | 04 / 26 | Reported relay, `0/1` | `current17` [I] [Z] [S] | Compare system information; distinguish from configured BOOST. |
 | R5, Ventilator | `fan_relay` / on | 04 / 27 | Reported relay, `0/1` | `current17` [I] [Z] [S] | Compare reported states; this is not a measured fan speed. |
 | R6, Abtau | `defrost_relay` / on | 04 / 28 | Reported relay, `0/1` | `current17` [I] [Z] [S] | Compare a naturally observed state transition; keep separate from S6. |
-| A, T300 An/Aus | `operation_enabled` / on | 03 / 2 | Stored operating permission, `0/1` | `current17` [I] [Z] [S] | Compare menu A; permission does not prove a running load. |
-| C, Heizstab / BOOST | `boost_configured` / on | 03 / 1 | Stored BOOST selection, `0/1` | `current17` [I] [Z] [S] | Compare menu C/icon separately from R4 actual reported output. |
+| A, T300 An/Aus | `operation_enabled` / on | 03 / 2 | Stored operating permission, `0/1` | `current17` [I] [Z] [S] | Menu A confirmed On → Off → On. Permission alone does not establish a running load. |
+| C, Heizstab / BOOST | `boost_configured` / on | 03 / 1 | Stored BOOST selection, `0/1` | `current17` [I] [Z] [S] | Menu C confirmed Off → On → Off. R4 reports the relay separately. |
 | F17, Modbus-Schreibfreigabe | `modbus_write_enabled` / diag/off | 03 / 39 | Reported write-permission setting, `0/1` | `current17` [I] [Z] | Compare installer setting without changing it. This integration does not write it. |
 
 The temperature formula is the current profile's decoding rule. The ESPHome
@@ -143,19 +143,20 @@ this does not establish direct addresses or word order for S2–S6. [O]
 
 ## D settings and PV configuration
 
-This table describes reads. The [D04 control](T300_WRITE_ACCEPTANCE.md)
-requires a separate setup. The configured D04 flag is
+This table describes reads. The [combined profile](T300_WRITE_ACCEPTANCE.md#combined-controls-since-0172b16)
+includes D04. The standard and dedicated D04 profiles require an explicit
+option to enable that switch. The configured D04 flag is
 distinct from an active cycle, successful completion or any hygiene conclusion.
 PV permissions, voltage thresholds and reported relay outputs are separate
 quantities. [Z] [S] [M]
 
 | Menu label | FC / address | Candidate interpretation / unit | Status / source | Required next evidence |
 | --- | --- | --- | --- | --- |
-| D01, Temperatur E-Heizstab | 03 / 3 | `w / 10` °C, heater target | `reference` [Z] [S] | Raw 430 matched 43.0 °C. Step and writable bounds remain unknown. |
+| D01, Temperatur E-Heizstab | 03 / 3 | `w / 10` °C, heater target | `reference` [Z] [S] | Raw 430 and 440 matched 43.0 and 44.0 °C. The panel supports 0.1 °C steps. Bounds and fractional writes on hardware remain unverified. |
 | D02, Sprache | 03 / 6 | Enumerated language; 0/1 candidates | `foreign` [Z] [SR] | Compare the selected language; reject unknown codes. |
-| D03, Display Standby | 03 / 9 | Configured minutes | `reference` [Z] [ZR] [S] [M] | Panel showed 10 min at raw 10, resolving the seconds/minutes conflict for this device. |
+| D03, Display Standby | 03 / 9 | Configured minutes | `reference` [Z] [ZR] [S] [M] | Panel confirmed 10 → 11 → 10 minutes at raw 10 → 11 → 10. Bounds remain provisional. |
 | D04, Legionellenfunktion | 03 / 25 | Configured flag, `0/1` | `reference` [Z] [S] | Both selections matched the display. Cycle timing and outcome remain separate questions. |
-| D05, PV-Vorrang | 03 / 10 | Configured PV priority, `0/1` | `reference` [Z] [S] | Raw 0 matched Off. On is source-based only. This flag cannot establish actual PV availability or active outputs. |
+| D05, PV-Vorrang | 03 / 10 | Configured PV priority, `0/1` | `reference` [Z] [S] | Raw 0 → 1 → 0 matched Off → On → Off. The response to an external PV signal remains unverified. |
 | D06, Zeit/Datum | 03 / 200–206, individually | Candidate clock fields below | `foreign` [Z] | Compare every field and the format; no clock writes or DST mapping follow from this source. |
 | D07, E-Heiz AN Frischluft-Grenze | 03 / 11 | Conflicting candidates: `w - 100` °C versus `(w - 100) / 10` °C | `conflict` [Z] [ZR] [SR] [M] | Compare the raw word with the exact displayed signed threshold and unit. |
 | D08, E-Heiz Keine Wärmepumpe | 03 / 12 | Configured heater-only selection, candidate `0/1` | `foreign` [Z] [SR] [M] | Compare D08; configured permission is not a relay-output measurement. |
@@ -289,7 +290,7 @@ invalid/unavailable cases, the selected interpretation and counterexamples.
 Configured targets and flags are not physical output measurements. The existing
 read-only release and its entity identities remain the baseline. [I]
 
-## Offline analysis and opt-in D04 preparation
+## Offline analysis and control profiles
 
 The independent [offline journal analyzer](T300_ANALYSIS.md) reports source
 integrity, decoded core polls, gaps and bounded compressor-relay cycles. It does
@@ -301,8 +302,8 @@ intents require an explicitly sourced write range; the read plausibility range
 is not authorization. Calendar proposals preserve register 206 and describe an
 unordered target only. They authorize neither FC16 nor a sequence of FC06 writes.
 
-`t300_commands.py` is an offline transaction component, not a production platform
-or a native-HA transport adapter. It requires a verified single-frame port,
+`t300_commands.py` coordinates requests from the enabled controls. It
+requires a verified single-frame port,
 explicit capability policy and the existing owner's operation lock. It freshly
 checks software, write permission and the current value before one writer call.
 Errors and mismatches inhibit further writes until explicit read-only
@@ -316,7 +317,7 @@ timeout without a replay. API-level acquisition receipts therefore bound a
 backend operation, including pacing and possible internal retries; they cannot
 establish a count of physical transmissions.
 
-The prepared `t300_strict_port.py` uses the public `tmodbus` factory with Busy
+The adapter in `t300_strict_port.py` uses the public `tmodbus` factory with Busy
 and failure retries disabled and a one-attempt response strategy. Synthetic
 loopback checks also cover lost ACKs, cancellation and malformed responses. It
 requires an exclusive owner handover. The 0.17.2b3 D04 opt-in candidate
@@ -325,11 +326,12 @@ that entry's native owner. The earlier isolated dependency-patch
 experiment has been retained privately as historical evidence; no dependency
 patch or production override is shipped by this preparation.
 
-Native D04 controls, the entry/endpoint-bound guard, persistent creation marker
-and explicit setup option form the 0.17.2b3 D04 acceptance candidate. The clock
-write procedure and device/display acceptance remain outstanding; 0.17.2b2
-retains its read-only setup. See the concrete
-[acceptance preparation](T300_WRITE_ACCEPTANCE.md).
+Version 0.17.2b2 retained read-only setup. Version 0.17.2b3 introduced the
+optional D04 control with a persistent marker and an entry/endpoint-bound
+guard. Device and display checks now cover D04 in the standard and combined
+profiles. The [acceptance record](T300_WRITE_ACCEPTANCE.md) distinguishes
+the seven settings from the separate minute experiment. Full calendar
+control remains open.
 
 [I]: https://github.com/DNier/proxon-hesp-homeassistant/blob/6cc17760fdf3e041977466f85a8fc33b621c2feb/custom_components/proxon_hesp/t300.py#L21-L71
 [Z]: https://github.com/zathras777/t300/blob/d24b5c1aa241a7b3d5f0acadceb9023ab4309aa8/t300.py#L10-L157

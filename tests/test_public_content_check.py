@@ -237,9 +237,17 @@ def test_release_words_and_reviewed_protocol_vectors_still_pass(repositories):
     assert "unreviewed brand image" in result.stderr
 
 
-def test_only_the_reviewed_dashboard_preview_can_be_published(repositories):
+@pytest.mark.parametrize(
+    "image_path",
+    [
+        "docs/images/proxon-airflow-card.png",
+        "docs/images/proxon-airflow-card-light.png",
+        "docs/images/proxon-t300-card.png",
+        "docs/images/proxon-t300-card-light.png",
+    ],
+)
+def test_only_the_reviewed_dashboard_preview_can_be_published(repositories, image_path):
     source, _, _ = repositories
-    image_path = "docs/images/proxon-airflow-card.png"
     target = source / image_path
     target.parent.mkdir(parents=True)
     shutil.copyfile(ROOT / image_path, target)
