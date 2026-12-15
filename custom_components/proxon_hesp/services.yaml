@@ -111,8 +111,22 @@ reconcile_t300_command:
       required: true
       selector:
         text:
+    expected_legionella:
+      selector:
+        select:
+          translation_key: t300_d04_display
+          options:
+            - "off"
+            - "on"
+    expected_temperature:
+      selector:
+        number:
+          min: 5
+          max: 80
+          step: 0.1
+          unit_of_measurement: °C
+          mode: box
     expected_raw:
-      required: true
       selector:
         number:
           min: 0

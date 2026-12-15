@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+import voluptuous as vol
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.exceptions import ServiceValidationError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -22,7 +23,10 @@ from custom_components.proxon_hesp.t300_connection import (
     async_update_t300_entry,
     command_guard_binding,
 )
-from custom_components.proxon_hesp.t300_services import async_register_t300_services
+from custom_components.proxon_hesp.t300_services import (
+    REGISTER_SCHEMA,
+    async_register_t300_services,
+)
 from custom_components.proxon_hesp.t300_write_guard import T300WriteGuard
 from custom_components.proxon_hesp.t300_write_plan import WriteRange, propose_d04
 from tests.test_t300 import WORDS
@@ -387,6 +391,99 @@ async def test_acquisition_blocks_device_writes_without_altering_existing_owner(
     assert port.calls == before
     assert port.writes == 0
     assert coordinator.acquisition.recording
+
+
+@pytest.mark.parametrize(
+    ("fields", "raw"),
+    [
+        ({"expected_temperature": 5}, 50),
+        ({"expected_temperature": 50.1}, 501),
+        ({"expected_temperature": 80}, 800),
+        ({"expected_legionella": "off"}, 0),
+        ({"expected_legionella": "on"}, 1),
+        ({"expected_raw": 501}, 501),
+    ],
+)
+def test_reconciliation_schema_normalizes_display_units_only_once(fields, raw):
+    base = {"config_entry_id": "test", "operation_id": "a" * 32}
+    payload = REGISTER_SCHEMA({**base, **fields})
+    assert payload == {**base, "expected_raw": raw}
+    assert REGISTER_SCHEMA(payload) == payload
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {},
+        {"expected_legionella": False},
+        {"expected_legionella": "auto"},
+        {"expected_temperature": True},
+        {"expected_temperature": 50.01},
+        {"expected_temperature": float("nan")},
+        {"expected_temperature": 4.9},
+        {"expected_temperature": 80.1},
+        {"expected_temperature": 50.1, "expected_legionella": "off"},
+        {"expected_raw": 0, "expected_legionella": "off"},
+    ],
+)
+async def test_display_reconciliation_rejects_bad_inputs_without_io(prepared, fields):
+    entry, coordinator, port, _guard = prepared
+    async_register_t300_services(coordinator.hass)
+    before = list(port.calls)
+    with pytest.raises(vol.Invalid):
+        await coordinator.hass.services.async_call(
+            "proxon_hesp",
+            "reconcile_t300_command",
+            {"config_entry_id": entry.entry_id, "operation_id": "a" * 32, **fields},
+            blocking=True,
+            return_response=True,
+        )
+    assert port.calls == before
+
+
+@pytest.mark.parametrize("expected", [0, "off"])
+async def test_reconciliation_can_confirm_unchanged_d04_after_lost_reply(
+    prepared, expected
+):
+    entry, coordinator, port, guard = prepared
+    port.mode = "lost_ack"
+    with pytest.raises(CommandUnconfirmed):
+        await coordinator.async_set_legionella(True)
+    token = guard.pending["operation_id"]
+    port.mode = "normal"
+    port.words[3, 25] = 0
+    async_register_t300_services(coordinator.hass)
+    before = list(port.calls)
+    payload = {"config_entry_id": entry.entry_id, "operation_id": token}
+    for fields in ({"expected_temperature": 50.0}, {"expected_raw": 500}):
+        with pytest.raises(ServiceValidationError):
+            await coordinator.hass.services.async_call(
+                "proxon_hesp",
+                "reconcile_t300_command",
+                {**payload, **fields},
+                blocking=True,
+                return_response=True,
+            )
+        assert port.calls == before
+        assert guard.pending["operation_id"] == token
+    payload["expected_raw" if expected == 0 else "expected_legionella"] = expected
+    result = await coordinator.hass.services.async_call(
+        "proxon_hesp",
+        "reconcile_t300_command",
+        payload,
+        blocking=True,
+        return_response=True,
+    )
+    assert result["display"] == {
+        "menu": "D04",
+        "unit": None,
+        "before": "off",
+        "requested": "on",
+        "observed": "off",
+    }
+    assert not result["acknowledged"] and not result["write_attempted"]
+    assert port.calls[len(before) :] == [(4, 81), (3, 25)]
+    assert guard.pending is None and port.writes == 1
 
 
 async def test_reconciliation_service_is_token_bound_and_sends_only_reads(prepared):

@@ -79,9 +79,13 @@ After restart, a pending intent establishes uncertainty about whether a write
 was attempted; it is not proof that a frame was transmitted.
 
 The response-only `reconcile_t300_command` action names the pending operation
-ID and expected current raw value. It rereads through the same bound owner and
-saves its result; it sends
-neither a retry nor a rollback. A changed endpoint or unit cannot reconcile a
+ID and takes exactly one current observation. Use `expected_legionella` for
+D04 (`"on"` or `"off"`), `expected_temperature` for Menu B in °C, or the
+existing `expected_raw` field. The action checks the observation against the
+pending capability before sending any device request. It rereads through the
+same bound owner and saves its result. The response retains the raw fields
+and reports the previous, requested and observed settings in `display`.
+The action never retries or rolls back a write. A changed endpoint or unit cannot reconcile a
 previous device's pending intent. Setup retains a separate creation marker and
 a monotonic internal entry
 option, requiring the existing ledger on subsequent setups. Missing or corrupt

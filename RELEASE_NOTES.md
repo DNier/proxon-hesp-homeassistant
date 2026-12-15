@@ -3,6 +3,24 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.17.2b15 – Offene T300-Änderungen mit dem Display abgleichen
+
+- Für den Leseabgleich eines offenen Auftrags kannst du die D04-Einstellung
+  direkt als Ein oder Aus auswählen oder den Sollwert aus Menü B in °C
+  eingeben. Bestehende Automationen können weiterhin Rohwerte verwenden.
+- Die Antwort zeigt den früheren, angeforderten und aktuell beobachteten
+  Wert getrennt. Auch ein unveränderter Wert lässt sich so festhalten.
+  Ein fehlendes Echo bleibt unbestätigt.
+- HA weist unpassende Eingaben bereits vor der Geräteabfrage ab.
+  Im reinen Referenzprofil genügt weiterhin der nächste reguläre Lesezyklus.
+  Der Abgleich sendet keinen Schreibbefehl.
+- Ein offener Menü-B-Auftrag lässt sich auch nach einem Wechsel ins
+  D04- oder D06-Bedienprofil mit dem dort erlaubten Leseblock abgleichen.
+
+Die Leseintervalle, die automatische Wiederverbindung und die
+Schreibfreigaben bleiben unverändert. Nach dem Update über Marketplace
+Home Assistant neu starten.
+
 ## 0.17.2b14 – T300-Displayzeit und Relaisdiagnose
 
 - Für den begrenzten Minutenversuch und den Leseabgleich eines offenen

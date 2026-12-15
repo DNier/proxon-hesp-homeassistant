@@ -45,6 +45,7 @@ from .t300_commands import (
     pending_register,
     reconcile_clock_readback,
     reconcile_register_readback,
+    validate_register_expectation,
 )
 from .t300_minute_guard import GUARD_END_SECOND, GUARD_START_SECOND, minute_edge_delay
 from .t300_read_diagnostics import (
@@ -872,12 +873,7 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             if pending is None or pending["operation_id"] != operation_id:
                 raise CommandRejected("t300_reconciliation_operation_changed")
             previous = pending_register(pending)
-            if type(expected_raw) is not int or not (
-                expected_raw in (0, 1)
-                if previous.address == 25
-                else 50 <= expected_raw <= 800
-            ):
-                raise CommandRejected("invalid_expected_reconciliation_value")
+            validate_register_expectation(previous, expected_raw)
 
             # Condition.wait_for releases the operation lock for the poll. Never
             # start a refresh, consume the cached sample or wait through a failure.

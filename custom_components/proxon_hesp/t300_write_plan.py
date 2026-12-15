@@ -49,6 +49,14 @@ def _raw_temperature(value: Decimal) -> int:
     return coefficient * 10 ** (exponent + 1)
 
 
+def displayed_target_raw(value: Number) -> int:
+    """Encode the current Menu B display using read limits only."""
+    raw = _raw_temperature(_decimal(value))
+    if not 50 <= raw <= 800:
+        raise ValueError("invalid_temperature_readback")
+    return raw
+
+
 @dataclass(frozen=True, slots=True)
 class WriteRange:
     """Explicit, sourced write limits; there is no default from read limits."""
