@@ -475,3 +475,33 @@ async def test_no_capabilities_produces_no_entities_or_actions(hass, entry_runti
         await setup(hass, entry, added.extend)
     assert added == []
     assert coordinator.commands.port.write_register_once.call_count == 0
+
+
+@pytest.mark.parametrize(
+    ("capability", "key"),
+    [
+        ("legionella_config", "t300_register_pending"),
+        ("target_temperature", "t300_register_pending"),
+        ("clock_minute_qualification", "t300_clock_pending"),
+    ],
+)
+async def test_pending_intent_names_the_correct_read_only_check(
+    entry_runtime, capability, key
+):
+    entry, coordinator = entry_runtime
+    guard = coordinator.commands.write_guard
+    guard.pending = {
+        "intent": {"capability": capability},
+        "operation_id": "private operation ID",
+    }
+    for call in (
+        T300LegionellaSwitch(entry).async_turn_on(),
+        T300TargetTemperatureNumber(entry).async_set_native_value(50),
+    ):
+        with pytest.raises(ServiceValidationError) as error:
+            await call
+        assert error.value.translation_key == key
+        assert "private" not in str(error.value)
+    assert guard.pending is not None
+    coordinator.async_set_legionella.assert_not_called()
+    coordinator.async_set_target_temperature.assert_not_called()

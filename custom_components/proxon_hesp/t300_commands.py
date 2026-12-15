@@ -111,7 +111,7 @@ class CommandRejected(ValueError):
 
 
 @dataclass(frozen=True, slots=True)
-class _SetpointWindow:
+class _WriteWindow:
     """Local admission limits. They are not timing claims about the tank."""
 
     key: str
@@ -412,7 +412,7 @@ class T300Commands:
             intent = self._intent(intent)
             self._gate(intent, generation)
             window = (
-                _SetpointWindow(
+                _WriteWindow(
                     "d04" if intent.capability == "legionella_config" else "h0",
                     requested,
                     time.monotonic_ns(),
@@ -701,6 +701,7 @@ class T300Commands:
         except ValueError:
             raise CommandRejected("invalid_clock_minute_qualification") from None
         generation = self._generation
+        requested = time.monotonic_ns()
         deadline = time.monotonic() + MAX_SECONDS
         self._gate(CLOCK_MINUTE, generation)
         try:
@@ -710,14 +711,28 @@ class T300Commands:
         try:
             self._gate(CLOCK_MINUTE, generation)
 
+            # A fast second D06 block alone cannot establish that the earlier
+            # firmware and F17 observations still belong to a fresh preflight.
+            window = (
+                _WriteWindow("h201", requested, time.monotonic_ns())
+                if getattr(
+                    getattr(self.port, "config", None), "reference_control", None
+                )
+                == CLOCK_MINUTE
+                else None
+            )
+
             def check_before_read():
                 self._gate(CLOCK_MINUTE, generation)
                 self._check_clock_request()
+                if window:
+                    window.check()
 
             try:
                 check_before_read()
                 await before_deadline(self._preflight(check_before_read), deadline)
                 before = await self._clock_observation(deadline, generation)
+                check_before_read()
                 if before.words != intent.before_words:
                     raise CommandRejected("t300_clock_before_value_changed")
                 before.require_fresh()
@@ -725,8 +740,6 @@ class T300Commands:
                 raise
             except Exception:
                 raise CommandRejected("t300_clock_preflight_read_failed") from None
-            self._gate(CLOCK_MINUTE, generation)
-            self._check_clock_request()
             try:
                 operation_id = await self.write_guard.arm(intent.guard_intent())
             except asyncio.CancelledError:
@@ -737,6 +750,8 @@ class T300Commands:
             def recheck_clock() -> None:
                 self._gate(CLOCK_MINUTE, generation, own_operation_id=operation_id)
                 self._check_clock_request()
+                if window:
+                    window.check()
                 try:
                     before.require_fresh()
                     if time.monotonic() >= deadline:

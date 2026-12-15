@@ -98,3 +98,78 @@ async def test_reject_inconsistent_snapshot(reference):  # noqa: F811
     assert owner.read_diagnostics["reference"][KEY] is None
     del owner._reference_raw["4:60"]
     assert owner.read_diagnostics["reference"][KEY] is None
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "delta"),
+    [
+        ((1600, 100), (700, 100), -900),
+        ((7199, 0), (0, 1), 1),
+        ((0, 0), (0, 0), 0),
+        ((7200, 1), (10, 2), None),
+        ((100, 1), (0, 0xFFFF), None),
+    ],
+)
+async def test_gap_uses_adjacent_complete_blocks_only(
+    reference,  # noqa: F811
+    before,
+    after,
+    delta,
+):
+    _, owner, unit = reference
+    unit.words[4, 59], unit.words[4, 60] = before
+    await owner.async_refresh()
+    initial = owner.read_diagnostics["reference"]
+    assert initial["current_read_gap"] is initial["last_completed_read_gap"] is None
+    unit.fail_at, unit.reply = (4, 59), ModbusError("synthetic read failure")
+    await owner.async_refresh()
+    failed = owner.read_diagnostics["reference"]
+    assert failed[KEY] is None
+    gap = failed["current_read_gap"]
+    assert gap["before"]["words"] == list(before)
+    assert gap["before"]["poll_id"] == 1
+    assert (
+        gap["before"]["request_end_utc"]
+        == initial["last_complete_poll_reads"][-1]["request_end_utc"]
+    )
+    assert gap["first_failure"]["address"] == 59
+    assert gap["failed_cycles"] == 1
+    gap["before"]["words"].clear()
+    unit.fail_at = None
+    unit.words[4, 59], unit.words[4, 60] = after
+    await owner.async_refresh()
+    recovered = owner.read_diagnostics["reference"]
+    assert recovered["current_read_gap"] is None
+    result = recovered["last_completed_read_gap"]
+    assert result["before"]["words"] == list(before)
+    assert result["after"]["words"] == list(after)
+    assert result["after"]["poll_id"] == 3
+    assert result["counter_delta_seconds"] == delta
+    assert result["sample_interval_ns"] == (
+        result["after"]["request_end_monotonic_ns"]
+        - result["before"]["request_end_monotonic_ns"]
+    )
+    unit.words[4, 59], unit.words[4, 60] = 50, 2
+    await owner.async_refresh()
+    unit.fail_at = (3, 0)
+    await owner.async_refresh()
+    next_gap = owner.read_diagnostics["reference"]
+    assert next_gap["current_read_gap"]["before"]["words"] == [50, 2]
+    assert next_gap["last_completed_read_gap"] == result
+    assert unit.calls == [(4, 81, 1), *EXPECTED * 4, EXPECTED[0]]
+
+
+async def test_initial_failure_has_no_invented_counter(reference):  # noqa: F811
+    _, owner, unit = reference
+    unit.fail_at, unit.reply = (3, 0), ModbusError("synthetic read failure")
+    await owner.async_refresh()
+    unit.fail_at = None
+    await owner.async_refresh()
+    gap = owner.read_diagnostics["reference"]["last_completed_read_gap"]
+    assert (
+        gap["before"]
+        is gap["sample_interval_ns"]
+        is gap["counter_delta_seconds"]
+        is None
+    )
+    assert gap["after"]["poll_id"] == 2

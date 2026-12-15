@@ -30,7 +30,7 @@ from .const import (
     T300_READ_ESPHOME_REFERENCE,
 )
 from .t300_acquisition import INDEPENDENT_GROUPS, T300Acquisition
-from .t300_clock import decode_clock, describe_clock
+from .t300_clock import ClockDisplayError, decode_clock, describe_clock
 from .t300_clock_qualification import (
     ClockMinuteResult,
     before_deadline,
@@ -56,6 +56,7 @@ from .t300_read_diagnostics import (
 )
 from .t300_read_recovery import ReadRecovery
 from .t300_reference import (
+    CLOCK_SNAPSHOT,
     COUNTER_SNAPSHOT,
     REFERENCE_ESPHOME_VERSION,
     REFERENCE_RANGES,
@@ -65,7 +66,7 @@ from .t300_reference import (
     REFERENCE_TIMEOUT_SECONDS,
     read_strategy,
 )
-from .t300_write_plan import propose_d04, propose_target_temperature
+from .t300_write_plan import ClockProposal, propose_d04, propose_target_temperature
 
 if TYPE_CHECKING:
     from .t300_write_guard import T300WriteGuard
@@ -218,6 +219,9 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
         self._reference_consecutive_failed_cycles = 0
         self._reference_failed_cycles_total = 0
         self._reference_cycle_failures = []
+        self._reference_open_gap = None
+        self._reference_last_gap = None
+        self._last_manual_clock_reply = None
         self._reference_reopens = 0
         self._reference_slow = {"count": 0, "max_duration_ms": None, "recent": []}
         self._minute_edge_waits = 0
@@ -289,25 +293,57 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             or not self.last_update_success
             or self.last_poll.get("success") is not True
             or self.last_poll.get("poll_id") != self._poll_id
-            or len(self._reference_complete_reads) < len(REFERENCE_RANGES)
         ):
+            return None
+        sample = self._reference_counter_sample(self._poll_id)
+        return sample["seconds"] if sample else None
+
+    def _reference_counter_sample(self, poll_id: int) -> dict | None:
+        """Bind both words and host timestamps to one complete block response."""
+        if len(self._reference_complete_reads) < len(REFERENCE_RANGES):
             return None
         block = self._reference_complete_reads[-1]
         low = self._reference_raw.get("4:59")
         high = self._reference_raw.get("4:60")
         if (
-            block["poll_id"] != self._poll_id
+            block["poll_id"] != poll_id
             or (block["function"], block["address"], block["count"]) != (4, 59, 2)
             or block["error"] is not None
             or block["words"] != [low, high]
             or type(low) is not int
-            or not 0 <= low < 7200
             or type(high) is not int
-            or not 0 <= high <= 0xFFFF
-            or high in _INVALID_WORDS
         ):
             return None
-        return 7200 * high + low
+        valid = 0 <= low < 7200 and 0 <= high <= 0xFFFF and high not in _INVALID_WORDS
+        return {
+            "poll_id": poll_id,
+            "request_end_utc": block["request_end_utc"],
+            "request_end_monotonic_ns": block["request_end_monotonic_ns"],
+            "words": [low, high],
+            "seconds": 7200 * high + low if valid else None,
+        }
+
+    def _finish_reference_gap(self) -> None:
+        """Keep the first complete result after a gap, even if I59/I60 is invalid."""
+        gap = self._reference_open_gap
+        if gap is None:
+            return
+        before = gap["before"]
+        after = self._reference_counter_sample(self._poll_id)
+        elapsed = delta = None
+        if before and after:
+            elapsed = (
+                after["request_end_monotonic_ns"] - before["request_end_monotonic_ns"]
+            )
+            if before["seconds"] is not None and after["seconds"] is not None:
+                delta = after["seconds"] - before["seconds"]
+        self._reference_last_gap = {
+            **gap,
+            "after": after,
+            "sample_interval_ns": elapsed,
+            "counter_delta_seconds": delta,
+        }
+        self._reference_open_gap = None
 
     @property
     def read_diagnostics(self) -> dict:
@@ -369,6 +405,9 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                 ),
                 "last_complete_raw_words": dict(self._reference_raw),
                 "counter_59_60_seconds": self._reference_counter_seconds(),
+                "current_read_gap": copy.deepcopy(self._reference_open_gap),
+                "last_completed_read_gap": copy.deepcopy(self._reference_last_gap),
+                "last_manual_clock_reply": copy.deepcopy(self._last_manual_clock_reply),
                 "guard_history_present": guard is not None,
                 "guard_ready": guard.ready if guard is not None else None,
                 "pending": copy.deepcopy(guard.pending) if guard is not None else None,
@@ -657,11 +696,44 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                 raise ValueError("invalid_snapshot_interval")
             return words, start, end
 
-    async def async_read_clock(self) -> dict:
+    async def async_read_clock(self, *, preview: ClockProposal | None = None) -> dict:
         """One user-requested calendar snapshot on the existing reference link."""
+        # Keep the preview and observation in the same HA zone for this call.
+        zone = (
+            preview.timezone
+            if preview is not None
+            else ZoneInfo(self.hass.config.time_zone)
+        )
         words, start, end = await self._manual_snapshot(counters=False)
-        # HA can change its local zone without reloading the integration.
-        return describe_clock(words, ZoneInfo(self.hass.config.time_zone), start, end)
+        function, address, count = CLOCK_SNAPSHOT
+        source = {
+            "software": self._reference_software,
+            "function": function,
+            "address": address,
+            "count": count,
+        }
+        # Preserve evidence even when a complete reply cannot be interpreted.
+        # This is never a cached result for a subsequent action or a preflight.
+        reply = {
+            **source,
+            "words": list(words),
+            "observed_from_utc": start.isoformat(),
+            "observed_until_utc": end.isoformat(),
+            "assumed_timezone": zone.key,
+        }
+        try:
+            result = describe_clock(
+                words,
+                zone,
+                start,
+                end,
+                preview_minute=preview.target_minute if preview else None,
+            )
+        except ClockDisplayError as exc:
+            self._last_manual_clock_reply = {**reply, "decode_error": exc.reason}
+            raise
+        self._last_manual_clock_reply = {**reply, "decode_error": None}
+        return {**source, **result}
 
     async def async_read_counter_words(self) -> dict:
         """Return raw evidence only. No units, inferred labels or sensor updates."""
@@ -1237,6 +1309,17 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                 **self._reference_failure_context(),
             },
         ][-8:]
+        if self._reference_open_gap is None:
+            previous = self._last_successful_poll
+            self._reference_open_gap = {
+                "before": self._reference_counter_sample(previous["poll_id"])
+                if previous
+                else None,
+                "first_failure": self._reference_cycle_failures[-1],
+            }
+        self._reference_open_gap["failed_cycles"] = (
+            self._reference_consecutive_failed_cycles
+        )
         # Classify only the directly reported failure, never an exception
         # retained as context by a different, non-transient error.
         code = getattr(error, "error_code", None)
@@ -1360,7 +1443,19 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
         return values
 
     async def _async_update_data(self) -> dict:
-        # Also reserved for the complete future pre-read/write/readback operation.
+        try:
+            return await self._refresh_tank()
+        except _ReadingNotAllowed as err:
+            # A reload can retire the owner while a refresh waits for the
+            # operation lock or the minute boundary. Let HA mark that refresh
+            # as cancelled, not as a device error or a successful stale read.
+            # Do this outside the transport cancellation/cleanup path below.
+            if self.closing and not self.reference_stopped:
+                raise asyncio.CancelledError("entry_unloading") from err
+            raise
+
+    async def _refresh_tank(self) -> dict:
+        """Serialize a poll with manual snapshots, commands and unload."""
         async with self.operation_lock:
             self._ensure_reading_allowed()
             if self.reference_retry_pending:
@@ -1389,6 +1484,7 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                 if self.uses_reference_blocks:
                     if self.reference_retry_pending:
                         self._read_recovery.connected()
+                    self._finish_reference_gap()
                     self._reference_consecutive_failed_cycles = 0
                     self._read_failure_logged = False
                 return values

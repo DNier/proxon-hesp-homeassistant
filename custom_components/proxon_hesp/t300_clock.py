@@ -119,6 +119,23 @@ def decode_clock(
     )
 
 
+def _differences(device: datetime, other: datetime, source: str) -> dict:
+    """Compare local display fields. The order never implies a write sequence."""
+    fields = {
+        "hour": (device.hour, other.hour),
+        "minute": (device.minute, other.minute),
+        "iso_weekday": (device.isoweekday(), other.isoweekday()),
+        "day": (device.day, other.day),
+        "month": (device.month, other.month),
+        "year": (device.year, other.year),
+    }
+    return {
+        name: {"device": value, source: reference}
+        for name, (value, reference) in fields.items()
+        if value != reference
+    }
+
+
 def _compare_display(clock: T300Clock, start_utc: datetime) -> dict:
     """Compare displayed fields only when the entire call fits one HA minute."""
     host = clock.observed_at_local.replace(second=0, microsecond=0)
@@ -126,19 +143,7 @@ def _compare_display(clock: T300Clock, start_utc: datetime) -> dict:
         return {"status": "ha_minute_changed", "differences": None}
 
     device = clock.device_minute
-    fields = {
-        "hour": (device.hour, host.hour),
-        "minute": (device.minute, host.minute),
-        "iso_weekday": (device.isoweekday(), host.isoweekday()),
-        "day": (device.day, host.day),
-        "month": (device.month, host.month),
-        "year": (device.year, host.year),
-    }
-    differences = {
-        name: {"device": value, "ha": reference}
-        for name, (value, reference) in fields.items()
-        if value != reference
-    }
+    differences = _differences(device, host, "ha")
     if not differences:
         return {"status": "same_minute", "differences": {}}
     behind = device.astimezone(UTC) < host.astimezone(UTC)
@@ -149,7 +154,12 @@ def _compare_display(clock: T300Clock, start_utc: datetime) -> dict:
 
 
 def describe_clock(
-    words: list[int], timezone: ZoneInfo, start: datetime, end: datetime
+    words: list[int],
+    timezone: ZoneInfo,
+    start: datetime,
+    end: datetime,
+    *,
+    preview_minute: datetime | None = None,
 ) -> dict:
     """Describe one observation without assuming a device second or a write order."""
     clock = decode_clock(words, timezone=timezone, observed_at=end)
@@ -160,7 +170,7 @@ def describe_clock(
         raise ValueError("invalid_clock_interval")
     minute = clock.device_minute.astimezone(UTC)
     # The actual sample falls somewhere inside the host call. Round outwards.
-    return {
+    result = {
         "device_date": clock.device_minute.date().isoformat(),
         "device_time": clock.device_minute.strftime("%H:%M"),
         "iso_weekday": clock.device_minute.isoweekday(),
@@ -179,3 +189,10 @@ def describe_clock(
         + 60,
         "words": list(clock.raw_words),
     }
+    if preview_minute is not None:
+        result["target_preview"] = {
+            "local": preview_minute.isoformat(timespec="minutes"),
+            "iso_weekday": preview_minute.isoweekday(),
+            "differences": _differences(clock.device_minute, preview_minute, "target"),
+        }
+    return result

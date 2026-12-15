@@ -3,6 +3,31 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.17.2b13 – T300-Diagnose nach einer Leselücke
+
+- Die Diagnose der Referenzprofile hält den ersten Lesefehler und die
+  Zählerstände I59/I60 vor und nach einer Leselücke fest. Auch nach
+  längeren Ausfällen lässt sich damit der Verlauf im selben geladenen
+  Eintrag vergleichen. Die Ursache des zeitweisen Bedienausfalls der
+  T300 bleibt offen.
+- Bricht der alte Eintrag beim Neuladen eine Abfrage lokal ab, meldet
+  Home Assistant dafür keinen Gerätefehler mehr. Zeitüberschreitungen
+  und Verbindungsfehler bleiben sichtbar.
+- Beim manuellen Uhrvergleich bleiben die sieben Rohwörter der letzten
+  vollständigen Antwort auch bei widersprüchlichen Kalenderangaben in der
+  Diagnose erhalten. Beim Neuladen des Eintrags gehen diese Diagnosedaten
+  verloren.
+- In „T300 · Datum und Uhrzeit ablesen“ kannst du jetzt ein Datum und eine
+  Uhrzeit für die Vorschau wählen. HA vergleicht beides und den Wochentag
+  mit derselben Ablesung. Die Geräteuhr bleibt unverändert.
+- Bei offenen Änderungen nennt HA die passende Aktion zum Leseabgleich.
+  Im optionalen D06-Bedienprofil gilt die Frist von zwei Sekunden jetzt für
+  die gesamte Vorprüfung einschließlich der Schreibfreigabe F17.
+
+Der reguläre Abfrageplan, die Wiederverbindung und die Schreibfreigaben
+bleiben unverändert. Nach dem Update über Marketplace Home Assistant neu
+starten.
+
 ## 0.17.2b12 – T300-Wiederanlauf, Statuszeile und Uhrvergleich
 
 **Der zeitweise Bedienausfall der T300 bleibt offen.** Auch im reinen

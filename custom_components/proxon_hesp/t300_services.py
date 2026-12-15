@@ -1,6 +1,8 @@
 """Bounded acquisition and explicit read-only command reconciliation."""
 
 from dataclasses import asdict
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntryState
@@ -13,7 +15,44 @@ from modbus_connection import ModbusError
 from .const import CONF_PROFILE, DOMAIN, PROFILE_T300
 from .t300_acquisition import CANDIDATES
 from .t300_clock import ClockDisplayError
-from .t300_commands import CommandRejected, CommandUnconfirmed
+from .t300_commands import CLOCK_MINUTE, CommandRejected, CommandUnconfirmed
+from .t300_write_plan import propose_clock
+
+
+def control_error_key(coordinator, error=None) -> str:
+    """Describe pending work before any local rejection. Never echo backend text."""
+    guard = getattr(getattr(coordinator, "commands", None), "write_guard", None)
+    if guard is None:
+        guard = getattr(coordinator, "reference_guard", None)
+    pending = getattr(guard, "pending", None)
+    if pending is not None:
+        if pending["intent"]["capability"] == CLOCK_MINUTE:
+            return "t300_clock_pending"
+        return "t300_register_pending"
+    if isinstance(error, CommandUnconfirmed):
+        return "t300_control_outcome_unconfirmed"
+    if isinstance(error, CommandRejected):
+        match str(error):
+            case "t300_modbus_write_not_enabled":
+                return "t300_write_permission_missing"
+            case "t300_clock_before_value_changed" | "t300_before_value_changed":
+                return "t300_before_value_changed"
+            case "clock_minute_boundary":
+                return "t300_clock_minute_boundary"
+            case "invalid_clock_minute_qualification":
+                return "t300_clock_invalid_request"
+            case (
+                "t300_h0_preflight_expired"
+                | "t300_h0_request_expired"
+                | "t300_d04_preflight_expired"
+                | "t300_d04_request_expired"
+                | "t300_h201_preflight_expired"
+                | "t300_h201_request_expired"
+                | "clock_before_read_expired"
+                | "clock_qualification_expired"
+            ):
+                return "t300_preflight_expired"
+    return "t300_control_unavailable"
 
 
 def _integer(value):
@@ -165,8 +204,23 @@ def async_register_t300_services(hass: HomeAssistant) -> None:
 
     async def read_clock(call: ServiceCall) -> dict:
         coordinator = runtime(call)
+        preview = None
+        if (desired := call.data.get("preview_datetime")) is not None:
+            zone = ZoneInfo(hass.config.time_zone)
+            if desired.tzinfo is None:
+                desired = desired.replace(tzinfo=zone)
+            try:
+                # The read decoder accepts only 24h replies. Validate the
+                # requested local minute before asking the tank for anything.
+                preview = propose_clock(desired, timezone=zone, before_format=1)
+            except ValueError, OverflowError:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="t300_invalid_clock_preview",
+                    translation_placeholders={"zone": zone.key},
+                ) from None
         try:
-            return await coordinator.async_read_clock()
+            return await coordinator.async_read_clock(preview=preview)
         except UpdateFailed:
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="t300_clock_read_unavailable"
@@ -189,14 +243,15 @@ def async_register_t300_services(hass: HomeAssistant) -> None:
                 expected_words=call.data["expected_words"],
                 target_minute=call.data["target_minute"],
             )
-        except CommandRejected:
+        except CommandRejected as err:
             raise ServiceValidationError(
-                translation_domain=DOMAIN, translation_key="t300_control_unavailable"
+                translation_domain=DOMAIN,
+                translation_key=control_error_key(coordinator, err),
             ) from None
-        except CommandUnconfirmed:
+        except CommandUnconfirmed as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
-                translation_key="t300_control_outcome_unconfirmed",
+                translation_key=control_error_key(coordinator, err),
             ) from None
         except ValueError:
             raise ServiceValidationError(
@@ -251,7 +306,19 @@ def async_register_t300_services(hass: HomeAssistant) -> None:
         DOMAIN,
         "read_t300_clock",
         read_clock,
-        schema=vol.Schema(ENTRY_SCHEMA),
+        schema=vol.Schema(
+            {
+                **ENTRY_SCHEMA,
+                # cv.datetime alone interprets a bare date as midnight.
+                vol.Optional("preview_datetime"): vol.All(
+                    vol.Any(
+                        datetime,
+                        vol.All(str, vol.Match(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}")),
+                    ),
+                    cv.datetime,
+                ),
+            }
+        ),
         supports_response=SupportsResponse.ONLY,
     )
     hass.services.async_register(

@@ -9,7 +9,7 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.proxon_hesp import const as c
-from custom_components.proxon_hesp import t300
+from custom_components.proxon_hesp import t300, t300_commands
 from custom_components.proxon_hesp import t300_strict_port as strict
 from custom_components.proxon_hesp.t300_reference import REFERENCE_RANGES
 from tests.test_t300 import WORDS
@@ -341,9 +341,22 @@ async def test_manual_snapshot_never_enters_a_poll(hass, monkeypatch, calendar_e
         with pytest.raises(ServiceValidationError):
             await snapshot()
     assert calls == []
+    assert runtime.read_diagnostics["reference"]["last_manual_clock_reply"] is None
     result = await snapshot()
     assert calls == [(3, 200, 7)]
     assert result["words"] == clock
+    assert (result["function"], result["address"], result["count"]) == (3, 200, 7)
+    assert result["software"] == "0038"
+    reply = runtime.read_diagnostics["reference"]["last_manual_clock_reply"]
+    assert reply["decode_error"] is None
+    for key in reply.keys() - {"decode_error"}:
+        assert reply[key] == result[key]
+    result["words"].clear()
+    reply["words"].clear()
+    assert (
+        runtime.read_diagnostics["reference"]["last_manual_clock_reply"]["words"]
+        == clock
+    )
     assert (
         result["device_date"],
         result["device_time"],
@@ -416,6 +429,13 @@ async def test_manual_clock_explains_unusable_reply_without_retry(
     assert (error.value.translation_placeholders or {}) == fields
     assert calls == [(3, 200, 7)]
     assert entry.runtime_data.control_state["clock_words"] is None
+    reply = entry.runtime_data.read_diagnostics["reference"]["last_manual_clock_reply"]
+    if words is None:
+        assert reply is None
+    else:
+        assert reply["words"] == words
+        assert reply["decode_error"] == reason
+        assert reply["assumed_timezone"] == "Europe/Berlin"
 
 
 @pytest.mark.parametrize("strategy", [c.T300_READ_ESPHOME_REFERENCE])
@@ -476,10 +496,18 @@ async def test_only_clock_variant_can_change_h201(hass, calendar_entry, strategy
     with pytest.raises(strict.StrictPortError):
         await runtime.unit.write_register_once(25, 1)
     words[3, 39] = 0
-    with pytest.raises(ServiceValidationError):
+    with pytest.raises(ServiceValidationError) as error:
         await qualify()
+    assert error.value.translation_key == "t300_write_permission_missing"
     assert calls == preflight
     words[3, 39] = 1
+    calls.clear()
+    clock[1] += 1
+    with pytest.raises(ServiceValidationError) as error:
+        await qualify()
+    assert error.value.translation_key == "t300_before_value_changed"
+    assert calls == [*preflight, block, block]
+    clock[:] = expected
     mode[0] = "rollover"
     calls.clear()
     with pytest.raises(ServiceValidationError):
@@ -510,7 +538,7 @@ async def test_clock_link_loss_is_reconciled_without_second_write(
     runtime = entry.runtime_data
     mode[0] = "lost"
     calls.clear()
-    with pytest.raises(HomeAssistantError):
+    with pytest.raises(HomeAssistantError) as error:
         await hass.services.async_call(
             c.DOMAIN,
             "qualify_t300_clock_minute",
@@ -522,6 +550,7 @@ async def test_clock_link_loss_is_reconciled_without_second_write(
             blocking=True,
             return_response=True,
         )
+    assert error.value.translation_key == "t300_clock_pending"
     pending = runtime.commands.write_guard.pending
     assert pending and clock[1] == 15
     assert [call for call in calls if call[0] == 6] == [(6, 201, 15)]
@@ -655,7 +684,7 @@ async def test_minute_pause_at_final_dispatch_keeps_intent(
     monkeypatch.setattr(runtime.unit, "write_register_once", cross_boundary)
     calls.clear()
     mode[0] = "ok"
-    with pytest.raises(ServiceValidationError):
+    with pytest.raises(ServiceValidationError) as error:
         await hass.services.async_call(
             c.DOMAIN,
             "qualify_t300_clock_minute",
@@ -668,7 +697,142 @@ async def test_minute_pause_at_final_dispatch_keeps_intent(
             return_response=True,
         )
     assert calls == [(4, 81, 1), (3, 39, 1), (3, 200, 7), (3, 200, 7)]
+    assert error.value.translation_key == "t300_clock_pending"
     assert clock[1] == 13 and runtime.reference_guard.pending is not None
     calls.clear()
     await runtime.async_refresh()
     assert calls == list(REFERENCE_RANGES)
+
+
+@pytest.mark.parametrize("strategy", [c.T300_READ_ESPHOME_CLOCK])
+@pytest.mark.parametrize("during", ["first_block", "journal", "handoff"])
+async def test_stale_clock_preflight_cannot_send_even_with_fresh_second_block(
+    hass, calendar_entry, monkeypatch, during
+):
+    """F17 and firmware must stay current, including after saving the intent."""
+    import time
+    from types import SimpleNamespace
+
+    entry, calls, _, clock, mode = calendar_entry
+    runtime = entry.runtime_data
+    ns = 1_000_000_000
+    monkeypatch.setattr(
+        t300_commands,
+        "time",
+        SimpleNamespace(monotonic_ns=lambda: ns, monotonic=time.monotonic),
+    )
+    obj, name = {
+        "first_block": (runtime.unit, "read_clock_words"),
+        "journal": (runtime.reference_guard, "arm"),
+        "handoff": (runtime.unit, "write_register_once"),
+    }[during]
+    original = getattr(obj, name)
+
+    async def delayed(*args, **kwargs):
+        nonlocal ns
+        ns = 3_000_000_000
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(obj, name, delayed)
+    calls.clear()
+    mode[0] = "ok"
+    with pytest.raises(ServiceValidationError) as error:
+        await hass.services.async_call(
+            c.DOMAIN,
+            "qualify_t300_clock_minute",
+            {
+                "config_entry_id": entry.entry_id,
+                "expected_words": list(clock),
+                "target_minute": 15,
+            },
+            blocking=True,
+            return_response=True,
+        )
+    assert calls == [(4, 81, 1), (3, 39, 1), (3, 200, 7), (3, 200, 7)]
+    assert clock[1] == 13
+    if during == "first_block":
+        assert error.value.translation_key == "t300_preflight_expired"
+        assert runtime.reference_guard.pending is None
+    else:
+        assert error.value.translation_key == "t300_clock_pending"
+        assert runtime.reference_guard.pending is not None
+
+
+@pytest.mark.parametrize("strategy", c.T300_BLOCK_STRATEGIES)
+async def test_clock_preview_is_a_single_read_only_comparison(hass, calendar_entry):
+    entry, calls, _, clock, _ = calendar_entry
+    runtime = entry.runtime_data
+    before = clock.copy()
+    calls.clear()
+
+    async def read(**fields):
+        return await hass.services.async_call(
+            c.DOMAIN,
+            "read_t300_clock",
+            {"config_entry_id": entry.entry_id, **fields},
+            blocking=True,
+            return_response=True,
+        )
+
+    result = await read(preview_datetime="2028-02-29 16:15:59")
+    assert result["assumed_timezone"] == "Europe/Berlin"
+    assert result["display_comparison"] == {"status": "same_minute", "differences": {}}
+    assert result["target_preview"] == {
+        "local": "2028-02-29T16:15+01:00",
+        "iso_weekday": 2,
+        "differences": {
+            "minute": {"device": 13, "target": 15},
+            "iso_weekday": {"device": 5, "target": 2},
+            "day": {"device": 2, "target": 29},
+            "month": {"device": 1, "target": 2},
+            "year": {"device": 2026, "target": 2028},
+        },
+    }
+    assert calls == [(3, 200, 7)]
+    assert result["words"] == clock == before
+    reply = runtime.read_diagnostics["reference"]["last_manual_clock_reply"]
+    assert reply["words"] == before and "target_preview" not in reply
+    assert runtime.control_state["clock_words"] is None
+    assert "target_preview" not in await read()
+    await hass.config.async_set_time_zone("America/New_York")
+    result = await read(preview_datetime="2026-01-02T21:13:59Z")
+    assert result["target_preview"] == {
+        "local": "2026-01-02T16:13-05:00",
+        "iso_weekday": 5,
+        "differences": {},
+    }
+    assert result["assumed_timezone"] == "America/New_York"
+    assert calls == [(3, 200, 7)] * 3
+    calls.clear()
+    await runtime.async_refresh()
+    assert calls == list(REFERENCE_RANGES)
+
+
+@pytest.mark.parametrize("strategy", [c.T300_READ_ESPHOME_REFERENCE])
+async def test_invalid_preview_does_not_read_or_mask_a_bad_reply(hass, calendar_entry):
+    entry, calls, _, clock, _ = calendar_entry
+    calls.clear()
+
+    async def preview(target):
+        return await hass.services.async_call(
+            c.DOMAIN,
+            "read_t300_clock",
+            {"config_entry_id": entry.entry_id, "preview_datetime": target},
+            blocking=True,
+            return_response=True,
+        )
+
+    for target in ("2026-03-29 02:30", "2026-10-25 02:30", "1999-12-31 23:59"):
+        with pytest.raises(ServiceValidationError) as err:
+            await preview(target)
+        assert err.value.translation_key == "t300_invalid_clock_preview"
+        assert err.value.translation_placeholders == {"zone": "Europe/Berlin"}
+    for target in ("2026-01-01", "2026-02-29 12:00", False):
+        with pytest.raises(vol.Invalid):
+            await preview(target)
+    assert calls == []
+    clock[-1] = 0
+    with pytest.raises(HomeAssistantError) as err:
+        await preview("2026-01-01 15:14")
+    assert err.value.translation_key == "t300_ambiguous_12h_clock"
+    assert calls == [(3, 200, 7)]
