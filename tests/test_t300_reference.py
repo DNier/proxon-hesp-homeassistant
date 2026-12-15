@@ -228,6 +228,57 @@ async def test_invalid_reply_or_local_refusal_stops_without_another_attempt(
     assert owner.data is None
 
 
+async def test_relay_samples_share_one_reply_and_require_a_complete_poll(reference):
+    _, owner, unit = reference
+
+    def samples():
+        return owner.read_diagnostics["reference"]["relay_observations"]
+
+    assert samples() == []
+    for words in (
+        [2, 0, 0, 0, 0, 0],
+        [4, 1, 0, 0, 1, 1],
+        [4, 0, 0, 0, 0, 0],
+        [2, 0, 0, 0, 0, 0],
+        [0xFFFF, 0, 0, 0, 0, 0],
+        [2, 0, 0, 0, 0, 2],
+    ):
+        for address, word in enumerate(words, 23):
+            unit.words[4, address] = word
+        await owner.async_refresh()
+        assert owner.last_update_success
+        if owner.last_poll["poll_id"] == 2:
+            block = owner.read_diagnostics["reference"]["last_complete_poll_reads"][-3]
+
+    idle, rare = samples()
+    assert idle["samples"] == 3
+    assert idle["first"]["poll_id"] == 1
+    assert idle["first_different_i23"]["poll_id"] == 3
+    assert idle["first_different_i23"]["words"][0] == 4
+    assert idle["last"]["poll_id"] == 4
+    assert rare["samples"] == 1
+    assert rare["first_different_i23"] is None
+    assert (
+        rare["first"]
+        == rare["last"]
+        == {
+            "poll_id": 2,
+            "request_end_utc": block["request_end_utc"],
+            "words": [4, 1, 0, 0, 1, 1],
+        }
+    )
+    idle["first"]["words"][0] = 9
+    before = samples()
+    assert before[0]["first"]["words"][0] == 2
+    unit.words[4, 28] = 0
+    unit.fail_at = (4, 59)
+    unit.reply = ModbusError("incomplete poll")
+    await owner.async_refresh()
+    assert not owner.last_update_success
+    assert samples() == before
+    assert unit.calls == [(4, 81, 1), *(EXPECTED * 7)]
+
+
 async def test_failed_poll_retains_last_complete_data_and_raw_observation(reference):
     _, owner, unit = reference
     await owner.async_refresh()

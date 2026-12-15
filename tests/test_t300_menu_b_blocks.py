@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
@@ -14,12 +14,18 @@ from pytest_homeassistant_custom_component.common import (
 from custom_components.proxon_hesp import const as c
 from custom_components.proxon_hesp import t300
 from custom_components.proxon_hesp import t300_strict_port as strict
+from custom_components.proxon_hesp.diagnostics import async_get_config_entry_diagnostics
 from custom_components.proxon_hesp.t300_reference import REFERENCE_RANGES
 from tests.test_t300 import WORDS
 
 
-@pytest.mark.parametrize(("f17", "delayed"), [(0, False), (1, False), (1, True)])
-async def test_menu_b_on_block_plan(hass, monkeypatch, tmp_path, f17, delayed):
+@pytest.mark.parametrize(
+    ("f17", "delayed", "mismatch"),
+    [(0, False, False), (1, False, False), (1, True, False), (1, False, True)],
+)
+async def test_menu_b_on_block_plan(
+    hass, monkeypatch, tmp_path, f17, delayed, mismatch
+):
     hass.config.config_dir = str(tmp_path)
     monkeypatch.setattr(t300, "INTER_READ_DELAY", 0)
     words = {
@@ -60,7 +66,7 @@ async def test_menu_b_on_block_plan(hass, monkeypatch, tmp_path, f17, delayed):
         assert opened == [client] and f17 == 1
         assert addr == 0 and word == 501
         calls.append((6, addr, word))
-        words[3, addr] = word
+        words[3, addr] = 499 if mismatch else word
         return word
 
     for name, value in {
@@ -146,6 +152,29 @@ async def test_menu_b_on_block_plan(hass, monkeypatch, tmp_path, f17, delayed):
         with pytest.raises(strict.StrictPortError, match="reference_menu_b_only"):
             await unit.unit.write_register_once(0, 551, before_dispatch=lambda: None)
         assert not calls
+        if mismatch:
+            with pytest.raises(HomeAssistantError) as error:
+                await change(50.1)
+            assert error.value.translation_key == "t300_register_pending"
+            assert calls == [(4, 81, 1), (3, 39, 1), (3, 0, 1), (6, 0, 501), (3, 0, 1)]
+            assert hass.states.is_state(sensor, "unavailable")
+            assert hass.states.is_state(number, "unavailable")
+            diag = await async_get_config_entry_diagnostics(hass, entry)
+            assert diag["values"]["target_temperature"] is None
+            reference = diag["read_diagnostics"]["reference"]
+            assert reference["last_complete_raw_words"]["3:0"] == 500
+            assert hass.states.is_state(
+                entity("binary_sensor", "legionella_configured"), "off"
+            )
+            pending = unit.commands.write_guard.pending
+            assert pending is not None
+            calls.clear()
+            await unit.async_refresh()
+            assert calls == list(REFERENCE_RANGES)
+            assert float(hass.states.get(sensor).state) == 49.9
+            assert hass.states.is_state(number, "unavailable")
+            assert unit.commands.write_guard.pending == pending
+            return
         if f17:
             words[3, 0] = 551
             with pytest.raises(ServiceValidationError):

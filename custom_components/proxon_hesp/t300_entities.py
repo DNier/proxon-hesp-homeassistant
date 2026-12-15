@@ -189,7 +189,8 @@ class T300Entity(CoordinatorEntity[DataUpdateCoordinator[dict[str, Any]]]):
 
     @property
     def _value(self) -> Any:
-        return (self.coordinator.data or {}).get(self.entity_description.key)
+        values = getattr(self.coordinator, "reported_values", self.coordinator.data)
+        return (values or {}).get(self.entity_description.key)
 
     @property
     def available(self) -> bool:

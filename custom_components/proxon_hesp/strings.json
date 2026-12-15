@@ -689,19 +689,23 @@
       }
     },
     "qualify_t300_clock_minute": {
-      "name": "Qualify one T300 minute change",
-      "description": "Bounded qualification experiment: checks the explicit seven-word calendar baseline and attempts exactly one H201 write advancing the minute by two. Requires separate permission. Not a general clock/date setter; no retry or rollback. Uncertain outcomes durably inhibit every further write until explicit read-only reconciliation.",
+      "name": "Advance the T300 clock by 2 minutes once",
+      "description": "Requires separate permission. Enter the current T300 display and the target minute. Home Assistant checks the clock twice and attempts to change the minute once. There is no automatic retry or rollback. An uncertain result requires a read-only check before any further changes.",
       "fields": {
         "config_entry_id": {
           "name": "Integration entry"
         },
+        "expected_datetime": {
+          "name": "Current T300 date and time",
+          "description": "Enter the date and time shown in D06 in 24-hour format. Home Assistant derives the weekday and ignores seconds. Leave the raw values empty."
+        },
         "expected_words": {
-          "name": "Expected seven calendar words",
-          "description": "List in direct H200–206 order: hour, minute, ISO weekday, day, month, year offset from 2000, format. Qualification requires starting minute 10–50, an exact +2 target, and format 1."
+          "name": "Alternative input using seven raw values",
+          "description": "Copy the “words” list from a fresh T300 clock reading and leave the date and time field empty. Example [16, 13, 5, 2, 1, 26, 1]."
         },
         "target_minute": {
           "name": "Target minute",
-          "description": "Exactly two minutes after the supplied baseline; never calculated from the host clock."
+          "description": "Exactly two minutes after the displayed minute. For 16:13 enter 15. The starting minute must be between 10 and 50."
         }
       }
     },
@@ -712,9 +716,13 @@
         "config_entry_id": {
           "name": "Integration entry"
         },
+        "expected_datetime": {
+          "name": "Current T300 date and time",
+          "description": "Enter the date and time shown in D06 in 24-hour format. Home Assistant derives the weekday and ignores seconds. Leave the raw values empty."
+        },
         "expected_words": {
-          "name": "Expected seven calendar words",
-          "description": "Use the seven current values returned by Read date and time in order of hour, minute, ISO weekday, day, month, year offset from 2000 and display format. Any valid minute can be reconciled."
+          "name": "Alternative input using seven raw values",
+          "description": "Copy the “words” list from a fresh T300 clock reading and leave the date and time field empty. Example [16, 13, 5, 2, 1, 26, 1]."
         },
         "operation_id": {
           "name": "Operation ID",
@@ -818,7 +826,7 @@
       "message": "The reading was too close to a minute change. Home Assistant sent no change. Check the time again."
     },
     "t300_clock_invalid_request": {
-      "message": "The minute check requires seven valid calendar values in 24-hour format, a starting minute between 10 and 50 and a target exactly two minutes later."
+      "message": "Check the date and 24-hour time. The starting minute must be between 10 and 50 and the target exactly two minutes later."
     },
     "t300_preflight_expired": {
       "message": "The time window for this change expired. Home Assistant sent no change. Check the current value on the device."
@@ -843,6 +851,9 @@
     },
     "t300_invalid_clock_preview": {
       "message": "Choose a preview date from the year 2000 onwards and a unique time in {zone}. A clock change can skip or repeat a local time."
+    },
+    "t300_invalid_clock_display": {
+      "message": "Enter the current T300 display in 24-hour format with a year of 2000 or later. The local time must be unambiguous in {zone}."
     }
   },
   "selector": {
