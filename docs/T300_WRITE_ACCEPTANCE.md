@@ -17,7 +17,7 @@ other firmware unverified.
 
 The bounded minute experiment does not qualify complete date/time control.
 
-## Combined controls in 0.17.2b16
+## Combined controls since 0.17.2b16
 
 Selecting `esphome_reference_combined` explicitly enables four switches and
 three numbers. The [seven settings](T300.md#gemeinsames-bedienprofil) share
@@ -36,11 +36,33 @@ whole minutes. D04 and Menu B also accept their dedicated display fields.
 
 The [reference configuration](https://github.com/steuerlexi/proxon-t300-esphome/blob/074af63b6e975bf26c7a71a1c0127bb3b06e6e6d/proxon-t300.yaml#L421-L528)
 supplies candidate registers. D01 narrows the upstream 10–80 °C grid to
-20–70 °C for this beta. D03 uses the panel's minutes and upstream raw range.
-These two grids are provisional. Confirm them on the panel before acceptance.
-No combined-profile write has been qualified on hardware yet. The earlier D04
-observation applies to the standard profile only. Verify each agreed change
-against the display. Record the setting separately from the physical outcome.
+20–70 °C. D03 uses the panel's minutes and upstream raw range.
+Both sets of limits remain provisional.
+
+On software 0038 the b16 combined profile completed 14 supervised changes.
+Each FC06 echo, readback and display value matched the request. All seven
+settings returned to their initial values with no pending command.
+
+| Setting | Register | Initial → requested → restored |
+| --- | --- | --- |
+| A · Operating permission | H2 | On → Off → On |
+| B · Water target | H0 | 50.0 → 50.1 → 50.0 °C |
+| C · BOOST | H1 | Off → On → Off |
+| D01 · Heat rod target | H3 | 43.0 → 44.0 → 43.0 °C |
+| D03 · Display standby | H9 | 10 → 11 → 10 min |
+| D04 · Legionella function | H25 | Off → On → Off |
+| D05 · PV priority | H10 | Off → On → Off |
+
+The panel supports D01 in 0.1 °C steps. HA accepted only whole degrees in
+b16. A fractional D01 write still needs a device check. The controller
+remained reachable with A off. The D04 relay indication followed the
+selection at the sampled points. These checks do not establish BOOST heat
+output, a completed hygiene cycle or a response to an external PV signal.
+
+Starting with 0.17.2rc1, D01 uses the provisional-v2 source for tenths. Legacy H3
+intents retain their whole-degree validation. Once either the starting or
+requested H3 value contains a fractional degree, b16 cannot replay that
+journal. Keep the journal intact when changing versions.
 
 ## Reference blocks with D04
 
@@ -55,17 +77,17 @@ Admission limits are local to the integration. A D04 request must be less
 than 30 seconds old and the preflight less than two seconds old at the SDK
 handoff, including time spent waiting for the port. An unresolved intent
 survives a restart. If the owner changes before the device reply or readback,
-the pending change needs explicit reconciliation. The earlier physical
-observation covers the standard profile. Acceptance with the reference
-blocks is still outstanding.
+the pending change needs explicit reconciliation. The standard and combined
+profiles have separate field checks above. The dedicated D04-only reference
+variant still lacks an independent device check.
 
 ## Prepared behavior
 
 An explicit, disabled-by-default option adds a native switch for the configured
 D04 selection, using the existing entry's device identity. The separate Menu B
 profile adds a target-temperature number based on the observed
-20.0–55.0 °C range and 0.1 °C step on software 0038. Physical acceptance of H0
-is pending. There is no calendar entity. Unknown values stay unavailable.
+20.0–55.0 °C range and 0.1 °C step on software 0038. The H0 field check
+above used the combined profile. There is no calendar entity. Unknown values stay unavailable.
 Service calls do not optimistically change displayed state.
 
 The standard strategy binds a strict control owner only when D04 or the separate

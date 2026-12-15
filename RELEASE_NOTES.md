@@ -3,6 +3,68 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.17.2rc1 – T300-Karte und sieben Bedienelemente mit Zehntelgrad für D01
+
+**Neu gegenüber b16** ist die Schrittweite von 0,1 °C für den Heizstab-Sollwert
+**D Einstellungen → Temp. E-Heiz (D01)**. Menü B behält seinen eigenen
+Warmwasser-Sollwert. Das Update erhält die bisherigen Entitäten und das
+gewählte Profil.
+
+### Von 0.17.1 auf den Release-Kandidaten
+
+Über **Karte hinzufügen → PROXON T300** kannst du den Warmwasserspeicher
+als eigene Karte anzeigen. Die [Luftstromkarte der P2](https://github.com/DNier/proxon-hesp-homeassistant/blob/v0.17.2rc1/README.md#luftstromkarte-fürs-dashboard)
+und die T300 lassen sich getrennt bearbeiten. Im [Dashboard-Beispiel](https://github.com/DNier/proxon-hesp-homeassistant/blob/v0.17.2rc1/docs/T300.md#dashboard)
+stehen beide auf dem Desktop nebeneinander und auf dem Handy untereinander.
+Beide Karten verwenden die vorhandenen HA-Entitäten.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/DNier/proxon-hesp-homeassistant/v0.17.2rc1/docs/images/proxon-t300-card.png">
+  <img src="https://raw.githubusercontent.com/DNier/proxon-hesp-homeassistant/v0.17.2rc1/docs/images/proxon-t300-card-light.png" width="592" alt="T300 mit Warmwasser-Sollwert, Temperaturen in der Mitte und unten, Heizstab-Sollwert D01 und den Einstellungen für Legionellenschutz und Boost">
+</picture>
+
+*T300 mit simulierten Werten. „Sollwert“ im Speicher gehört zu Menü B,
+„Soll D01“ links unten zum Heizstab.*
+
+- **T300 bedienen** · In den Optionen des T300-Eintrags unter **Lese- und
+  Bedienprofil** das [Gemeinsame Bedienprofil (Beta)](https://github.com/DNier/proxon-hesp-homeassistant/blob/v0.17.2rc1/docs/T300.md#gemeinsames-bedienprofil)
+  auswählen. Es enthält Betriebsfreigabe, BOOST, Legionellenfunktion,
+  PV-Vorrang, beide Solltemperaturen und Display-Standby. Zur reinen Anzeige
+  genügt das Leseprofil.
+- **Nach Verbindungsfehlern** · Im gemeinsamen Profil setzt HA die
+  Leseversuche mit Abständen bis zu fünf Minuten fort. Ein unbestätigter
+  Schreibauftrag bleibt bis zum [Leseabgleich](https://github.com/DNier/proxon-hesp-homeassistant/blob/v0.17.2rc1/docs/T300.md#offene-aufträge-im-leseprofil-klären)
+  offen. HA wiederholt ihn nicht.
+- **P2** · Die mobile Luftstromansicht zeigt die Luftwege größer. Optional
+  erscheinen BDE-LED, Verdichter und Ventile unter der Grafik. Die Auswertung
+  von Ventilzuständen, BDE-LED und Luftstufe wurde erweitert.
+
+### Stand am Referenzgerät
+
+Am Bedienteil mit Software 0038 ist die Schrittweite bestätigt. Mit b16
+wurden alle sieben Einstellungen über HA geändert und wiederhergestellt,
+D01 dabei in ganzen Grad. Der erste Abgleich eines D01-Zehntelwerts über HA
+am Gerät steht noch aus. Die Eingabegrenzen für D01 und D03 sind vorläufig.
+
+### Installation und Versionswechsel
+
+Voraussetzung ist Home Assistant ab **2026.12.0**. Vor dem Update laufende
+Aufnahmen abschließen und Daten sichern. Nach dem Marketplace-Update Home
+Assistant neu starten und das Dashboard neu laden. Vor dem Einrichten der
+T300 die [Hinweise zum zeitweisen Bedienausfall](https://github.com/DNier/proxon-hesp-homeassistant/blob/v0.17.2rc1/docs/T300.md#zeitweiser-bedienausfall)
+lesen.
+
+rc1 übernimmt das bisherige Schreibjournal. Sobald darin ein D01-Auftrag
+mit einem Ausgangs- oder Zielwert wie 43,1 °C steht, kann b16 den T300-Eintrag
+auch nach Rückstellung auf ganze Grad nicht mehr laden. Bewahre das Journal
+auf und nutze dafür eine Version mit Zehntelgrad-Unterstützung.
+
+[Gesamte Dokumentation](https://github.com/DNier/proxon-hesp-homeassistant/blob/v0.17.2rc1/README.md#dokumentation) ·
+[Installation und Updates](https://github.com/DNier/proxon-hesp-homeassistant/blob/v0.17.2rc1/docs/GETTING_STARTED.md) ·
+[T300-Anleitung](https://github.com/DNier/proxon-hesp-homeassistant/blob/v0.17.2rc1/docs/T300.md) ·
+[22 Register](https://github.com/DNier/proxon-hesp-homeassistant/blob/v0.17.2rc1/docs/T300_REGISTER_MATRIX.md) ·
+[Wiederverbindung](https://github.com/DNier/proxon-hesp-homeassistant/blob/v0.17.2rc1/docs/T300.md#längere-ausfälle)
+
 ## 0.17.2b16 – Sieben T300-Funktionen in einem Bedienprofil
 
 Unter **Einstellungen → Geräte & Dienste → PROXON HESP** kannst du beim

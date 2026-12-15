@@ -30,6 +30,7 @@ CASES = [
     ("boost_configured", True, 1, 1, (3, 0, 4)),
     ("operation_enabled", False, 2, 0, (3, 0, 4)),
     ("heat_rod_target", 44.0, 3, 440, (3, 0, 4)),
+    ("heat_rod_target", 43.1, 3, 431, (3, 0, 4)),
     ("display_standby", 11, 9, 11, (3, 9, 2)),
     ("pv_priority_configured", True, 10, 1, (3, 9, 2)),
     ("legionella_config", True, 25, 1, (3, 25, 1)),
@@ -154,7 +155,9 @@ async def test_combined_single_dispatch_and_restart(
         ("clock_minute_qualification", 15),
         ("boost_configured", 1),
         ("operation_enabled", "on"),
-        ("heat_rod_target", 43.1),
+        ("heat_rod_target", 43.05),
+        ("heat_rod_target", 19.9),
+        ("heat_rod_target", 70.1),
         ("display_standby", True),
         ("pv_priority_configured", 2),
     ],
@@ -169,7 +172,7 @@ def test_additional_proposals_are_named_typed_and_bounded(capability, desired):
     [
         ("wrong_profile", "write_capability_disabled"),
         ("missing", "invalid_expected_before_value"),
-        ("off_grid", "invalid_expected_before_value"),
+        ("out_of_range", "invalid_expected_before_value"),
         ("firmware", "unsupported_t300_firmware"),
         ("f17", "modbus_write_not_enabled"),
         ("changed", "before_value_changed"),
@@ -191,7 +194,7 @@ async def test_combined_preflight_fails_closed(setup, fault, code):
         port.truncate = True
     if fault == "invalid":
         port.words[3] = 65535
-    before = {"missing": None, "off_grid": 431}.get(fault, 430)
+    before = {"missing": None, "out_of_range": 199}.get(fault, 430)
     with pytest.raises(CommandRejected, match=code):
         await setup.command.apply(
             propose_setting("heat_rod_target", 44), expected_before_raw=before
@@ -221,27 +224,53 @@ async def test_combined_mismatch_stays_masked_without_retry(setup):
     assert setup.masked == ["pv_priority_configured"] and setup.guard.pending
 
 
-async def test_reconcile_off_grid_d01_after_switch_to_menu_b_profile(setup):
+async def test_reconcile_out_of_range_d01_after_switch_to_menu_b_profile(setup):
     setup.port.drop_write = True
     with pytest.raises(CommandUnconfirmed) as error:
         await setup.command.apply(
             propose_setting("heat_rod_target", 44), expected_before_raw=430
         )
     setup.port.config.reference_control = "target_temperature"
-    setup.port.words[3] = 431  # Displayed value is readable, outside the write grid.
+    setup.port.words[3] = 701  # Readable, outside the write range.
     setup.port.log.clear()
     policy = WritePolicy(True, frozenset({"target_temperature"}), MENU_B_0038)
     owner = T300Commands(setup.port, asyncio.Lock(), policy, write_guard=setup.guard)
     result = await owner.reconcile(
-        expected_raw=431, expected_operation_id=error.value.result.operation_id
+        expected_raw=701, expected_operation_id=error.value.result.operation_id
     )
-    assert result.after_raw == 431 and setup.guard.pending is None
+    assert result.after_raw == 701 and setup.guard.pending is None
     assert setup.port.log == [(4, 81, 1), (3, 0, 4)]
+
+
+async def test_d01_whole_degree_history_and_new_tenths_survive_reload(setup):
+    legacy = {
+        "capability": "heat_rod_target",
+        "address": 3,
+        "requested_raw": 440,
+        "before_raw": 430,
+        "source_id": "T300:0038:D01:provisional-v1",
+    }
+    for field in ("before_raw", "requested_raw"):
+        with pytest.raises(WriteGuardError, match="invalid_guard_intent"):
+            await setup.guard.arm({**legacy, field: 431})
+    token = await setup.guard.arm(legacy)
+    await setup.guard.resolve(
+        token, {"after_raw": 440, "acknowledged": True, "error_code": None}
+    )
+    setup.port.words[3] = 440
+    for before, after in ((440, 431), (431, 430)):
+        result = await setup.command.apply(
+            propose_setting("heat_rod_target", after / 10), expected_before_raw=before
+        )
+        assert result.after_raw == after
+    guard = make_guard(setup.path, require_existing=True)
+    await guard.initialize()
+    assert guard.ready and guard.pending is None
 
 
 async def test_ledger_rejects_misdirected_or_impossible_intents_and_results(setup):
     with pytest.raises(ValueError, match="invalid_setting_intent"):
-        SingleRegisterIntent("heat_rod_target", 431)
+        SingleRegisterIntent("heat_rod_target", 701)
     intent = {
         "capability": "heat_rod_target",
         "address": 3,
@@ -249,7 +278,7 @@ async def test_ledger_rejects_misdirected_or_impossible_intents_and_results(setu
         "before_raw": 430,
         "source_id": SETTINGS["heat_rod_target"].source_id,
     }
-    for changed in ({"address": 0}, {"requested_raw": 441}, {"before_raw": False}):
+    for changed in ({"address": 0}, {"requested_raw": 701}, {"before_raw": False}):
         with pytest.raises(WriteGuardError, match="invalid_guard_intent"):
             await setup.guard.arm({**intent, **changed})
     token = await setup.guard.arm(intent)

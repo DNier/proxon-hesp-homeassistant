@@ -19,7 +19,7 @@ selected profile polls Modbus registers every 30 seconds.
 ![PROXON airflow card showing four colour-coded air paths, temperatures and fan speeds](docs/images/proxon-airflow-card.png#gh-dark-mode-only)
 ![PROXON airflow card showing four colour-coded air paths, temperatures and fan speeds](docs/images/proxon-airflow-card-light.png#gh-light-mode-only)
 
-*Preview of the optional airflow card with simulated readings.*
+*Airflow card with simulated readings.* [View the separate T300 card](#t300-hot-water-tank)
 
 The air paths and component layout are based on Zimmermann's drawing.
 [Airflow diagram in the PROXON operating manual (PDF, page 2)](https://www.zimmermann-lueftung.de/fileadmin/user_upload/downloads/20200402-ZIM-Bedienung-PSerie-T300-V02.pdf#page=2).
@@ -92,7 +92,10 @@ The read-only profile can compare the device calendar with Home Assistant on
 request. From **0.17.2b16**, the optional combined profile shares one
 connection for operation enable, BOOST, PV priority, Legionella mode, tank and
 heater targets and display standby. Reads recover automatically after a timeout
-or disconnection. Writes are never replayed.
+or disconnection. Writes are never replayed. Starting with **0.17.2rc1**,
+Menu B and D01 each support 0.1 °C steps. Once the journal records a
+fractional D01 starting or target value, b16 can no longer load the T300
+entry. Keep the journal and use a version that supports tenths.
 The control profiles remain experimental. The minute action
 targets H201 only. Full calendar adjustment is still unverified.
 See [control and acceptance limits](docs/T300_WRITE_ACCEPTANCE.md). Setup
@@ -156,6 +159,14 @@ check whether other cards still need its resource. When switching, remove
 the old dashboard resource and refresh the dashboard.
 
 ## T300 hot water tank
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/proxon-t300-card.png">
+  <img src="docs/images/proxon-t300-card-light.png" width="592" alt="T300 with water target, middle and bottom temperatures, D01 heater target, Legionella and Boost settings">
+</picture>
+
+*Simulated readings in the German interface. The tank target in the centre
+comes from Menu B. The D01 value on the lower left is the heater target.*
 
 In the dashboard, choose **Add card** and search for **PROXON T300**.
 For one tank, `type: custom:proxon-t300-card` is enough. Select the device

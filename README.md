@@ -19,7 +19,7 @@ gewählte T300-Profil liest Modbus-Register im 30-Sekunden-Intervall.
 ![PROXON-Luftstromkarte mit vier farbigen Luftwegen, Temperaturen und Lüfterdrehzahlen](docs/images/proxon-airflow-card.png#gh-dark-mode-only)
 ![PROXON-Luftstromkarte mit vier farbigen Luftwegen, Temperaturen und Lüfterdrehzahlen](docs/images/proxon-airflow-card-light.png#gh-light-mode-only)
 
-*Vorschau der optionalen Luftstromkarte mit simulierten Messwerten.*
+*Luftstromkarte mit simulierten Messwerten.* [Zur separaten T300-Karte](#warmwasserspeicher-t300)
 
 Vorlage für die Luftwege und die Anordnung der Bauteile ist das Schaubild von
 Zimmermann. [Luftstromschema in der PROXON-Bedienungsanleitung (PDF, Seite 2)](https://www.zimmermann-lueftung.de/fileadmin/user_upload/downloads/20200402-ZIM-Bedienung-PSerie-T300-V02.pdf#page=2).
@@ -81,7 +81,10 @@ Ab **0.17.2b16** gibt es außerdem das optionale
 [gemeinsame Bedienprofil](docs/T300.md#gemeinsames-bedienprofil) für
 Betriebsfreigabe, BOOST, PV-Vorrang, Legionellenfunktion, beide Solltemperaturen
 und Display-Standby. Bei Verbindungsproblemen setzt es das Lesen automatisch
-fort. Schreibbefehle werden nie wiederholt.
+fort. Schreibbefehle werden nie wiederholt. Ab **0.17.2rc1** lassen sich
+der Warmwasser-Sollwert (Menü B) und der Heizstab-Sollwert (D01) getrennt
+in Schritten von 0,1 °C ändern. Beachte vor der ersten Änderung die
+[Hinweise zum Versionswechsel](docs/GETTING_STARTED.md#updates-und-bestehende-installationen).
 Die Bedienvarianten sind experimentell. Der Test der Minutenänderung
 betrifft nur H201. Die vollständige Kalenderbedienung bleibt offen.
 [Technische Abnahmegrenzen (Englisch)](docs/T300_WRITE_ACCEPTANCE.md).
@@ -155,6 +158,14 @@ prüfen, ob noch weitere Karten die alte Ressource benötigen.
 
 ## Warmwasserspeicher T300
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/proxon-t300-card.png">
+  <img src="docs/images/proxon-t300-card-light.png" width="592" alt="T300 mit Warmwasser-Sollwert, Temperaturen in der Mitte und unten, Heizstab-Sollwert D01 und den Einstellungen für Legionellenschutz und Boost">
+</picture>
+
+*Beispiel mit simulierten Werten. Der Sollwert im Speicher gehört zu Menü B.
+Der Wert „Soll D01“ links unten gilt für den Heizstab.*
+
 Im Dashboard unter **Karte hinzufügen** nach **PROXON T300** suchen.
 Bei einem Speicher genügt `type: custom:proxon-t300-card`. Bei mehreren
 Speichern das gewünschte Gerät auswählen. Die Karte nutzt vorhandene
@@ -185,7 +196,8 @@ Netzwerkschnittstelle wie die Proxon-Control-App in Home Assistant ein.
 ## Dokumentation
 
 - [Einrichtung und Fehlerhilfe](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/docs/GETTING_STARTED.md)
-- [T300 als eigenes Gerät](docs/T300.md)
+- [T300 einrichten](docs/T300.md) · [Karten anordnen](docs/T300.md#dashboard) · [Sieben Einstellungen bedienen](docs/T300.md#gemeinsames-bedienprofil)
+- [T300-Register und Messwerte](docs/T300_REGISTER_MATRIX.md) · [Wiederverbindung](docs/T300.md#längere-ausfälle) · [Offene Aufträge klären](docs/T300.md#offene-aufträge-im-leseprofil-klären)
 - [Hardware und Kompatibilität](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/docs/COMPATIBILITY.md)
 - [Entitäten am Hauptgerät](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/docs/ENTITY_ORGANIZATION.md)
 - [Heizräume einrichten](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/docs/ROOMS.md)

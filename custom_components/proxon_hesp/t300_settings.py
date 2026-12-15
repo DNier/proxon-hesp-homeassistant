@@ -72,10 +72,9 @@ class Setting:
         return raw
 
 
-# D01 uses the overlap of the upstream 10–80 °C grid with the documented
-# 20–70 °C heater range on the separate gateway. This is a provisional UI
-# limit, not a claim that H2003 is a direct register. D03 shows minutes on
-# this controller. Its raw limits, unlike its unit, still need panel checks.
+# The 0038 panel offers D01 in 0.1 °C steps. Keep the provisional overlap
+# of the upstream 10–80 °C range and the separate gateway's 20–70 °C range.
+# D03 shows minutes. Both sets of limits still need panel checks.
 SETTINGS = MappingProxyType(
     {
         "target_temperature": Setting(
@@ -101,8 +100,8 @@ SETTINGS = MappingProxyType(
             "temperature",
             200,
             700,
-            10,
-            "T300:0038:D01:provisional-v1",
+            1,
+            "T300:0038:D01:provisional-v2",
         ),
         "display_standby": Setting(
             9,
