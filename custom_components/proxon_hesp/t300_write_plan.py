@@ -12,11 +12,11 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 
 from .t300_clock import decode_clock
+from .t300_settings import SETTINGS
 
 type Number = int | float | Decimal
 type RegisterValues = tuple[tuple[int, int], ...]
 
-_D04_SOURCE = "zathras777/t300@d24b5c1aa241a7b3d5f0acadceb9023ab4309aa8:D04"
 _CLOCK_SOURCE = "zathras777/t300@d24b5c1aa241a7b3d5f0acadceb9023ab4309aa8:get_time"
 
 
@@ -95,7 +95,15 @@ class WriteRange:
 class SingleRegisterIntent:
     """An immutable candidate with a derived address and readback expectation."""
 
-    capability: Literal["legionella_config", "target_temperature"]
+    capability: Literal[
+        "legionella_config",
+        "target_temperature",
+        "boost_configured",
+        "operation_enabled",
+        "heat_rod_target",
+        "display_standby",
+        "pv_priority_configured",
+    ]
     raw_value: int
     write_range: WriteRange | None = None
     profile: Literal["t300_v38_modbus"] = field(default="t300_v38_modbus", init=False)
@@ -116,13 +124,17 @@ class SingleRegisterIntent:
                 raise ValueError("missing_explicit_write_range")
             value = Decimal(f"{self.raw_value // 10}.{self.raw_value % 10}")
             self.write_range.raw_value(value)
+        elif isinstance(self.capability, str) and self.capability in SETTINGS:
+            setting = SETTINGS[self.capability]
+            if self.write_range is not None or not setting.valid_write(self.raw_value):
+                raise ValueError("invalid_setting_intent")
         else:
             raise ValueError("unsupported_write_capability")
 
     @property
     def address(self) -> int:
         """Derive the address, so it cannot contradict the capability."""
-        return 25 if self.capability == "legionella_config" else 0
+        return SETTINGS[self.capability].address
 
     @property
     def affected_addresses(self) -> tuple[int, ...]:
@@ -136,10 +148,10 @@ class SingleRegisterIntent:
 
     @property
     def source_id(self) -> str:
-        """Keep D04's reference or the caller's explicit temperature limits."""
+        """Retain the source of the accepted write range or flag."""
         if self.write_range is not None:
             return self.write_range.source_id
-        return _D04_SOURCE
+        return SETTINGS[self.capability].source_id
 
 
 def propose_d04(desired: bool) -> SingleRegisterIntent:
@@ -147,6 +159,17 @@ def propose_d04(desired: bool) -> SingleRegisterIntent:
     if type(desired) is not bool:
         raise ValueError("invalid_d04_target")
     return SingleRegisterIntent("legionella_config", int(desired))
+
+
+def propose_setting(capability: str, desired: bool | Number) -> SingleRegisterIntent:
+    """Propose one additional setting. D04 and Menu B have dedicated codecs."""
+    if (
+        not isinstance(capability, str)
+        or capability not in SETTINGS
+        or capability in ("legionella_config", "target_temperature")
+    ):
+        raise ValueError("unsupported_write_capability")
+    return SingleRegisterIntent(capability, SETTINGS[capability].encode(desired))
 
 
 def propose_target_temperature(

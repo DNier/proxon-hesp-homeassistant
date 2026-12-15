@@ -375,6 +375,15 @@
       },
       "t300_legionella_config": {
         "name": "Legionellenfunktion"
+      },
+      "t300_operation_enabled": {
+        "name": "Betrieb freigeben"
+      },
+      "t300_boost_configured": {
+        "name": "BOOST"
+      },
+      "t300_pv_priority_configured": {
+        "name": "PV-Vorrang (D05)"
       }
     },
     "binary_sensor": {
@@ -451,6 +460,12 @@
     "number": {
       "t300_target_temperature": {
         "name": "Warmwasser-Solltemperatur"
+      },
+      "t300_heat_rod_target": {
+        "name": "Heizstab-Sollwert (D01)"
+      },
+      "t300_display_standby": {
+        "name": "Display-Standby (D03)"
       }
     },
     "datetime": {
@@ -477,19 +492,19 @@
       },
       "t300": {
         "title": "T300 – Lesen und Bedienung",
-        "description": "Die ESPHome-Profile lesen alle 30 Sekunden. Das reine Leseprofil lässt keine Bedienung zu. Für D04 wähle das Profil mit Schalter und aktiviere die D04-Bedienung. Ist das Gateway vor der ersten Abfrage nicht erreichbar, versucht HA die Einrichtung erneut. Standardmäßig stoppen drei Fehlzyklen in Folge das Lesen. Ungültige Antworten und Fehler beim Schließen oder Verwalten der Verbindung stoppen es sofort. Eine gespeicherte Sperre bleibt nach einem Neustart erhalten.",
+        "description": "Die ESPHome-Profile lesen alle 30 Sekunden dieselben sieben Blöcke. Das reine Leseprofil erlaubt keine Änderungen. Das gemeinsame Bedienprofil gibt sieben Einstellungen zum Testen frei. Prüfe jede Änderung direkt am Gerät. HA wiederholt nur Leseversuche, niemals Schreibbefehle.",
         "data": {
-          "t300_legionella_control": "Legionellenfunktion D04 bedienen",
+          "t300_legionella_control": "D04 für Standard- und D04-Profil freigeben",
           "t300_clock_minute_qualification": "Begrenzte Minutenprüfung der Geräteuhr freigeben",
-          "t300_read_strategy": "Lesestrategie",
-          "t300_reference_recovery": "Nach Ausfall automatisch wieder lesen",
+          "t300_read_strategy": "Lese- und Bedienprofil",
+          "t300_reference_recovery": "Im reinen Leseprofil automatisch wieder verbinden",
           "t300_reference_reset": "Fehlersperre für neuen Referenztest zurücksetzen"
         },
         "data_description": {
-          "t300_legionella_control": "Fügt einen Schalter für die gespeicherte D04-Auswahl hinzu. Einschalten am Schalter kann die geräteeigene Hochtemperaturfunktion aktivieren. Diese Option kann während eines laufenden Mitschnitts nicht geändert werden.",
-          "t300_clock_minute_qualification": "Standardmäßig aus. Gibt nur die ausdrücklich aufgerufene Diagnoseaktion für eine Änderung von Minute +2 frei. Erfordert ein frisches vollständiges Kalender-Vorbild, Format 24h, Firmware 0038 und F17. D04 erteilt diese Freigabe nicht. Nicht während einer Erfassung änderbar; keine automatische Zeitsynchronisation, Datums- oder DST-Änderung.",
-          "t300_read_strategy": "Alle Referenzprofile lesen dieselben sieben Blöcke. Menü B erlaubt nur das Einstellen der Wassertemperatur in 0,1-°C-Schritten. D04 und die Minutenprüfung benötigen jeweils die zugehörige Option. Das reine Leseprofil erlaubt keine Änderungen.",
-          "t300_reference_recovery": "Nur im reinen ESPHome-Leseprofil. Bei Zeitüberschreitungen und Verbindungsfehlern wartet HA 30 Sekunden bis 5 Minuten zwischen Versuchen. Während der Einrichtung bestimmt HA den Abstand. Gespeicherte Sperren bleiben bestehen.",
+          "t300_legionella_control": "Im gemeinsamen Profil ist der Schalter unabhängig von dieser Option verfügbar. Das Einschalten von D04 kann die Hochtemperaturfunktion der T300 aktivieren.",
+          "t300_clock_minute_qualification": "Nur im Standard- und D06-Profil. Erlaubt einen manuellen Minutentest (+2 min) mit aktuellem Kalenderabgleich, 24-Stunden-Format, Software 0038 und F17. Datum und Sommerzeit bleiben unverändert.",
+          "t300_read_strategy": "Das gemeinsame Profil umfasst Betriebsfreigabe, BOOST, PV-Vorrang (D05), Legionellenfunktion (D04) und Warmwasser (Menü B, 20–55 °C in 0,1-°C-Schritten). Die Bereiche für Heizstab (D01, 20–70 °C in ganzen Grad) und Display-Standby (D03, 1–300 min) sind vorläufig. D06 bleibt in diesem Profil gesperrt.",
+          "t300_reference_recovery": "Im gemeinsamen Bedienprofil immer aktiv. Bei Zeitüberschreitungen und Verbindungsfehlern wartet HA 30 Sekunden bis 5 Minuten zwischen Leseversuchen. Während der Einrichtung bestimmt HA den Abstand. Gespeicherte Sperren bleiben bestehen. Ohne Wiederverbindung stoppt das Lesen nach drei Fehlzyklen in Folge.",
           "t300_reference_reset": "Nur ausdrücklich für den nächsten gemeinsam vereinbarten Test. Zum Zurücksetzen muss dieser Eintrag deaktiviert sein und eine gespeicherte Fehlersperre vorliegen. Die Aktion startet keine Verbindung und aktiviert den Eintrag nicht. Alle anderen Einstellungen und die Schreibhistorie bleiben erhalten."
         }
       }
@@ -668,7 +683,7 @@
         },
         "expected_raw": {
           "name": "Erwarteter aktueller Rohwert",
-          "description": "Für D04 steht 0 für Aus und 1 für Ein. Für Menü B gib die Temperatur in Zehntelgrad ein, z. B. 500 für 50,0 °C. Bei Abweichung bleibt der Vorgang offen."
+          "description": "Lies den aktuellen Wert am Gerät ab. Für Betriebsfreigabe, BOOST, D04 und D05 gilt 0 für Aus und 1 für Ein. Gib D03 in Minuten und D01 oder Menü B in Zehntelgrad ein, z. B. 430 für 43,0 °C. Bei Abweichung bleibt der Vorgang offen."
         }
       }
     },
@@ -871,7 +886,8 @@
         "esphome_reference_2026_5": "ESPHome-Referenz 2026.5 – nur lesen",
         "esphome_reference_d04": "ESPHome-Referenz mit D04-Schalter",
         "esphome_reference_clock": "ESPHome-Referenz mit D06-Minutenprüfung (+2 min)",
-        "esphome_reference_menu_b": "ESPHome-Referenz mit Warmwasser-Sollwert (Menü B, 20–55 °C)"
+        "esphome_reference_menu_b": "ESPHome-Referenz mit Warmwasser-Sollwert (Menü B, 20–55 °C)",
+        "esphome_reference_combined": "Gemeinsames Bedienprofil (Beta) – 7 Funktionen mit Wiederverbindung"
       }
     },
     "t300_d04_display": {

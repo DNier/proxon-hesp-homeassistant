@@ -22,15 +22,20 @@ from .t300_commands import (
     CommandResult,
     CommandUnconfirmed,
 )
+from .t300_settings import SETTINGS
 from .t300_write_plan import displayed_target_raw, propose_clock
+
+
+def _pending_command(coordinator):
+    guard = getattr(getattr(coordinator, "commands", None), "write_guard", None)
+    if guard is None:
+        guard = getattr(coordinator, "reference_guard", None)
+    return getattr(guard, "pending", None)
 
 
 def control_error_key(coordinator, error=None) -> str:
     """Describe pending work before any local rejection. Never echo backend text."""
-    guard = getattr(getattr(coordinator, "commands", None), "write_guard", None)
-    if guard is None:
-        guard = getattr(coordinator, "reference_guard", None)
-    pending = getattr(guard, "pending", None)
+    pending = _pending_command(coordinator)
     if pending is not None:
         if pending["intent"]["capability"] == CLOCK_MINUTE:
             return "t300_clock_pending"
@@ -48,7 +53,9 @@ def control_error_key(coordinator, error=None) -> str:
             case "invalid_clock_minute_qualification":
                 return "t300_clock_invalid_request"
             case (
-                "t300_h0_preflight_expired"
+                "t300_setting_preflight_expired"
+                | "t300_setting_request_expired"
+                | "t300_h0_preflight_expired"
                 | "t300_h0_request_expired"
                 | "t300_d04_preflight_expired"
                 | "t300_d04_request_expired"
@@ -78,18 +85,20 @@ def _clock_response(result: ClockMinuteResult) -> dict:
 def _register_response(result: CommandResult) -> dict:
     """Expose the current observation independently of the original request."""
 
+    setting = SETTINGS[result.capability]
+
     def display(raw: int | None):
         if raw is None:
             return None
-        if result.capability == "legionella_config":
+        if setting.kind == "flag":
             return "on" if raw else "off"
-        return raw / 10
+        return setting.decode(raw)
 
     return {
         **asdict(result),
         "display": {
-            "menu": "D04" if result.address == 25 else "B",
-            "unit": "°C" if result.address == 0 else None,
+            "menu": setting.menu,
+            "unit": {"temperature": "°C", "minutes": "min"}.get(setting.kind),
             "before": display(result.before_raw),
             "requested": display(result.requested_raw),
             "observed": display(result.after_raw),
@@ -103,21 +112,29 @@ def _integer(value):
     return value
 
 
-def _register_fields(fields: dict) -> dict:
-    """Keep the internal service payload in raw units, even if revalidated."""
-    data = fields.copy()
-    if "expected_legionella" in data:
-        data["expected_raw"] = int(data.pop("expected_legionella") == "on")
-    elif "expected_temperature" in data:
-        try:
-            data["expected_raw"] = displayed_target_raw(
-                data.pop("expected_temperature")
-            )
-        except ValueError:
-            raise vol.Invalid(
-                "Expected 5.0 to 80.0 °C in tenths", path=["expected_temperature"]
-            ) from None
-    return data
+def _display_temperature(value):
+    try:
+        displayed_target_raw(value)
+    except ValueError:
+        raise vol.Invalid("Expected 5.0 to 80.0 °C in tenths") from None
+    return value
+
+
+def _register_expectation(fields, coordinator) -> int:
+    """Preserve the display field until we know which command is pending."""
+    if "expected_raw" in fields:
+        return fields["expected_raw"]
+    pending = _pending_command(coordinator)
+    capability = (
+        "legionella_config" if "expected_legionella" in fields else "target_temperature"
+    )
+    # Several settings share 0/1 or temperature words. The operation ID is
+    # checked again under the command lock before any read.
+    if not pending or pending["intent"]["capability"] != capability:
+        raise CommandRejected("invalid_expected_reconciliation_value")
+    if capability == "legionella_config":
+        return int(fields["expected_legionella"] == "on")
+    return displayed_target_raw(fields["expected_temperature"])
 
 
 ENTRY_SCHEMA = {vol.Required("config_entry_id"): cv.string}
@@ -131,9 +148,9 @@ REGISTER_SCHEMA = vol.All(
             vol.Exclusive("expected_legionella", "register_display"): vol.In(
                 ("off", "on")
             ),
-            vol.Exclusive("expected_temperature", "register_display"): vol.Any(
-                int, float
-            ),
+            vol.Exclusive(
+                "expected_temperature", "register_display"
+            ): _display_temperature,
             vol.Exclusive("expected_raw", "register_display"): vol.All(
                 _integer, vol.Range(min=0, max=65533)
             ),
@@ -142,7 +159,6 @@ REGISTER_SCHEMA = vol.All(
     cv.has_at_least_one_key(
         "expected_legionella", "expected_temperature", "expected_raw"
     ),
-    _register_fields,
 )
 CLOCK_WORDS = vol.All(
     [vol.All(_integer, vol.Range(min=0, max=65535))], vol.Length(min=7, max=7)
@@ -269,7 +285,7 @@ def async_register_t300_services(hass: HomeAssistant) -> None:
             )
         try:
             result = await coordinator.async_reconcile_command(
-                expected_raw=call.data["expected_raw"],
+                expected_raw=_register_expectation(call.data, coordinator),
                 operation_id=call.data["operation_id"],
             )
         except CommandRejected:

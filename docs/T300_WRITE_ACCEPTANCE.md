@@ -17,6 +17,31 @@ other firmware unverified.
 
 The bounded minute experiment does not qualify complete date/time control.
 
+## Combined controls in 0.17.2b16
+
+Selecting `esphome_reference_combined` explicitly enables four switches and
+three numbers. The [seven settings](T300.md#gemeinsames-bedienprofil) share
+one connection, one operation lock and one pending-command journal. No
+stored option grants an H201 write in this profile. A profile change neither
+sends commands nor resolves earlier ones.
+
+Before each change, the owner checks I81, H39 and the relevant regular
+holding block (H0–3, H9–10 or H25). Only the requested word may be sent via
+FC06. The same block supplies its readback. A timeout resumes polling with
+30, 60, 120, 240 and then 300 seconds between attempts, including while a
+command remains unresolved. The SDK never replays requests. An explicit
+read-only reconciliation uses the current display value and the operation ID.
+For A, C and D05 use raw 0 or 1, for D01 use tenths of a degree and for D03
+whole minutes. D04 and Menu B also accept their dedicated display fields.
+
+The [reference configuration](https://github.com/steuerlexi/proxon-t300-esphome/blob/074af63b6e975bf26c7a71a1c0127bb3b06e6e6d/proxon-t300.yaml#L421-L528)
+supplies candidate registers. D01 narrows the upstream 10–80 °C grid to
+20–70 °C for this beta. D03 uses the panel's minutes and upstream raw range.
+These two grids are provisional. Confirm them on the panel before acceptance.
+No combined-profile write has been qualified on hardware yet. The earlier D04
+observation applies to the standard profile only. Verify each agreed change
+against the display. Record the setting separately from the physical outcome.
+
 ## Reference blocks with D04
 
 The optional D04 variant shares the [seven reference ranges](T300_ESPHOME_REFERENCE.md)

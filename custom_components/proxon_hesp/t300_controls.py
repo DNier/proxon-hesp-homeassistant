@@ -16,16 +16,17 @@ from homeassistant.components.number import (
     NumberMode,
 )
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
-from homeassistant.const import UnitOfTemperature
+from homeassistant.const import UnitOfTemperature, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.helpers.entity import EntityCategory
+from homeassistant.helpers.entity import EntityCategory, EntityDescription
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DOMAIN, T300_BLOCK_CONTROLS
+from .const import DOMAIN, T300_BLOCK_CONTROLS, T300_READ_ESPHOME_COMBINED
 from .t300_commands import CommandRejected, CommandUnconfirmed
 from .t300_entities import T300ConfigEntry, T300Entity
 from .t300_services import control_error_key
+from .t300_settings import SETTINGS
 from .t300_write_plan import WriteRange
 
 SWITCH_DESCRIPTION = SwitchEntityDescription(
@@ -33,6 +34,19 @@ SWITCH_DESCRIPTION = SwitchEntityDescription(
     translation_key="t300_legionella_config",
     entity_category=EntityCategory.CONFIG,
     icon="mdi:bacteria-outline",
+)
+EXTRA_SWITCHES = tuple(
+    SwitchEntityDescription(
+        key=key,
+        translation_key=f"t300_{key}",
+        entity_category=EntityCategory.CONFIG,
+        icon=icon,
+    )
+    for key, icon in (
+        ("operation_enabled", "mdi:power"),
+        ("boost_configured", "mdi:rocket-launch-outline"),
+        ("pv_priority_configured", "mdi:solar-power"),
+    )
 )
 NUMBER_DESCRIPTION = NumberEntityDescription(
     key="target_temperature",
@@ -42,6 +56,25 @@ NUMBER_DESCRIPTION = NumberEntityDescription(
     native_unit_of_measurement=UnitOfTemperature.CELSIUS,
     mode=NumberMode.BOX,
 )
+EXTRA_NUMBERS = (
+    NumberEntityDescription(
+        key="heat_rod_target",
+        translation_key="t300_heat_rod_target",
+        entity_category=EntityCategory.CONFIG,
+        device_class=NumberDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        mode=NumberMode.BOX,
+    ),
+    NumberEntityDescription(
+        key="display_standby",
+        translation_key="t300_display_standby",
+        entity_category=EntityCategory.CONFIG,
+        device_class=NumberDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.MINUTES,
+        mode=NumberMode.BOX,
+    ),
+)
+COMBINED_ONLY = frozenset(item.key for item in (*EXTRA_SWITCHES, *EXTRA_NUMBERS))
 DATETIME_DESCRIPTION = DateTimeEntityDescription(
     key="device_datetime",
     translation_key="t300_device_datetime",
@@ -52,7 +85,11 @@ DATETIME_DESCRIPTION = DateTimeEntityDescription(
 
 def _offered(coordinator, capability: str) -> bool:
     capabilities = getattr(coordinator, "control_capabilities", None)
-    return isinstance(capabilities, frozenset) and capability in capabilities
+    if not isinstance(capabilities, frozenset) or capability not in capabilities:
+        return False
+    if getattr(coordinator, "strategy", None) == T300_READ_ESPHOME_COMBINED:
+        return capability in SETTINGS
+    return capability not in COMBINED_ONLY
 
 
 def _write_range(coordinator) -> WriteRange | None:
@@ -66,9 +103,17 @@ async def async_setup_t300_switches(
     entry: T300ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Add only an explicitly offered configured-D04 control."""
+    """Add only switches explicitly offered by this profile."""
+    entities: list[T300SettingSwitch] = []
     if _offered(entry.runtime_data, SWITCH_DESCRIPTION.key):
-        async_add_entities([T300LegionellaSwitch(entry)])
+        entities.append(T300LegionellaSwitch(entry))
+    entities.extend(
+        T300SettingSwitch(entry, item)
+        for item in EXTRA_SWITCHES
+        if _offered(entry.runtime_data, item.key)
+    )
+    if entities:
+        async_add_entities(entities)
 
 
 async def async_setup_t300_numbers(
@@ -77,11 +122,19 @@ async def async_setup_t300_numbers(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Require sourced write limits, never infer them from read plausibility."""
+    entities: list[NumberEntity] = []
     if (
         _offered(entry.runtime_data, NUMBER_DESCRIPTION.key)
         and _write_range(entry.runtime_data) is not None
     ):
-        async_add_entities([T300TargetTemperatureNumber(entry)])
+        entities.append(T300TargetTemperatureNumber(entry))
+    entities.extend(
+        T300SettingNumber(entry, item)
+        for item in EXTRA_NUMBERS
+        if _offered(entry.runtime_data, item.key)
+    )
+    if entities:
+        async_add_entities(entities)
 
 
 async def async_setup_t300_datetimes(
@@ -97,14 +150,23 @@ async def async_setup_t300_datetimes(
 class T300Control(T300Entity):
     """Share the existing T300 device and gate every action on current policy."""
 
+    def __init__(self, entry: T300ConfigEntry, description: EntityDescription) -> None:
+        super().__init__(entry, description)
+        # Keep D04 and Menu B registry IDs, distinguish new controls from sensors.
+        if description.key in COMBINED_ONLY:
+            self._attr_unique_id += "_control"
+
     @property
     def _value(self) -> Any:
-        if self.entity_description.key == "target_temperature":
-            return (self.coordinator.data or {}).get("target_temperature")
+        key = self.entity_description.key
+        if key in SETTINGS and (
+            key != SWITCH_DESCRIPTION.key
+            or getattr(self.coordinator, "strategy", None) == T300_READ_ESPHOME_COMBINED
+        ):
+            values = getattr(self.coordinator, "reported_values", self.coordinator.data)
+            return (values or {}).get(SETTINGS[key].data_key)
         state = getattr(self.coordinator, "control_state", None)
-        return (
-            state.get(self.entity_description.key) if isinstance(state, dict) else None
-        )
+        return state.get(key) if isinstance(state, dict) else None
 
     @property
     def available(self) -> bool:
@@ -114,6 +176,11 @@ class T300Control(T300Entity):
         allowed = getattr(policy, "allowed_capabilities", None)
         port = getattr(commands, "port", None)
         data = self.coordinator.data or {}
+        strategy = getattr(self.coordinator, "strategy", None)
+        block_control = (
+            strategy == T300_READ_ESPHOME_COMBINED
+            or T300_BLOCK_CONTROLS.get(strategy) == capability
+        )
         return (
             super().available
             and _offered(self.coordinator, capability)
@@ -134,19 +201,16 @@ class T300Control(T300Entity):
             and data.get("software") == "0038"
             # Block profiles read F17 only as part of the command.
             and (
-                data.get("modbus_write_enabled") is True
-                or (
-                    T300_BLOCK_CONTROLS.get(getattr(self.coordinator, "strategy", None))
-                    == capability
-                    and not self.coordinator.reference_stopped
-                )
+                not self.coordinator.reference_stopped
+                if block_control
+                else data.get("modbus_write_enabled") is True
             )
             and not getattr(
                 getattr(self.coordinator, "acquisition", None), "recording", False
             )
         )
 
-    async def _async_command(self, method: str, value: Any) -> None:
+    async def _async_command(self, method: str, *args: Any) -> None:
         # A registry service may race a revocation after rendering the control.
         # Runtime methods recheck under the existing owner's operation lock.
         if not self.available:
@@ -155,7 +219,7 @@ class T300Control(T300Entity):
                 translation_key=control_error_key(self.coordinator),
             )
         try:
-            await getattr(self.coordinator, method)(value)
+            await getattr(self.coordinator, method)(*args)
         except CommandRejected as err:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
@@ -176,19 +240,22 @@ class T300Control(T300Entity):
                 translation_domain=DOMAIN, translation_key="t300_control_failed"
             ) from None
         finally:
-            # A missing echo can inhibit the control until reconciliation.
-            # Reflect that immediately without initiating a refresh.
+            # A failed preflight or a missing echo can disable all seven
+            # controls. Notify them from cache, without a new Modbus request.
             if self.hass and not self.available and not self.coordinator.closing:
-                self.async_write_ha_state()
+                if (
+                    getattr(self.coordinator, "strategy", None)
+                    == T300_READ_ESPHOME_COMBINED
+                ):
+                    self.coordinator.async_update_listeners()
+                else:
+                    self.async_write_ha_state()
 
 
-class T300LegionellaSwitch(T300Control, SwitchEntity):
-    """The configured D04 flag, without a hygiene-cycle success claim."""
+class T300SettingSwitch(T300Control, SwitchEntity):
+    """Expose the reported setting, not a relay or cycle completion."""
 
     entity_description: SwitchEntityDescription
-
-    def __init__(self, entry: T300ConfigEntry) -> None:
-        super().__init__(entry, SWITCH_DESCRIPTION)
 
     @property
     def available(self) -> bool:
@@ -199,11 +266,26 @@ class T300LegionellaSwitch(T300Control, SwitchEntity):
         value = self._value
         return value if type(value) is bool else None
 
+    async def _async_set(self, desired: bool) -> None:
+        await self._async_command(
+            "async_set_setting", self.entity_description.key, desired
+        )
+
     async def async_turn_on(self, **kwargs: Any) -> None:
-        await self._async_command("async_set_legionella", True)
+        await self._async_set(True)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        await self._async_command("async_set_legionella", False)
+        await self._async_set(False)
+
+
+class T300LegionellaSwitch(T300SettingSwitch):
+    """Keep the original D04 identity and command in both profiles."""
+
+    def __init__(self, entry: T300ConfigEntry) -> None:
+        super().__init__(entry, SWITCH_DESCRIPTION)
+
+    async def _async_set(self, desired: bool) -> None:
+        await self._async_command("async_set_legionella", desired)
 
 
 class T300TargetTemperatureNumber(T300Control, NumberEntity):
@@ -265,6 +347,45 @@ class T300TargetTemperatureNumber(T300Control, NumberEntity):
                 translation_domain=DOMAIN, translation_key="t300_invalid_control_value"
             ) from None
         await self._async_command("async_set_target_temperature", float(value))
+
+
+class T300SettingNumber(T300Control, NumberEntity):
+    """Use the same D01 and D03 units and exact write grid as the command."""
+
+    entity_description: NumberEntityDescription
+
+    def __init__(
+        self, entry: T300ConfigEntry, description: NumberEntityDescription
+    ) -> None:
+        super().__init__(entry, description)
+        setting = self._setting = SETTINGS[description.key]
+        self._attr_native_min_value = setting.minimum / setting.scale
+        self._attr_native_max_value = setting.maximum / setting.scale
+        self._attr_native_step = setting.step / setting.scale
+
+    @property
+    def available(self) -> bool:
+        return super().available and self.native_value is not None
+
+    @property
+    def native_value(self) -> float | None:
+        value = self._value
+        try:
+            self._setting.encode(value)
+        except ValueError:
+            return None
+        return value
+
+    async def async_set_native_value(self, value: float) -> None:
+        try:
+            self._setting.encode(value)
+        except ValueError:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="t300_invalid_control_value"
+            ) from None
+        await self._async_command(
+            "async_set_setting", self.entity_description.key, value
+        )
 
 
 class T300DeviceDateTime(T300Control, DateTimeEntity):

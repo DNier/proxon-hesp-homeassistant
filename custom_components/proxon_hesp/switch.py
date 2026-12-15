@@ -1,4 +1,4 @@
-"""Configure optional daylight saving time correction for one PROXON device."""
+"""Expose HESP clock sync or the switches in the selected T300 profile."""
 
 import logging
 from datetime import date, datetime, timedelta

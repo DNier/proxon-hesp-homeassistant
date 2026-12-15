@@ -74,7 +74,7 @@ async def calendar_entry(hass, monkeypatch, tmp_path, strategy):
             if mode[0] == "weekday":
                 clock[2] = 6
         else:
-            assert address in (0, 25)
+            assert address in (0, 1, 2, 3, 9, 10, 25)
             words[3, address] = value
         if mode[0] == "lost":
             raise TimeoutError
@@ -113,6 +113,104 @@ async def calendar_entry(hass, monkeypatch, tmp_path, strategy):
     finally:
         await hass.config_entries.async_unload(entry.entry_id)
     assert not opened
+
+
+@pytest.mark.parametrize("strategy", [c.T300_READ_ESPHOME_COMBINED])
+@pytest.mark.parametrize(
+    ("key", "addr", "desired", "raw", "wrong_field", "menu", "unit", "observed"),
+    [
+        (
+            "boost_configured",
+            1,
+            True,
+            1,
+            {"expected_legionella": "on"},
+            "C",
+            None,
+            "on",
+        ),
+        (
+            "operation_enabled",
+            2,
+            False,
+            0,
+            {"expected_legionella": "off"},
+            "A",
+            None,
+            "off",
+        ),
+        (
+            "heat_rod_target",
+            3,
+            44,
+            435,
+            {"expected_temperature": 43.5},
+            "D01",
+            "°C",
+            43.5,
+        ),
+        (
+            "display_standby",
+            9,
+            100,
+            100,
+            {"expected_temperature": 10},
+            "D03",
+            "min",
+            100,
+        ),
+        (
+            "pv_priority_configured",
+            10,
+            True,
+            1,
+            {"expected_legionella": "on"},
+            "D05",
+            None,
+            "on",
+        ),
+    ],
+)
+async def test_combined_reconciliation_uses_the_pending_menu_only(
+    hass, calendar_entry, key, addr, desired, raw, wrong_field, menu, unit, observed
+):
+    """An identical word in the D04 or B input cannot clear another setting."""
+    entry, calls, words, _, mode = calendar_entry
+    runtime = entry.runtime_data
+    mode[0] = "lost"
+    with pytest.raises(t300_commands.CommandUnconfirmed):
+        await runtime.async_set_setting(key, desired)
+    guard = runtime.reference_guard
+    token = guard.pending["operation_id"]
+    assert runtime.reported_values[key] is None
+    mode[0] = "ok"
+    await runtime.async_refresh()
+    assert runtime.last_update_success and guard.pending
+    assert len([item for item in calls if item[0] == 6]) == 1
+    calls.clear()
+    # Readback can differ from both the request and previous panel setting.
+    words[3, addr] = raw
+
+    async def reconcile(fields):
+        return await hass.services.async_call(
+            c.DOMAIN,
+            "reconcile_t300_command",
+            {"config_entry_id": entry.entry_id, "operation_id": token, **fields},
+            blocking=True,
+            return_response=True,
+        )
+
+    with pytest.raises(ServiceValidationError):
+        await reconcile(wrong_field)
+    assert not calls and guard.pending
+    result = await reconcile({"expected_raw": raw})
+    assert calls == [(4, 81, 1), (3, 0, 4) if addr < 4 else (3, 9, 2)]
+    assert result["address"] == addr and not result["write_attempted"]
+    assert result["display"]["menu"] == menu
+    assert result["display"]["unit"] == unit
+    assert result["display"]["observed"] == observed
+    assert guard.pending is None
+    assert runtime.reported_values[key] == (bool(raw) if unit is None else observed)
 
 
 @pytest.mark.parametrize("strategy", [c.T300_READ_ESPHOME_TARGET])

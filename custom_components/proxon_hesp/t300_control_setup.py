@@ -31,6 +31,7 @@ from .const import (
     T300_READ_ESPHOME_TARGET,
 )
 from .t300_commands import WritePolicy
+from .t300_settings import SETTINGS
 from .t300_strict_port import StrictPortConfig, T300StrictPort
 from .t300_write_guard import T300WriteGuard, WriteGuardError
 from .t300_write_plan import WriteRange
@@ -211,22 +212,38 @@ def _binding(entry, config):
     return original
 
 
-def _opted_in(entry, policy):
-    # Temperature control is a separate, explicitly selected profile. It
-    # cannot be inherited by the standard or read-only strategy.
-    if "target_temperature" in policy.allowed_capabilities and (
-        entry.options.get(CONF_T300_READ_STRATEGY) != T300_READ_ESPHOME_TARGET
-    ):
-        _fail("t300_control_opt_in_required")
-    for capability, option in (
-        ("legionella_config", CONF_T300_LEGIONELLA_CONTROL),
-        ("clock_minute_qualification", CONF_T300_CLOCK_MINUTE_QUALIFICATION),
-    ):
+def _opted_in(entry, policy) -> str | None:
+    """Validate the selected permissions and return the port's reference mode."""
+    strategy = entry.options.get(CONF_T300_READ_STRATEGY)
+    control = T300_BLOCK_CONTROLS.get(strategy)
+    if control == "combined":
+        from .t300_connection import MENU_B_0038
+
+        # Selecting the combined profile grants exactly its seven settings.
+        # Neither the old D04 toggle nor any stored clock permission applies.
         if (
-            capability in policy.allowed_capabilities
-            and entry.options.get(option) is not True
+            policy.allowed_capabilities != SETTINGS.keys()
+            or policy.temperature_range != MENU_B_0038
+        ):
+            _fail("invalid_t300_control_policy")
+        return control
+
+    options = {
+        "legionella_config": CONF_T300_LEGIONELLA_CONTROL,
+        "clock_minute_qualification": CONF_T300_CLOCK_MINUTE_QUALIFICATION,
+    }
+    for capability in policy.allowed_capabilities:
+        if capability == "target_temperature":
+            if strategy != T300_READ_ESPHOME_TARGET:
+                _fail("t300_control_opt_in_required")
+        elif (
+            capability not in options
+            or entry.options.get(options[capability]) is not True
         ):
             _fail("t300_control_opt_in_required")
+    if control and policy.allowed_capabilities != {control}:
+        _fail("invalid_t300_control_policy")
+    return control
 
 
 @dataclass(frozen=True, slots=True)
@@ -243,11 +260,10 @@ class PreparedControlOwner:
     _marker_data: dict
 
     def _validate_current(self):
-        _opted_in(self._entry, self.policy)
+        control = _opted_in(self._entry, self.policy)
         if (
             self._hass.is_stopping
-            or self.config.reference_control
-            != T300_BLOCK_CONTROLS.get(self._entry.options.get(CONF_T300_READ_STRATEGY))
+            or self.config.reference_control != control
             or self.port.config != self.config
             or self.guard.binding != _binding(self._entry, self.config)
             or self._entry.options.get(CONF_T300_CONTROL_GUARD_CREATED) is not True
@@ -386,12 +402,7 @@ async def async_prepare_control_owner(hass, entry, policy):
         or hass.is_stopping
     ):
         _fail("invalid_t300_control_entry")
-    _opted_in(entry, policy)
-    reference_control = T300_BLOCK_CONTROLS.get(
-        entry.options.get(CONF_T300_READ_STRATEGY)
-    )
-    if reference_control and policy.allowed_capabilities != {reference_control}:
-        _fail("invalid_t300_control_policy")
+    reference_control = _opted_in(entry, policy)
     locks = hass.data.setdefault(_LOCKS_KEY, {})
     lock = locks.setdefault(entry.entry_id, asyncio.Lock())
     async with lock:

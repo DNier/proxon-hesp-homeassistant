@@ -3,6 +3,27 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.17.2b16 – Sieben T300-Funktionen in einem Bedienprofil
+
+Unter **Einstellungen → Geräte & Dienste → PROXON HESP** kannst du beim
+T300-Eintrag das **Gemeinsame Bedienprofil (Beta)** auswählen. Beim Update
+bleibt dein bisheriges Profil erhalten. Die Auswahl sendet keinen Schreibbefehl.
+
+- Vier Schalter bedienen die Betriebsfreigabe, BOOST, den PV-Vorrang (D05)
+  und die Legionellenfunktion (D04).
+- Drei Zahlenfelder stellen den Warmwasser-Sollwert (Menü B), den
+  Heizstab-Sollwert (D01) und den Display-Standby in Minuten (D03) ein.
+  Die Eingabegrenzen für D01 und D03 sind vorläufig.
+- Nach einer Zeitüberschreitung oder einem Verbindungsfehler versucht HA im
+  gemeinsamen Profil automatisch wieder zu lesen. Der Abstand steigt von
+  30 Sekunden bis auf fünf Minuten. Bei fehlender Bestätigung bleibt die
+  Änderung bis zum ausdrücklichen Leseabgleich offen. HA sendet sie nie erneut.
+- Alle sieben Funktionen teilen sich die bisherige Verbindung. Der reguläre
+  Abfrageplan bleibt gleich. Das Profil kann die Geräteuhr nicht verstellen.
+
+Die Bedienung ist experimentell. Prüfe jede erste Änderung am Bedienteil.
+Nach dem Update über Marketplace Home Assistant neu starten.
+
 ## 0.17.2b15 – Offene T300-Änderungen mit dem Display abgleichen
 
 - Für den Leseabgleich eines offenen Auftrags kannst du die D04-Einstellung
