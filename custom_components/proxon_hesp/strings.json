@@ -681,6 +681,10 @@
         "config_entry_id": {
           "name": "Integration entry",
           "description": "Select the separate T300 entry."
+        },
+        "preview_datetime": {
+          "name": "Preview date and time",
+          "description": "Optional. Compare the display with a chosen local date and time in Home Assistant and calculate its weekday. Seconds are ignored. The T300 stays unchanged."
         }
       }
     },
@@ -798,6 +802,27 @@
     "t300_invalid_cursor": {
       "message": "The export cursor is invalid for this acquisition."
     },
+    "t300_clock_pending": {
+      "message": "A clock command is pending. Do not send it again. Check the displayed date and time and use the operation ID from diagnostics for a read-only check with proxon_hesp.reconcile_t300_clock_minute."
+    },
+    "t300_register_pending": {
+      "message": "A T300 setting is still unconfirmed. Do not send it again. Check the displayed value and use the operation ID from diagnostics for a read-only check with proxon_hesp.reconcile_t300_command."
+    },
+    "t300_write_permission_missing": {
+      "message": "The T300 did not report write permission through F17. Home Assistant sent no change."
+    },
+    "t300_before_value_changed": {
+      "message": "The current reading differs from the expected starting value. Home Assistant sent no change. Check the value on the device."
+    },
+    "t300_clock_minute_boundary": {
+      "message": "The reading was too close to a minute change. Home Assistant sent no change. Check the time again."
+    },
+    "t300_clock_invalid_request": {
+      "message": "The minute check requires seven valid calendar values in 24-hour format, a starting minute between 10 and 50 and a target exactly two minutes later."
+    },
+    "t300_preflight_expired": {
+      "message": "The time window for this change expired. Home Assistant sent no change. Check the current value on the device."
+    },
     "t300_control_unavailable": {
       "message": "This control is currently unavailable. Check the connection and permissions."
     },
@@ -815,6 +840,9 @@
     },
     "t300_reference_read_only": {
       "message": "A reference profile recording cannot include additional register groups."
+    },
+    "t300_invalid_clock_preview": {
+      "message": "Choose a preview date from the year 2000 onwards and a unique time in {zone}. A clock change can skip or repeat a local time."
     }
   },
   "selector": {

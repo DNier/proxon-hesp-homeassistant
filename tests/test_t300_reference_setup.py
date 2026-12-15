@@ -836,11 +836,24 @@ async def test_tank_sensors_resume_after_ninety_minute_outage(
         clock.advance(delay)
         reference_state.read_error = StrictPortError("connection_not_open")
 
+    diagnostics = runtime.read_diagnostics["reference"]
+    gap = diagnostics["current_read_gap"]
+    assert gap["first_failure"]["code"] == "timeout"
+    assert gap["first_failure"]["poll_id"] == 2
+    assert gap["failed_cycles"] == diagnostics["stop_rule"]["failed_cycles_total"] > 8
+    assert gap["before"]["words"] == [100, 20]
+    assert diagnostics["counter_59_60_seconds"] is None
     reference_state.read_error = None
-    reference_state.words.update({(4, 14): 1501, (4, 13): 1374})
+    reference_state.words.update({(4, 14): 1501, (4, 13): 1374, (4, 59): 9})
     await runtime.async_refresh()
     assert elapsed < 95 * 60
     assert [hass.states.get(key).state for key in sensors] == ["50.1", "37.4"]
     assert entry.runtime_data is runtime
     assert runtime.read_diagnostics["recovery"]["recovery_count"] == 1
+    diagnostics = runtime.read_diagnostics["reference"]
+    assert diagnostics["current_read_gap"] is None
+    completed = diagnostics["last_completed_read_gap"]
+    assert completed["first_failure"] == gap["first_failure"]
+    assert completed["after"]["words"] == [9, 20]
+    assert completed["counter_delta_seconds"] == -91
     assert runtime.commands is None

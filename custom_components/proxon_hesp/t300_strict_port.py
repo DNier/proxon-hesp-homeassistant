@@ -47,7 +47,7 @@ from .t300_read_diagnostics import (
     begin_read,
     mark_backend,
 )
-from .t300_reference import COUNTER_SNAPSHOT, REFERENCE_RANGES
+from .t300_reference import CLOCK_SNAPSHOT, COUNTER_SNAPSHOT, REFERENCE_RANGES
 
 REQUIRED_VERSIONS = {"tmodbus": "1.1.0", "modbus-connection": "4.12.8"}
 _OWNERS: dict[tuple[str, int], weakref.ReferenceType] = {}
@@ -555,7 +555,7 @@ class T300StrictPort:
         if snapshot:
             request = (function, address, count)
             if not (
-                (blocks and request == (3, 200, 7))
+                (blocks and request == CLOCK_SNAPSHOT)
                 or (self._reference_read_only and request == COUNTER_SNAPSHOT)
             ):
                 raise StrictPortError("reference_read_not_allowed")
@@ -640,7 +640,7 @@ class T300StrictPort:
 
     async def read_clock_words(self, check_current: Callable[[], None]) -> list[int]:
         """One explicit D06 block. Never used by polling."""
-        return await self._read(3, 200, 7, snapshot_check=check_current)
+        return await self._read(*CLOCK_SNAPSHOT, snapshot_check=check_current)
 
     async def read_counter_words(self, check_current: Callable[[], None]) -> list[int]:
         """One fixed input block on the existing read-only connection."""

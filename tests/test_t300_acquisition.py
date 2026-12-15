@@ -146,7 +146,7 @@ async def test_two_polls_are_serialized_and_closing_blocks_reads(acquisition_own
     assert unit.max_active == 1
     assert len(unit.calls) == 34
     owner.closing = True
-    with pytest.raises(t300.UpdateFailed, match="entry_unloading"):
+    with pytest.raises(asyncio.CancelledError, match="entry_unloading"):
         await owner._async_update_data()
     assert len(unit.calls) == 34
 

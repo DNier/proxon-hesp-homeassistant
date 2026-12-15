@@ -142,6 +142,15 @@ Marketplace. Preserve existing entities and user metadata. Synthetic transport,
 storage and entity tests remain evidence about the code, not a substitute for
 the display/device checks or the [actual reference-window review](T300_ANALYSIS.md).
 
+## Read-only date and time preview
+
+The optional `preview_datetime` on `read_t300_clock` compares a chosen minute
+against the same D06 observation used for the HA time comparison. The preview
+uses the HA zone selected for that invocation. It computes the ISO weekday
+and leaves H206 unchanged. A missing or ambiguous local minute fails before
+the device request. Input to the preview never arms an intent or supplies a
+baseline for a later write. No target is saved with the raw device reply.
+
 ## Bounded H201 minute qualification
 
 `t300_clock_minute_qualification` is a separate, disabled-by-default option.
@@ -168,8 +177,12 @@ twice and requires identical copies matching the selected before-image. After
 the pending intent is durable, lifecycle, policy, capture and freshness gates
 are checked again. The beginning of the last actual **H201** read request must
 be at most two seconds old before arming and at dispatch; a fresher H206 response
-does not replace this check. A slow durable save can therefore leave a
-pending intent without sending a frame; it cannot cause a late write.
+does not replace this check. In the block profile, the full preflight from
+firmware and F17 through both blocks must also remain under two seconds at
+arming and at the final SDK handoff. The standard profile retains its original
+single-word timing. A slow durable save can leave a pending intent without
+sending a frame. HA identifies the read-only reconciliation action for the
+pending capability, including when a later request concerns a different setting.
 
 Exactly one FC06 may target **holding register 201**. There is no retry,
 reconnect, rollback, FC16, calendar-field write, H206 write or GLT-address

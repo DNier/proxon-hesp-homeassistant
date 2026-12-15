@@ -592,3 +592,40 @@ async def test_slow_valid_response_is_logged_not_counted(reference):
     assert slow["recent"][0]["address"] == 11
     assert slow["max_duration_ms"] >= 250
     assert diag["stop_rule"]["failed_cycles_total"] == 0
+
+
+async def test_refresh_queued_behind_a_reload_does_not_report_a_device_error(
+    reference, caplog
+):
+    _, owner, unit = reference
+    await owner.async_refresh()
+    async with owner.operation_lock:
+        refresh = asyncio.create_task(owner.async_refresh())
+        await asyncio.sleep(0)
+        owner.closing = True
+    await refresh
+    assert "Error fetching T300 data" not in caplog.text
+    assert not owner.last_update_success
+    assert unit.calls == [(4, 81, 1), *EXPECTED]
+    assert owner.last_poll["poll_id"] == 1
+    assert owner.read_diagnostics["reference"]["current_read_gap"] is None
+    # A refused unload can resume polling and a genuine read failure still logs.
+    owner.closing = False
+    await owner.async_refresh()
+    assert owner.last_update_success
+    await fail_cycles(owner, unit, 1)
+    assert "Error fetching T300 data: T300 reference read failed" in caplog.text
+
+
+async def test_transport_error_during_unload_still_logs(reference, monkeypatch, caplog):
+    _, owner, unit = reference
+    await owner.async_refresh()
+
+    async def timeout(*_args):
+        owner.closing = True
+        raise StrictPortTimeoutError()
+
+    monkeypatch.setattr(unit, "read", timeout)
+    await owner.async_refresh()
+    assert "Error fetching T300 data: T300 reference read failed" in caplog.text
+    assert owner.read_diagnostics["reference"]["current_read_gap"]["failed_cycles"] == 1

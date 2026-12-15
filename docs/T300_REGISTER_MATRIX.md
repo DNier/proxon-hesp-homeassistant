@@ -96,6 +96,21 @@ Während einer Abfrage, nach einem Fehler oder Stopp sowie bei ungültigen
 Wörtern steht dort `null`. Der letzte vollständige Rohdatensatz bleibt zur
 Fehlersuche erhalten.
 
+Ab **0.17.2b13** hält `current_read_gap` den letzten vollständigen
+Zählerblock vor einer Serie gezählter Lesefehler, den ersten Fehler und
+die Zahl der Fehlzyklen fest. Beim ersten vollständigen Lesezyklus danach
+wechselt der Vergleich zu `last_completed_read_gap`. Dort bleibt er bis zur
+nächsten abgeschlossenen Lücke oder zum Neuladen des Eintrags erhalten.
+
+- `before` und `after` enthalten die Zyklusnummer, beide Rohwörter und den
+  Empfangszeitpunkt des Blocks in HA. Ohne vollständigen Vorwert bleibt
+  `before` leer.
+- `sample_interval_ns` misst den zeitlichen Abstand der beiden Antworten
+  mit der monotonen Uhr des HA-Systems. Der Ausfall kann kürzer gewesen sein.
+- `counter_delta_seconds` ist die Differenz der Zählerstände. Sie kann
+  negativ sein. Fehlt ein gültiger Stand, bleibt die Differenz leer.
+  Ein Rückgang allein beweist weder einen Stromausfall noch einen Neustart.
+
 Sieben historische und zwei weitere Überträge im Referenzprofil stützen
 die [Berechnung][Zeit]. Beim Wechsel von I59 = 7199 auf 30 erhöhte sich
 I60 um eins. Das ergab 31 Schritte in rund 31,2 Sekunden. Die

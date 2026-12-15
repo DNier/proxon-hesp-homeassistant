@@ -171,8 +171,9 @@ async def test_d04_on_block_plan(hass, monkeypatch, tmp_path, f17, delayed, fail
             assert calls == [(4, 81, 1), (3, 39, 1), (3, 25, 1), (6, 25, 1), (3, 25, 1)]
             assert states() == ["on", "on"]
         else:
-            with pytest.raises(ServiceValidationError):
+            with pytest.raises(ServiceValidationError) as error:
                 await turn_on()
+            assert error.value.translation_key == "t300_write_permission_missing"
             assert calls == [(4, 81, 1), (3, 39, 1)]
             assert states() == ["off", "off"]
         assert unit.commands.write_guard.pending is None
