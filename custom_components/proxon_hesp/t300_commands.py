@@ -156,10 +156,11 @@ class CommandUnconfirmed(RuntimeError):
         super().__init__(result.status)
 
 
-def _word(words: list[int]) -> int:
+def _word(words: list[int], *, count: int = 1) -> int:
+    """Return the leading register only from a complete response."""
     if (
         not isinstance(words, list)
-        or len(words) != 1
+        or len(words) != count
         or type(words[0]) is not int
         or not 0 <= words[0] < 0xFFFE
     ):
@@ -187,6 +188,16 @@ def pending_register(pending: dict) -> CommandResult:
         "pending_durable_intent",
         pending["operation_id"],
     )
+
+
+def validate_register_expectation(previous: CommandResult, expected_raw: int) -> None:
+    """Reject the wrong display or an impossible value before any device I/O."""
+    if type(expected_raw) is int:
+        if previous.capability == "legionella_config" and expected_raw in (0, 1):
+            return
+        if previous.capability == "target_temperature" and 50 <= expected_raw <= 800:
+            return
+    raise CommandRejected("invalid_expected_reconciliation_value")
 
 
 async def reconcile_register_readback(
@@ -352,8 +363,12 @@ class T300Commands:
         if pending is not None and pending["operation_id"] != own_operation_id:
             raise CommandRejected("t300_write_outcome_unconfirmed")
 
-    async def _read_target(self, capability: str, address: int) -> int:
-        word = _word(await self.port.read_holding_registers(address, 1))
+    async def _read_target(
+        self, capability: str, address: int, *, count: int = 1
+    ) -> int:
+        word = _word(
+            await self.port.read_holding_registers(address, count), count=count
+        )
         if capability == "legionella_config" and word not in (0, 1):
             raise ValueError("invalid_d04_readback")
         if capability == "target_temperature" and not 50 <= word <= 800:
@@ -667,11 +682,23 @@ class T300Commands:
                 raise CommandRejected("no_unconfirmed_t300_write")
             if previous.operation_id != expected_operation_id:
                 raise CommandRejected("t300_reconciliation_operation_changed")
+            validate_register_expectation(previous, expected_raw)
             try:
                 if _word(await self.port.read_input_registers(81, 1)) != 38:
                     raise CommandRejected("unsupported_t300_firmware")
                 self._lifecycle_gate(generation)
-                after = await self._read_target(previous.capability, previous.address)
+                # After changing to D04 or D06, H0 is only available as
+                # the leading word of the regular H0–H3 reference block.
+                profile = getattr(
+                    getattr(self.port, "config", None), "reference_control", None
+                )
+                use_block = previous.address == 0 and profile in (
+                    "legionella_config",
+                    CLOCK_MINUTE,
+                )
+                after = await self._read_target(
+                    previous.capability, previous.address, count=4 if use_block else 1
+                )
             except CommandRejected:
                 raise
             except Exception:
