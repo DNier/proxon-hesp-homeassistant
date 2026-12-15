@@ -15,6 +15,7 @@ from modbus_connection import ModbusError
 from .const import CONF_PROFILE, DOMAIN, PROFILE_T300
 from .t300_acquisition import CANDIDATES
 from .t300_clock import ClockDisplayError
+from .t300_clock_qualification import BERLIN, ClockMinuteResult, calendar_words
 from .t300_commands import CLOCK_MINUTE, CommandRejected, CommandUnconfirmed
 from .t300_write_plan import propose_clock
 
@@ -55,6 +56,20 @@ def control_error_key(coordinator, error=None) -> str:
     return "t300_control_unavailable"
 
 
+def _clock_response(result: ClockMinuteResult) -> dict:
+    """Keep the original intent separate from the verified local readback."""
+
+    def display(words: tuple[int, ...]) -> str:
+        hour, minute, _, day, month, year, _ = words
+        return f"{2000 + year:04d}-{month:02d}-{day:02d} {hour:02d}:{minute:02d}"
+
+    return {
+        **asdict(result),
+        "expected_before": display(result.before_words),
+        "observed_after": display(result.after_words) if result.after_words else None,
+    }
+
+
 def _integer(value):
     if type(value) is not int:
         raise vol.Invalid("Expected an integer")
@@ -65,10 +80,19 @@ ENTRY_SCHEMA = {vol.Required("config_entry_id"): cv.string}
 CLOCK_WORDS = vol.All(
     [vol.All(_integer, vol.Range(min=0, max=65535))], vol.Length(min=7, max=7)
 )
+# Neither a bare date nor 24:00 is a D06 time. HA can normalize both
+# to midnight, even advancing to the next date in the latter case.
+DISPLAY_MINUTE = r"^\d{4}-\d{2}-\d{2}[T ](?:[01]\d|2[0-3]):[0-5]\d"
 CLOCK_SCHEMA = {
     **ENTRY_SCHEMA,
-    vol.Required("expected_words"): CLOCK_WORDS,
+    vol.Exclusive("expected_datetime", "clock_display"): vol.All(
+        str,
+        vol.Match(DISPLAY_MINUTE + r"(:[0-5]\d)?\Z"),
+        cv.datetime,
+    ),
+    vol.Exclusive("expected_words", "clock_display"): CLOCK_WORDS,
 }
+REQUIRE_DISPLAY = cv.has_at_least_one_key("expected_datetime", "expected_words")
 START_SCHEMA = vol.Schema(
     {
         **ENTRY_SCHEMA,
@@ -236,11 +260,41 @@ def async_register_t300_services(hass: HomeAssistant) -> None:
                 translation_domain=DOMAIN, translation_key="t300_clock_read_failed"
             ) from None
 
+    def expected_clock(call: ServiceCall) -> list[int]:
+        """Resolve the selected current display before the first device read."""
+        zone = ZoneInfo(hass.config.time_zone)
+        try:
+            if (display := call.data.get("expected_datetime")) is not None:
+                expected = propose_clock(
+                    display.replace(tzinfo=zone), timezone=zone, before_format=1
+                )
+                words = [value for _, value in expected.readback_expectation]
+            else:
+                words = call.data["expected_words"]
+                calendar_words(words, timezone=zone)
+            if "target_minute" in call.data:
+                target = [words[0], call.data["target_minute"], *words[2:]]
+                calendar_words(target, timezone=zone)
+            # The existing journal also validates both minutes in Berlin.
+            # Name that zone when it is the one rejecting the display.
+            if zone.key != BERLIN.key:
+                zone = BERLIN
+                calendar_words(words, timezone=zone)
+                if "target_minute" in call.data:
+                    calendar_words(target, timezone=zone)
+            return words
+        except ValueError, OverflowError:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="t300_invalid_clock_display",
+                translation_placeholders={"zone": zone.key},
+            ) from None
+
     async def qualify_clock_minute(call: ServiceCall) -> dict:
         coordinator = runtime(call)
         try:
             result = await coordinator.async_qualify_clock_minute(
-                expected_words=call.data["expected_words"],
+                expected_words=expected_clock(call),
                 target_minute=call.data["target_minute"],
             )
         except CommandRejected as err:
@@ -258,13 +312,13 @@ def async_register_t300_services(hass: HomeAssistant) -> None:
                 translation_domain=DOMAIN,
                 translation_key="t300_invalid_control_value",
             ) from None
-        return asdict(result)
+        return _clock_response(result)
 
     async def reconcile_clock_minute(call: ServiceCall) -> dict:
         coordinator = runtime(call)
         try:
             result = await coordinator.async_reconcile_clock_minute(
-                expected_words=call.data["expected_words"],
+                expected_words=expected_clock(call),
                 operation_id=call.data["operation_id"],
             )
         except CommandRejected, ValueError:
@@ -272,7 +326,7 @@ def async_register_t300_services(hass: HomeAssistant) -> None:
                 translation_domain=DOMAIN,
                 translation_key="t300_reconciliation_failed",
             ) from None
-        return asdict(result)
+        return _clock_response(result)
 
     hass.services.async_register(
         DOMAIN,
@@ -309,12 +363,8 @@ def async_register_t300_services(hass: HomeAssistant) -> None:
         schema=vol.Schema(
             {
                 **ENTRY_SCHEMA,
-                # cv.datetime alone interprets a bare date as midnight.
                 vol.Optional("preview_datetime"): vol.All(
-                    vol.Any(
-                        datetime,
-                        vol.All(str, vol.Match(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}")),
-                    ),
+                    vol.Any(datetime, vol.All(str, vol.Match(DISPLAY_MINUTE))),
                     cv.datetime,
                 ),
             }
@@ -325,13 +375,16 @@ def async_register_t300_services(hass: HomeAssistant) -> None:
         DOMAIN,
         "qualify_t300_clock_minute",
         qualify_clock_minute,
-        schema=vol.Schema(
-            {
-                **CLOCK_SCHEMA,
-                vol.Required("target_minute"): vol.All(
-                    _integer, vol.Range(min=12, max=52)
-                ),
-            }
+        schema=vol.All(
+            vol.Schema(
+                {
+                    **CLOCK_SCHEMA,
+                    vol.Required("target_minute"): vol.All(
+                        _integer, vol.Range(min=12, max=52)
+                    ),
+                }
+            ),
+            REQUIRE_DISPLAY,
         ),
         supports_response=SupportsResponse.ONLY,
     )
@@ -339,13 +392,16 @@ def async_register_t300_services(hass: HomeAssistant) -> None:
         DOMAIN,
         "reconcile_t300_clock_minute",
         reconcile_clock_minute,
-        schema=vol.Schema(
-            {
-                **CLOCK_SCHEMA,
-                vol.Required("operation_id"): vol.All(
-                    cv.string, vol.Match(r"^[0-9a-f]{32}$")
-                ),
-            }
+        schema=vol.All(
+            vol.Schema(
+                {
+                    **CLOCK_SCHEMA,
+                    vol.Required("operation_id"): vol.All(
+                        cv.string, vol.Match(r"^[0-9a-f]{32}$")
+                    ),
+                }
+            ),
+            REQUIRE_DISPLAY,
         ),
         supports_response=SupportsResponse.ONLY,
     )

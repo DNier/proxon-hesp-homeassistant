@@ -8,10 +8,12 @@ display acceptance are separate from publication and synthetic checks.
 A supervised field check on the reference installation (software 0038,
 December 2026) switched D04 from off to on and back to off, one explicit
 request each. Both writes returned their FC06 echo and matched the readback,
-and the display confirmed the change. While D04 was on, the controller reported its heat-rod relay on
-for about 95 seconds. This establishes the D04 write path on that device; it
-does not establish the device's high-temperature schedule, its temperature
-or other firmware.
+and the display confirmed the change. The controller reported its heat-rod
+relay on for about 95 seconds. The shared meter showed a rise of about
+1.49 kW near activation and a drop of about 1.50 kW near deactivation.
+Other loads share this meter. These observations support the relay report
+but leave the high-temperature schedule, completed cycle and behavior on
+other firmware unverified.
 
 The bounded minute experiment does not qualify complete date/time control.
 
@@ -157,12 +159,20 @@ baseline for a later write. No target is saved with the raw device reply.
 Enabling D04 never grants this capability. No DateTime entity, automatic clock
 sync or general raw-register writer is offered.
 
-The response-only `qualify_t300_clock_minute` action requires the selected entry,
-an explicit seven-word `expected_words` before-image and `target_minute` exactly
-two minutes larger. The before-minute must be 10–50. The words must decode as a
-valid, unambiguous `Europe/Berlin` calendar with a matching ISO weekday and format
-1. Twelve-hour mode, DST folds/gaps and unsupported calendars are rejected.
-Berlin is an explicit validation context, not a detected device timezone.
+The response-only `qualify_t300_clock_minute` action requires the selected
+entry, exactly one representation of the current D06 display and a
+`target_minute` exactly two minutes larger. The before-minute must be 10–50.
+
+- `expected_datetime` takes the local 24-hour display without an offset,
+  e.g. `"2026-01-02 16:13"`. HA discards seconds and derives the ISO weekday.
+- `expected_words` accepts the seven H200–206 values in order, e.g.
+  `[16, 13, 5, 2, 1, 26, 1]`. The example target minute is `15`.
+
+Both forms require a matching weekday, format 1 and valid, unambiguous
+local minutes for the current display and target. The service checks the
+current HA zone. The executor and journal retain the `Europe/Berlin`
+validation context. Neither zone is detected from the device. Bare dates
+and 24:00 are invalid, including in the read-only preview.
 
 The standard strategy reads the seven fields individually. In the D06
 reference variant each calendar observation uses two complete FC03 responses
@@ -170,6 +180,14 @@ from H200 through H206. No fallback to individual reads is attempted. The
 read-only clock comparison requests a single block and never arms a command.
 The separate read-only reconciliation of a pending minute request requires
 two matching blocks and a firmware check on the current connection.
+
+The in-memory diagnostic `read_diagnostics.last_clock_check` describes the
+most recent preflight, readback or reconciliation pair. It compares each
+complete copy with the frozen expectation for that phase, even when the
+calendar fails decoding or the copies differ. A single copy leaves
+`copies_equal` null. Neither a field match nor two identical responses
+establish receipt of a write acknowledgement. The comparison never supplies
+preflight values or resolves an operation. It adds no requests.
 
 The same strict owner, operation lock and global durable guard cover D04 and
 this action. The executor freshly reads firmware and F17, then all seven words
@@ -205,10 +223,14 @@ guard to downgrade. Rollback requires a decoder-compatible build, or explicitly
 disabled controls with the complete history preserved for operator investigation;
 read-only recovery does not resolve an uncertain write.
 
-Only `reconcile_t300_clock_minute`, naming the pending operation and an explicit
-current seven-word image, can clear that clock uncertainty after fresh complete
-double reads. It requires no writer, F17 permission or enabled write option,
-and records `acknowledged=false`; it does not invent the missing original ACK.
+Only `reconcile_t300_clock_minute`, naming the pending operation and the
+current D06 display in either form above, can clear that clock uncertainty
+after fresh complete double reads. Any valid minute is allowed for this
+read-only comparison. It requires no writer, F17 permission or enabled write
+option and records `acknowledged=false`. Both successful actions return
+`expected_before` from the original intent and `observed_after` from the
+verified readback as local YYYY-MM-DD HH:MM alongside the original words.
+A later observation may differ from the requested minute.
 Setup and polling never reconcile automatically. The generic single-register
 reconciliation action cannot resolve a clock intent.
 

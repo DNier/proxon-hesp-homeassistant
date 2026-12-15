@@ -143,6 +143,14 @@ async def test_unknown_outcome_blocks_all_capabilities_and_survives_reload(
         await run(command)
     assert guard.pending is not None and command.inhibited
     assert command.port.writes == 1
+    if mode == "preserved_changed":
+        trace = command.last_clock_check.snapshot()
+        assert trace["phase"] == "readback" and trace["copies_equal"] is True
+        assert all(
+            r["differences"]
+            == {"H200": {"expected": WORDS[0], "observed": WORDS[0] + 1}}
+            for r in trace["replies"]
+        )
     assert (
         sum(c == (3, 206) for c in command.port.calls) <= 8
     )  # before + <=3double readbacks

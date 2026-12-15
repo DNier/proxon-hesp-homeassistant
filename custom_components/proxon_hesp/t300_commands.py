@@ -23,6 +23,7 @@ from .t300_clock_qualification import (
     MAX_READBACKS,
     MAX_SECONDS,
     CalendarObservation,
+    ClockCheck,
     ClockMinuteResult,
     before_deadline,
     calendar_words,
@@ -242,6 +243,7 @@ class T300Commands:
         can_write: Callable[[], bool] | None = None,
         check_clock_request: Callable[[], None] | None = None,
         on_result: Callable[[CommandResult | ClockMinuteResult], None] | None = None,
+        on_uncertain_register: Callable[[str], None] | None = None,
     ) -> None:
         if not isinstance(policy, WritePolicy):
             raise ValueError("invalid_t300_write_policy")
@@ -252,10 +254,12 @@ class T300Commands:
         self._can_write = can_write or (lambda: True)
         self._check_clock_request = check_clock_request or (lambda: None)
         self._on_result = on_result
+        self._on_uncertain_register = on_uncertain_register
         self._closed = False
         self._generation = 0
         self.policy = policy
         self.last_result: CommandResult | ClockMinuteResult | None = None
+        self.last_clock_check: ClockCheck | None = None
         self._unconfirmed: CommandResult | ClockMinuteResult | None = None
 
     @property
@@ -391,6 +395,15 @@ class T300Commands:
             operation_id,
         )
         self._unconfirmed = self.last_result = result
+        # Invalidate the previous display under the operation lock. Never
+        # publish an unconfirmed readback as a successful command result.
+        if (
+            self._on_uncertain_register is not None
+            and write_attempted is not False
+            and not self._closed
+            and self._is_current()
+        ):
+            self._on_uncertain_register(intent.capability)
         return result
 
     async def apply(
@@ -674,7 +687,8 @@ class T300Commands:
             self._unconfirmed = None
             return self._confirmed(result)
 
-    async def _clock_observation(self, deadline, generation):
+    async def _clock_observation(self, deadline, generation, trace: ClockCheck):
+        self.last_clock_check = trace
         control = getattr(getattr(self.port, "config", None), "reference_control", None)
         if control:
             return await read_block_calendar(
@@ -682,9 +696,13 @@ class T300Commands:
                 deadline,
                 lambda: self._lifecycle_gate(generation),
                 before_dispatch=self._check_clock_request,
+                trace=trace,
             )
         return await read_calendar(
-            self.port, deadline, check_current=lambda: self._lifecycle_gate(generation)
+            self.port,
+            deadline,
+            check_current=lambda: self._lifecycle_gate(generation),
+            trace=trace,
         )
 
     async def qualify_clock_minute(
@@ -731,7 +749,11 @@ class T300Commands:
             try:
                 check_before_read()
                 await before_deadline(self._preflight(check_before_read), deadline)
-                before = await self._clock_observation(deadline, generation)
+                before = await self._clock_observation(
+                    deadline,
+                    generation,
+                    ClockCheck("preflight", intent.before_words, None),
+                )
                 check_before_read()
                 if before.words != intent.before_words:
                     raise CommandRejected("t300_clock_before_value_changed")
@@ -802,7 +824,11 @@ class T300Commands:
             after = None
             for _ in range(MAX_READBACKS):
                 try:
-                    observation = await self._clock_observation(deadline, generation)
+                    observation = await self._clock_observation(
+                        deadline,
+                        generation,
+                        ClockCheck("readback", intent.target_words, operation_id),
+                    )
                 except asyncio.CancelledError:
                     unconfirmed("cancelled_during_readback", after)
                     raise
@@ -877,7 +903,7 @@ class T300Commands:
         def check_current():
             self._lifecycle_gate(generation)
 
-        async def observe(deadline):
+        async def observe(deadline, trace):
             self._check_clock_request()
             firmware = _word(
                 await before_deadline(self.port.read_input_registers(81, 1), deadline)
@@ -885,7 +911,7 @@ class T300Commands:
             if firmware != 38:
                 raise CommandRejected("unsupported_t300_firmware")
             self._lifecycle_gate(generation)
-            return await self._clock_observation(deadline, generation)
+            return await self._clock_observation(deadline, generation, trace)
 
         def on_confirmed(result):
             self._unconfirmed = None
@@ -909,7 +935,7 @@ async def reconcile_clock_readback(
     operation_lock: asyncio.Lock,
     write_guard: T300WriteGuard | None,
     check_current: Callable[[], None],
-    observe: Callable[[float], Awaitable[CalendarObservation]],
+    observe: Callable[[float, ClockCheck], Awaitable[CalendarObservation]],
     on_confirmed: Callable[[ClockMinuteResult], None],
 ) -> ClockMinuteResult:
     """Resolve exactly one known H201 operation without acquiring a writer."""
@@ -943,7 +969,9 @@ async def reconcile_clock_readback(
         ):
             raise CommandRejected("t300_clock_reconciliation_operation_changed")
         try:
-            observed = await observe(deadline)
+            observed = await observe(
+                deadline, ClockCheck("reconciliation", expected, expected_operation_id)
+            )
         except CommandRejected:
             raise
         except Exception:

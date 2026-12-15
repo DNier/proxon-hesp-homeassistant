@@ -32,6 +32,7 @@ from .const import (
 from .t300_acquisition import INDEPENDENT_GROUPS, T300Acquisition
 from .t300_clock import ClockDisplayError, decode_clock, describe_clock
 from .t300_clock_qualification import (
+    ClockCheck,
     ClockMinuteResult,
     before_deadline,
     read_block_calendar,
@@ -216,12 +217,15 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
         self._reference_current_reads = []
         self._reference_complete_reads = []
         self._reference_raw = {}
+        self._reference_relay_observations: dict[tuple[int, ...], dict] = {}
         self._reference_consecutive_failed_cycles = 0
         self._reference_failed_cycles_total = 0
         self._reference_cycle_failures = []
         self._reference_open_gap = None
         self._reference_last_gap = None
         self._last_manual_clock_reply = None
+        self._reader_clock_check: ClockCheck | None = None
+        self._last_manual_counter_reply = None
         self._reference_reopens = 0
         self._reference_slow = {"count": 0, "max_duration_ms": None, "recent": []}
         self._minute_edge_waits = 0
@@ -253,6 +257,7 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             "clock_observation": None,
         }
         self._target_raw: int | None = None
+        self._stale_setting: str | None = None
         self._bound_control_binding: dict | None = None
         # HA replaces these immutable mappings before scheduling the update
         # listener. An off/on change still revokes the previous generation.
@@ -323,6 +328,34 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             "seconds": 7200 * high + low if valid else None,
         }
 
+    def _record_reference_relays(self) -> None:
+        """Keep bounded I23 evidence for each of the 32 binary I24–28 patterns."""
+        for block in self._reference_complete_reads:
+            if (block["function"], block["address"], block["count"]) != (4, 23, 6):
+                continue
+            if block["poll_id"] != self._poll_id or block["error"] is not None:
+                return
+            words = block["words"]
+            relays = tuple(words[1:])
+            if words[0] in _INVALID_WORDS or any(bit not in (0, 1) for bit in relays):
+                return
+            sample = {
+                "poll_id": self._poll_id,
+                "request_end_utc": block["request_end_utc"],
+                "words": list(words),
+            }
+            group = self._reference_relay_observations.setdefault(
+                relays, {"samples": 0, "first": sample, "first_different_i23": None}
+            )
+            group["samples"] += 1
+            group["last"] = sample
+            if (
+                group["first_different_i23"] is None
+                and words[0] != group["first"]["words"][0]
+            ):
+                group["first_different_i23"] = sample
+            return
+
     def _finish_reference_gap(self) -> None:
         """Keep the first complete result after a gap, even if I59/I60 is invalid."""
         gap = self._reference_open_gap
@@ -348,7 +381,13 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
     @property
     def read_diagnostics(self) -> dict:
         """Expose observations without polling or altering connection state."""
+        clock_check = getattr(
+            self.commands, "last_clock_check", self._reader_clock_check
+        )
         result = {
+            "last_clock_check": clock_check.snapshot()
+            if clock_check is not None
+            else None,
             "poll_reads": self._read_observations.snapshot(),
             "transport": getattr(self.unit, "read_diagnostics", None),
             "last_successful_poll": copy.deepcopy(self._last_successful_poll),
@@ -404,10 +443,16 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                     self._reference_complete_reads
                 ),
                 "last_complete_raw_words": dict(self._reference_raw),
+                "relay_observations": copy.deepcopy(
+                    list(self._reference_relay_observations.values())
+                ),
                 "counter_59_60_seconds": self._reference_counter_seconds(),
                 "current_read_gap": copy.deepcopy(self._reference_open_gap),
                 "last_completed_read_gap": copy.deepcopy(self._reference_last_gap),
                 "last_manual_clock_reply": copy.deepcopy(self._last_manual_clock_reply),
+                "last_manual_counter_reply": copy.deepcopy(
+                    self._last_manual_counter_reply
+                ),
                 "guard_history_present": guard is not None,
                 "guard_ready": guard.ready if guard is not None else None,
                 "pending": copy.deepcopy(guard.pending) if guard is not None else None,
@@ -479,6 +524,7 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             can_write=self._control_write_ready,
             check_clock_request=self._check_clock_request,
             on_result=self._control_result,
+            on_uncertain_register=self._invalidate_setting,
         )
         self._bound_control_binding = write_guard.binding
         self._bound_control_owner = getattr(self, "control_owner", None)
@@ -553,6 +599,22 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             )
         )
 
+    def _invalidate_setting(self, capability: str) -> None:
+        # There can be only one pending operation. Preserve the last complete
+        # sample for diagnostics while hiding just the affected setting in HA.
+        self._stale_setting = (
+            "legionella_configured" if capability == "legionella_config" else capability
+        )
+        self.async_update_listeners()
+
+    @property
+    def reported_values(self) -> dict | None:
+        """Only show a setting again after a fresh poll or explicit reconciliation."""
+        key = self._stale_setting
+        if key and self.data and key in self.data:
+            return {**self.data, key: None}
+        return self.data
+
     def _control_result(self, result: CommandResult | ClockMinuteResult) -> None:
         # Called while the same operation lock still serializes polls and the
         # full command. A later poll can never be overwritten by this readback.
@@ -583,6 +645,7 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             return
         if result.after_raw is None:
             return
+        self._stale_setting = None
         if result.capability == "legionella_config":
             configured = bool(result.after_raw)
             self.control_state["legionella_config"] = configured
@@ -739,7 +802,7 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
         """Return raw evidence only. No units, inferred labels or sensor updates."""
         words, start, end = await self._manual_snapshot(counters=True)
         function, address, count = COUNTER_SNAPSHOT
-        return {
+        reply = {
             "software": self._reference_software,
             "function": function,
             "address": address,
@@ -748,6 +811,8 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             "observed_from_utc": start.isoformat(),
             "observed_until_utc": end.isoformat(),
         }
+        self._last_manual_counter_reply = copy.deepcopy(reply)
+        return reply
 
     async def async_qualify_clock_minute(self, *, expected_words, target_minute):
         """One explicitly requested experiment; never expose a DateTime control."""
@@ -849,7 +914,7 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             )
         guard, unit, check_current = self._reference_readback_owner()
 
-        async def observe(deadline):
+        async def observe(deadline, trace):
             # The normal seven blocks never recheck I81. Only an explicit
             # reconciliation after a reopen needs a new firmware observation.
             self._check_clock_request()
@@ -861,11 +926,13 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                     check_current()
                     if firmware != [38]:
                         raise CommandRejected("unsupported_t300_firmware")
+                self._reader_clock_check = trace
                 return await read_block_calendar(
                     unit,
                     deadline,
                     check_current,
                     before_dispatch=self._check_clock_request,
+                    trace=trace,
                 )
             except (ModbusError, OSError) as exc:
                 await self._snapshot_read_failure(exc)
@@ -1444,7 +1511,10 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
 
     async def _async_update_data(self) -> dict:
         try:
-            return await self._refresh_tank()
+            values = await self._refresh_tank()
+            # A new sample restores the sensor, never the pending write.
+            self._stale_setting = None
+            return values
         except _ReadingNotAllowed as err:
             # A reload can retire the owner while a refresh waits for the
             # operation lock or the minute boundary. Let HA mark that refresh
@@ -1485,6 +1555,7 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                     if self.reference_retry_pending:
                         self._read_recovery.connected()
                     self._finish_reference_gap()
+                    self._record_reference_relays()
                     self._reference_consecutive_failed_cycles = 0
                     self._read_failure_logged = False
                 return values

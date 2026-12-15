@@ -3,6 +3,33 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.17.2b14 – T300-Displayzeit und Relaisdiagnose
+
+- Für den begrenzten Minutenversuch und den Leseabgleich eines offenen
+  Auftrags kannst du Datum und Uhrzeit aus D06 direkt angeben. Die Eingabe
+  der sieben Rohwerte bleibt möglich. Die Antwort stellt den erwarteten
+  Ausgangswert dem abgelesenen Stand gegenüber. Eine freie Änderung von
+  Datum und Uhrzeit ist weiterhin offen.
+- Bei einer D06-Prüfung zeigt die Diagnose, welche Kalenderfelder vom
+  erwarteten Wert abweichen und ob beide Antworten übereinstimmen.
+  Bei ungültigen oder mehrdeutigen Ortszeiten nennt HA die betroffene
+  Zeitzone.
+- Die Diagnose der Referenzprofile merkt sich, welche I23-Werte zusammen
+  mit den fünf Relais gemeldet wurden. Auch kurz beobachtete Kombinationen
+  bleiben bis zum Neuladen des Eintrags sichtbar. Die Bedeutung von I23
+  ist noch ungeklärt.
+- Nach einem manuellen Abruf von I47 bis I56 enthält die Diagnose die
+  letzte erfolgreiche Antwort samt Zeitpunkt. Prüfe bei einem späteren
+  Lesefehler das Datum dieser Antwort.
+- Bleibt eine Änderung von D04 oder des Warmwasser-Sollwerts unbestätigt,
+  zeigen Sensor und Karte den alten Wert bis zur nächsten vollständigen
+  Lesung oder zum erfolgreichen Abgleich nicht mehr an. Ein regulärer
+  Lesezyklus lässt den offenen Auftrag bestehen.
+
+Die sieben Lesegruppen, die automatische Wiederverbindung und die
+Schreibfreigaben bleiben unverändert. Nach dem Update über Marketplace
+Home Assistant neu starten.
+
 ## 0.17.2b13 – T300-Diagnose nach einer Leselücke
 
 - Die Diagnose der Referenzprofile hält den ersten Lesefehler und die

@@ -50,7 +50,7 @@ async def async_get_config_entry_diagnostics(
             "read_only": True,
             **strategy_info,
             "last_update_success": coordinator.last_update_success,
-            "values": coordinator.data,
+            "values": getattr(coordinator, "reported_values", coordinator.data),
             "last_poll": getattr(coordinator, "last_poll", {}),
             "read_diagnostics": getattr(coordinator, "read_diagnostics", None),
             "acquisition": (

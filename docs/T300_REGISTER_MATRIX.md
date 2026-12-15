@@ -61,11 +61,14 @@ weiterlaufen. Die Karte zeigt die einzelnen Meldungen deshalb unabhängig an.
 Die Abstände bezeichnen Aktualisierungen in HA. Der genaue Schaltzeitpunkt am
 Gerät und der Zweck der R6-Aktivierung bleiben offen.
 
-In 1.215 vollständigen Stichproben des Referenzprofils war I23 bei aktivem
+In 1.306 vollständigen Stichproben des Referenzprofils war I23 bei aktivem
 R2 oder R6 jeweils 4, sonst 2. Dazu gehören acht Antworten mit R6 ein und R2
 aus sowie vier mit allein aktivem R5. Für den oben beschriebenen gemeinsamen
 Ein-Zustand von R2 und R6 liegt kein gleichzeitiger I23-Rohwert vor.
 Die beobachtete Übereinstimmung reicht für eine Zuordnung von I23 noch nicht aus.
+Ab **0.17.2b14** erfasst die [Relaisdiagnose](T300.md#esphome-referenzprofil)
+auch die erste Abweichung von I23 bei gleicher Relaisstellung. R3 und R4
+waren in den bisherigen 1.306 Antworten stets ausgeschaltet.
 
 ## Neue Anzeigen in Home Assistant
 

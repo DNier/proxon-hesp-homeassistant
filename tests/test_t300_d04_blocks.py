@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
@@ -24,6 +24,7 @@ from tests.test_t300 import WORDS
         (0, False, None),
         (1, False, None),
         (1, True, None),
+        (1, False, (6, 25, 1)),
         (1, False, (4, 81, 1)),
         (1, False, (3, 0, 4)),
     ],
@@ -71,6 +72,8 @@ async def test_d04_on_block_plan(hass, monkeypatch, tmp_path, f17, delayed, fail
         assert addr == 25 and word == 1
         calls.append((6, addr, word))
         words[3, addr] = word
+        if calls[-1] == failure:
+            raise TimeoutError
         return word
 
     for name, value in {
@@ -111,7 +114,7 @@ async def test_d04_on_block_plan(hass, monkeypatch, tmp_path, f17, delayed, fail
             form["flow_id"], {**selection, c.CONF_T300_LEGIONELLA_CONTROL: True}
         )
         assert result["type"] == "create_entry" and not calls
-        if failure:
+        if failure and failure[0] != 6:
             assert not await hass.config_entries.async_setup(entry.entry_id)
             await hass.async_block_till_done()
             assert entry.state is ConfigEntryState.SETUP_ERROR
@@ -166,6 +169,20 @@ async def test_d04_on_block_plan(hass, monkeypatch, tmp_path, f17, delayed, fail
                 "switch", "turn_on", {"entity_id": switch}, blocking=True
             )
 
+        if failure:
+            # The peer applies D04, then the reply is lost. No usable readback.
+            with pytest.raises(HomeAssistantError) as error:
+                await turn_on()
+            assert error.value.translation_key == "t300_register_pending"
+            assert calls == [(4, 81, 1), (3, 39, 1), (3, 25, 1), (6, 25, 1)]
+            assert words[3, 25] == 1
+            assert states() == ["unavailable", "unavailable"]
+            assert (
+                float(hass.states.get(entity("sensor", "target_temperature")).state)
+                == 49.5
+            )
+            assert unit.commands.write_guard.pending is not None
+            return
         if f17:
             await turn_on()
             assert calls == [(4, 81, 1), (3, 39, 1), (3, 25, 1), (6, 25, 1), (3, 25, 1)]
