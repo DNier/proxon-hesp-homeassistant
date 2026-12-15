@@ -15,6 +15,7 @@
     tank_middle: ["Tank Mitte", "Middle"],
     tank_bottom: ["Tank unten", "Bottom"],
     target_temperature: ["Sollwert", "Target"],
+    heating_end_estimate: ["Heizende", "Heating ends"],
     legionella_configured: ["Legionellenschutz", "Legionella protection"],
     boost_configured: ["Boost", "Boost"],
   };
@@ -52,6 +53,13 @@
     new Intl.NumberFormat(locale, { maximumFractionDigits: precision, minimumFractionDigits: precision })
   ));
 
+  // The prediction and its freshness limit are absolute instants from HA.
+  // A local time without an offset could be hours off on a travelling phone.
+  function instant(value) {
+    return typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)$/.test(value)
+      ? Date.parse(value) : NaN;
+  }
+
   function reading(key, obj, lang) {
     const value = obj?.state;
     if (domain(key) === "binary_sensor") {
@@ -83,6 +91,11 @@
   const callouts = groups.map(([key, ...details]) => '<div class="tile ' + key + '">' +
     section(key) + details.map(detail => section(detail, "detail")).join("") + '</div>').join("");
   const footer = Object.keys(settings).map(key => section(key, "setting")).join("");
+  const forecast = `<button type="button" class="tile forecast" data-key="heating_end_estimate" disabled hidden>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>
+    </svg><span></span><strong></strong>
+  </button>`;
   // Same fan and compressor symbols as the airflow card. Each module loads independently.
   const schematic = `<svg class="machine" viewBox="0 0 220 408" aria-hidden="true">
     <defs>
@@ -238,7 +251,7 @@ h2{font-size:clamp(1.05rem,2.1cqw,1.5rem);font-weight:680;line-height:1.2;overfl
 .tile{position:absolute;translate:0 -50%;box-sizing:border-box;min-width:0;width:clamp(150px,21%,310px);
   background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:3px}
 .fan_relay,.temp_evaporator,.heat_rod_relay{right:68%}
-.compressor_relay,.tank_middle,.tank_bottom{left:68%}
+.compressor_relay,.tank_middle,.tank_bottom,.forecast{left:68%}
 .fan_relay,.compressor_relay{top:15%}
 .fan_relay{--accent:var(--mint)}
 .compressor_relay{--accent:var(--red)}
@@ -281,7 +294,7 @@ button strong{font-size:clamp(.93rem,1.66cqw,1.22rem);font-weight:650;font-varia
   .tile:not(.target_temperature){width:28%}
   .tile:not(.target_temperature) button{padding-inline:6px}
   .fan_relay,.temp_evaporator,.heat_rod_relay{right:70%}
-  .compressor_relay,.tank_middle,.tank_bottom{left:70%}
+  .compressor_relay,.tank_middle,.tank_bottom,.forecast{left:70%}
   .machine{width:36%;height:100%}
   .target_temperature strong{font-size:.92rem}
   .reading{flex-direction:column;align-items:flex-start;gap:2px}
@@ -315,6 +328,7 @@ button strong{font-size:clamp(.93rem,1.66cqw,1.22rem);font-weight:650;font-varia
   .fan_relay{grid-area:fan}.compressor_relay{grid-area:comp}
   .temp_evaporator{grid-area:evap}.heat_rod_relay{grid-area:rod}
   .plot:has(.target_temperature button[hidden]){grid-template-areas:"tank mid" "tank bottom" "fan comp" "evap rod"}
+  .plot:has(.forecast:not([hidden])){grid-template-areas:"tank target" "tank eta" "tank mid" "tank bottom" "fan comp" "evap rod"}
   :is(.tank_middle,.tank_bottom,.target_temperature) button.reading{
     height:100%;padding:7px 12px;align-items:flex-start;justify-content:center;gap:2px;line-height:1.2}
   button{min-height:44px;overflow-wrap:anywhere;line-height:1.25}
@@ -383,11 +397,15 @@ button strong{font-size:clamp(.93rem,1.66cqw,1.22rem);font-weight:650;font-varia
     .machine{width:37%;height:100%}
     .tile:not(.target_temperature){width:28%}
     .fan_relay,.temp_evaporator,.heat_rod_relay{right:70%}
-    .compressor_relay,.tank_middle,.tank_bottom{left:70%}
+    .compressor_relay,.tank_middle,.tank_bottom,.forecast{left:70%}
   }
   @container schematic (width <= 385px){
     .diagram{min-height:320px;padding:0}
     .plot{position:absolute;inset:9px;grid-template-rows:repeat(2,minmax(0,1fr)) auto auto}
+    .diagram:has(.forecast:not([hidden])){min-height:374px}
+    .plot:has(.forecast:not([hidden])){
+      grid-template-areas:"tank eta" "tank mid" "tank bottom" "fan comp" "evap rod";
+      grid-template-rows:repeat(3,minmax(0,1fr)) auto auto}
     .machine{width:100%;height:100%;min-height:0;min-width:0}
     .target_temperature{translate:0 -8px}
     .tile:not(.target_temperature) .reading{flex-direction:row;align-items:center;justify-content:space-between}
@@ -396,6 +414,33 @@ button strong{font-size:clamp(.93rem,1.66cqw,1.22rem);font-weight:650;font-varia
     .detail span,.detail strong{font-size:clamp(.63rem,2.7cqw,.74rem)}
     .reading span{font-size:clamp(.67rem,2.74cqw,.82rem)}
     .reading strong{font-size:clamp(.83rem,3.58cqw,1.05rem)}
+  }
+}
+.tile.forecast{top:36.5%;grid-area:eta;display:grid;grid-template-columns:1fr auto;
+  gap:1px 7px;align-content:center;justify-items:start;padding:6px 10px;min-height:44px;
+  background:var(--tint);border:1px solid color-mix(in srgb,var(--primary) 30%,var(--surface))}
+.forecast:enabled:hover{background:color-mix(in srgb,var(--primary) 16%,var(--surface))}
+.forecast svg{grid-column:2;grid-row:1/3;width:1.18rem;height:1.18rem;color:var(--primary)}
+.forecast span{line-height:1.2;font-size:clamp(.72rem,2cqw,.87rem)}
+.forecast strong{line-height:1.2;font-size:clamp(.86rem,2.7cqw,1.05rem)}
+@container schematic (width < 731px){
+  .tile.forecast{padding-inline:8px;column-gap:5px}
+}
+@media (min-width:1100px){
+  @container schematic (385px < width < 462px){
+    .tile.forecast{grid-template-columns:1fr}
+    .forecast svg{display:none}
+  }
+}
+@media (width < 1100px){
+  @container schematic (width < 731px){
+    .tile.forecast{padding-inline:11px}
+    .forecast span{font-size:.87rem}
+    .forecast strong{font-size:1.1rem}
+  }
+  @container schematic (width < 322px){
+    .tile.forecast{grid-template-columns:1fr}
+    .forecast svg{display:none}
   }
 }
 .settings{display:flex;gap:2px;margin:6px 0 -10px}
@@ -418,7 +463,7 @@ button strong{font-size:clamp(.93rem,1.66cqw,1.22rem);font-weight:650;font-varia
     '<h2></h2><span class="status" role="status"><span class="long"></span><span class="short"></span></span></header><div class="schematic"><div class="diagram">' +
     '<div class="plot">' + schematic + '<svg class="leads" viewBox="0 0 1000 408" preserveAspectRatio="none" aria-hidden="true">' +
     '<path/>' +
-    '</svg>' + callouts + '</div></div></div><div class="settings">' + footer + '</div></ha-card>';
+    '</svg>' + callouts + forecast + '</div></div></div><div class="settings">' + footer + '</div></ha-card>';
 
   class TankCard extends HTMLElement {
     static getConfigForm() {
@@ -461,7 +506,56 @@ button strong{font-size:clamp(.93rem,1.66cqw,1.22rem);font-weight:650;font-varia
       this.resize = new ResizeObserver(() => this.drawLeads());
       this.resize.observe(this.shadowRoot.querySelector(".plot"));
     }
-    disconnectedCallback() { this.resize?.disconnect(); }
+    disconnectedCallback() {
+      this.resize?.disconnect();
+      clearTimeout(this.expiryTimer);
+      this.deadline = undefined;
+    }
+
+    // The integration alone estimates the compressor stop. Hide it on an
+    // inconsistent HA update, and expire it even when HA sends nothing else.
+    renderForecast(button, fields, states, lang) {
+      const get = key => states?.[fields.get(key)];
+      const sensor = get("heating_end_estimate");
+      const end = instant(sensor?.state);
+      const expiry = Math.min(end, instant(sensor?.attributes?.valid_until));
+      const now = Date.now();
+      const zone = this.ha.config?.time_zone;
+      let text = "";
+      if (expiry > now && zone && sensor.attributes.device_class === "timestamp" &&
+          get("compressor_relay")?.state === "on" && get("heat_rod_relay")?.state === "off" &&
+          get("boost_configured")?.state === "off" && get("defrost_relay")?.state === "off" &&
+          ["tank_middle","tank_bottom","target_temperature"].every(k => reading(k, get(k), lang) !== null)) {
+        try {
+          if (this.timeZone !== zone) {
+            this.clock = new Intl.DateTimeFormat("en-GB", { timeZone:zone, hour:"2-digit", minute:"2-digit" });
+            this.timeZone = zone;
+          }
+          text = (lang ? "≈ " : "ca. ") + this.clock.format(end);
+        } catch { /* Without a valid HA time zone there is no reliable local time. */ }
+      }
+      const deadline = text && this.isConnected ? expiry : undefined;
+      if (this.deadline !== deadline) {
+        clearTimeout(this.expiryTimer);
+        this.deadline = deadline;
+        if (deadline) this.expiryTimer = setTimeout(() => {
+          this.deadline = undefined;
+          this.render();
+        }, deadline - now);
+      }
+      const title = ["Voraussichtliches Ende des Verdichterbetriebs", "Estimated end of the compressor cycle"][lang];
+      setIfChanged(button.dataset, "entity", text ? fields.get("heating_end_estimate") : "");
+      setIfChanged(button, "disabled", !text);
+      setIfChanged(button, "title", title);
+      setIfChanged(button.querySelector("span"), "textContent", labels.heating_end_estimate[lang]);
+      setIfChanged(button.querySelector("strong"), "textContent", text);
+      setAttributeIfChanged(button, "aria-label", title + " " + text);
+      if (button.hidden !== !text) {
+        button.hidden = !text;
+        // A new compact grid row moves the leaders even at the same plot height.
+        if (this.isConnected) this.drawLeads();
+      }
+    }
     drawLeads() {
       const root = this.shadowRoot;
       const frame = root.querySelector(".plot").getBoundingClientRect();
@@ -513,6 +607,10 @@ button strong{font-size:clamp(.93rem,1.66cqw,1.22rem);font-weight:650;font-varia
       let tankValues = 0;
       for (const button of this.buttons) {
         const k = button.dataset.key;
+        if (k === "heating_end_estimate") {
+          this.renderForecast(button, fields, online ? states : null, lang);
+          continue;
+        }
         const id = fields.get(k);
         const obj = online && id && states?.[id];
         const text = reading(k, obj, lang);

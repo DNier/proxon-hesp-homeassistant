@@ -63,8 +63,9 @@ Für das HESP-Profil:
   Sommer- und Winterzeit. Beim Einschalten kann der Schalter die Gerätezeit
   sofort korrigieren.
 
-Das T300-Standardprofil umfasst **17 Entitäten**. Neun sind aktiviert,
-acht Diagnosen standardmäßig deaktiviert. Das rein lesende Referenzprofil
+Das T300-Standardprofil umfasst **18 Entitäten**. Neun sind aktiviert.
+Acht Diagnosen und die [Warmwasserprognose](docs/T300_FORECAST.md) sind
+standardmäßig deaktiviert. Das rein lesende Referenzprofil
 ergänzt ab 0.17.2b9 die Heizstab-Solltemperatur (D01), die Zeit bis zum
 Display-Standby (D03) und die Einstellungen für Legionellenfunktion (D04)
 und PV-Vorrang (D05) aus den vorhandenen Abfragen.
@@ -172,6 +173,11 @@ Speichern das gewünschte Gerät auswählen. Die Karte nutzt vorhandene
 HA-Entitäten. Ein Tipp auf einen Messwert öffnet dessen Details.
 Unter der Grafik erscheinen die Einstellungen für Legionellenschutz
 und Boost, sofern ihre Binärsensoren vorhanden sind.
+
+Aktivierst du am T300-Gerät **Heizende Warmwasser (Schätzung)**, zeigt die
+Karte bei einem geeigneten Heizverlauf automatisch eine Uhrzeit wie
+„Heizende ca. 18:25“. Sie schätzt, wann der Verdichter abschaltet.
+[Wann eine Schätzung möglich ist](docs/T300_FORECAST.md)
 
 Luftstrom und Warmwasserspeicher sind zwei eigene Karten. Du kannst sie
 getrennt bearbeiten und verschieben. Im [Beispiel für einen Abschnitt](docs/T300.md#dashboard)

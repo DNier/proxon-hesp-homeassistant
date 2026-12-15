@@ -181,7 +181,7 @@ async def test_optin_adds_only_d04_and_uses_one_owner_for_all_reads(hass, setup_
     assert port.calls[-1] == (3, 25)
     assert runtime.control_capabilities == frozenset({"legionella_config"})
     entities = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
-    assert len(entities) == 18
+    assert len(entities) == 19
     assert sum(item.domain == "switch" for item in entities) == 1
     assert {item.domain for item in entities} == {"sensor", "binary_sensor", "switch"}
     assert len({item.device_id for item in entities}) == 1
