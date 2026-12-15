@@ -142,8 +142,10 @@ qualify_t300_clock_minute:
       selector:
         config_entry:
           integration: proxon_hesp
+    expected_datetime:
+      selector:
+        datetime:
     expected_words:
-      required: true
       selector:
         object:
     target_minute:
@@ -164,7 +166,9 @@ reconcile_t300_clock_minute:
       required: true
       selector:
         text:
+    expected_datetime:
+      selector:
+        datetime:
     expected_words:
-      required: true
       selector:
         object:

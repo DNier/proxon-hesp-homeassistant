@@ -122,16 +122,19 @@ async def test_lost_d04_ack_keeps_old_reading_until_explicit_reconciliation(
     with pytest.raises(CommandUnconfirmed):
         await coordinator.async_set_legionella(True)
     assert coordinator.data["legionella_configured"] is False
+    assert coordinator.reported_values["legionella_configured"] is None
     assert coordinator.control_state["legionella_config"] is False
     port.words[4, 13] = OSError("synthetic core unavailable")
     await coordinator.async_refresh()
     assert not coordinator.last_update_success
+    assert coordinator.reported_values["legionella_configured"] is None
     poll = dict(coordinator.last_poll)
     result = await coordinator.commands.reconcile(
         expected_operation_id=guard.pending["operation_id"], expected_raw=1
     )
     assert result.status == "explicitly_reconciled"
     assert coordinator.data["legionella_configured"] is True
+    assert coordinator.reported_values["legionella_configured"] is True
     assert coordinator.control_state["legionella_config"] is True
     assert not coordinator.last_update_success
     assert coordinator.last_poll == poll
@@ -309,6 +312,7 @@ async def test_target_reconciliation_cannot_heal_an_unavailable_core_cache(prepa
     await coordinator.async_refresh()
     assert not coordinator.last_update_success
     assert coordinator.data["target_temperature"] == 49.5
+    assert coordinator.reported_values["target_temperature"] is None
     before = dict(coordinator.data)
     await coordinator.commands.reconcile(expected_operation_id=token, expected_raw=500)
     assert not coordinator.last_update_success

@@ -8,11 +8,11 @@ read brackets are host API observations, not original electrical frame times.
 import asyncio
 import inspect
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
-from .t300_clock import decode_clock
+from .t300_clock import ClockDisplayError, decode_clock
 
 CAPABILITY = "clock_minute_qualification"
 SOURCE_ID = "direct-H201-minute-qualification-v1;calendar-procedure-unverified"
@@ -22,12 +22,12 @@ FRESHNESS_NS = 2_000_000_000
 BERLIN = ZoneInfo("Europe/Berlin")
 
 
-def calendar_words(value) -> tuple[int, ...]:
+def calendar_words(value, *, timezone: ZoneInfo = BERLIN) -> tuple[int, ...]:
     """Strictly validate the seven supplied words without doing any I/O."""
     if type(value) not in (list, tuple):
         raise ValueError("invalid_clock_words")
     words = tuple(value)
-    decode_clock(list(words), timezone=BERLIN, observed_at=datetime.now(UTC))
+    decode_clock(list(words), timezone=timezone, observed_at=datetime.now(UTC))
     return words
 
 
@@ -85,6 +85,51 @@ class ClockBlockBracket:
     end_monotonic_ns: int
 
 
+@dataclass(slots=True)
+class ClockCheck:
+    """Keep the last pair of D06 reads separate from accepted observations."""
+
+    phase: str
+    expected: tuple[int, ...]
+    operation_id: str | None
+    copies: list[tuple[str, str, tuple[int, ...]]] = field(default_factory=list)
+
+    def snapshot(self) -> dict:
+        """Compare complete copies only, without interpreting a match as an ACK."""
+        replies = []
+        for start, end, words in self.copies:
+            error = None
+            try:
+                calendar_words(words)
+            except ClockDisplayError as exc:
+                error = exc.reason
+            replies.append(
+                {
+                    "observed_from_utc": start,
+                    "observed_until_utc": end,
+                    "words": list(words),
+                    "decode_error": error,
+                    "differences": {
+                        f"H{i}": {"expected": old, "observed": value}
+                        for i, (old, value) in enumerate(
+                            zip(self.expected, words, strict=True), 200
+                        )
+                        if old != value
+                    },
+                }
+            )
+        return {
+            "phase": self.phase,
+            "operation_id": self.operation_id,
+            "expected_words": list(self.expected),
+            "validation_timezone": BERLIN.key,
+            "replies": replies,
+            "copies_equal": replies[0]["words"] == replies[1]["words"]
+            if len(replies) == 2
+            else None,
+        }
+
+
 @dataclass(frozen=True, slots=True)
 class CalendarObservation:
     words: tuple[int, ...]
@@ -135,7 +180,7 @@ async def before_deadline(awaitable, deadline):
 
 
 async def read_block_calendar(
-    port, deadline, check_current, *, before_dispatch
+    port, deadline, check_current, *, before_dispatch, trace: ClockCheck | None = None
 ) -> CalendarObservation:
     """Compare two complete D06 replies without any single-word fallback."""
     requests = []
@@ -157,18 +202,27 @@ async def read_block_calendar(
         check_deadline()
         if end < start or type(raw) is not list:
             raise ValueError("invalid_clock_response")
-        words = calendar_words(raw)
+        finished = datetime.now(UTC).isoformat()
+        try:
+            words = calendar_words(raw)
+        except ClockDisplayError:
+            # Only complete, structurally valid replies reach the decoder.
+            if trace is not None:
+                trace.copies.append((utc.isoformat(), finished, tuple(raw)))
+            raise
         requests.append(
-            ClockBlockBracket(
-                200, words, utc.isoformat(), datetime.now(UTC).isoformat(), start, end
-            )
+            ClockBlockBracket(200, words, utc.isoformat(), finished, start, end)
         )
+        if trace is not None:
+            trace.copies.append((utc.isoformat(), finished, words))
     if requests[0].words != requests[1].words:
         raise ValueError("clock_changed_during_read")
     return CalendarObservation(requests[0].words, tuple(requests))
 
 
-async def read_calendar(port, deadline, *, check_current=None) -> CalendarObservation:
+async def read_calendar(
+    port, deadline, *, check_current=None, trace: ClockCheck | None = None
+) -> CalendarObservation:
     """Read all seven fields twice; reject disagreement and slow groups."""
     reads = []
     start = time.monotonic_ns()
@@ -201,6 +255,11 @@ async def read_calendar(port, deadline, *, check_current=None) -> CalendarObserv
                     mono,
                     end,
                 )
+            )
+        if trace is not None:
+            batch = reads[-7:]
+            trace.copies.append(
+                (batch[0].start_utc, batch[-1].end_utc, tuple(r.word for r in batch))
             )
     # A transport may return its final word without yielding to asyncio's
     # timer. The last H206 reply must also precede the common deadline.

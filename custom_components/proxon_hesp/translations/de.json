@@ -689,19 +689,23 @@
       }
     },
     "qualify_t300_clock_minute": {
-      "name": "T300-Minute einmalig prüfen",
-      "description": "Begrenztes Qualifikationsexperiment: prüft das ausdrücklich angegebene sieben Wörter lange Kalender-Vorbild und versucht genau einmal, H201 um zwei Minuten vorzustellen. Erfordert die separate Freigabe. Kein allgemeiner Uhr-/Datumssteller, keine Wiederholung oder Rückstellung. Unklare Ausgänge sperren alle weiteren Schreibvorgänge dauerhaft bis zum ausdrücklichen Leseabgleich.",
+      "name": "T300-Uhr einmalig um 2 Minuten vorstellen",
+      "description": "Nur mit separater Freigabe. Gib den aktuellen Stand der T300 und die Zielminute ein. HA prüft die Anzeige zweimal und versucht einmal, die Minute zu ändern. Keine automatische Wiederholung oder Rückstellung. Bleibt das Ergebnis unklar, ist vor weiteren Änderungen ein Leseabgleich nötig.",
       "fields": {
         "config_entry_id": {
           "name": "Integrationseintrag"
         },
+        "expected_datetime": {
+          "name": "Aktuelles Datum und Uhrzeit der T300",
+          "description": "Übernimm Datum und Uhrzeit aus D06 im 24-Stunden-Format. HA berechnet den Wochentag und ignoriert Sekunden. Lass die Rohwerte leer."
+        },
         "expected_words": {
-          "name": "Erwartete sieben Kalenderwörter",
-          "description": "Liste in direkter H200–206-Reihenfolge: Stunde, Minute, ISO-Wochentag, Tag, Monat, Jahroffset zu 2000, Format. Bei der Prüfung muss die Ausgangsminute 10–50 und das Ziel genau +2 sein; Format muss 1 sein."
+          "name": "Alternativ die sieben Rohwerte",
+          "description": "Übernimm die Liste „words“ aus der aktuellen T300-Uhrablesung und lass das Datumsfeld leer. Beispiel [16, 13, 5, 2, 1, 26, 1]."
         },
         "target_minute": {
           "name": "Zielminute",
-          "description": "Genau zwei Minuten nach dem angegebenen Vorbild; keine automatische Berechnung aus der Hostuhr."
+          "description": "Genau zwei Minuten nach der angezeigten Minute. Bei 16:13 gib 15 ein. Die Ausgangsminute muss zwischen 10 und 50 liegen."
         }
       }
     },
@@ -712,9 +716,13 @@
         "config_entry_id": {
           "name": "Integrationseintrag"
         },
+        "expected_datetime": {
+          "name": "Aktuelles Datum und Uhrzeit der T300",
+          "description": "Übernimm Datum und Uhrzeit aus D06 im 24-Stunden-Format. HA berechnet den Wochentag und ignoriert Sekunden. Lass die Rohwerte leer."
+        },
         "expected_words": {
-          "name": "Erwartete sieben Kalenderwörter",
-          "description": "Verwende die sieben Werte aus „Datum und Uhrzeit ablesen“ für den aktuellen Stand. Die Reihenfolge ist Stunde, Minute, ISO-Wochentag, Tag, Monat, Jahr ab 2000 und Anzeigeformat. Für den Abgleich ist jede gültige Minute zulässig."
+          "name": "Alternativ die sieben Rohwerte",
+          "description": "Übernimm die Liste „words“ aus der aktuellen T300-Uhrablesung und lass das Datumsfeld leer. Beispiel [16, 13, 5, 2, 1, 26, 1]."
         },
         "operation_id": {
           "name": "Vorgangs-ID",
@@ -818,7 +826,7 @@
       "message": "Der Minutenwechsel liegt zu nah am Abruf. Home Assistant hat keine Änderung gesendet. Prüfe die Uhrzeit erneut."
     },
     "t300_clock_invalid_request": {
-      "message": "Die Minutenprüfung erfordert sieben gültige Kalenderwerte im 24-Stunden-Format, eine Ausgangsminute von 10 bis 50 und genau zwei Minuten Vorlauf."
+      "message": "Prüfe Datum und Uhrzeit im 24-Stunden-Format. Die Ausgangsminute muss zwischen 10 und 50 liegen, die Zielminute genau zwei Minuten später."
     },
     "t300_preflight_expired": {
       "message": "Das Zeitfenster für die Änderung ist abgelaufen. Home Assistant hat keine Änderung gesendet. Prüfe den aktuellen Wert am Gerät."
@@ -843,6 +851,9 @@
     },
     "t300_invalid_clock_preview": {
       "message": "Wähle für die Vorschau ein Datum ab dem Jahr 2000 und eine eindeutige Uhrzeit in {zone}. Bei der Zeitumstellung kann eine Ortszeit fehlen oder doppelt vorkommen."
+    },
+    "t300_invalid_clock_display": {
+      "message": "Gib die aktuelle T300-Anzeige ab dem Jahr 2000 im 24-Stunden-Format ein. Die Uhrzeit muss in {zone} eindeutig sein."
     }
   },
   "selector": {
