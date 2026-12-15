@@ -29,6 +29,7 @@ REFERENCE_READ_STRATEGY = "esphome_reference_2026_5"
 REFERENCE_CONTROL_MODES = {
     "esphome_reference_d04": "d04",
     "esphome_reference_menu_b": "h0",
+    "esphome_reference_combined": "combined",
     "esphome_reference_clock": "h201",
 }
 REFERENCE_RANGES = (

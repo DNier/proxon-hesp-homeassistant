@@ -25,6 +25,7 @@ from custom_components.proxon_hesp.t300_connection import (
 )
 from custom_components.proxon_hesp.t300_services import (
     REGISTER_SCHEMA,
+    _register_expectation,
     async_register_t300_services,
 )
 from custom_components.proxon_hesp.t300_write_guard import T300WriteGuard
@@ -404,11 +405,16 @@ async def test_acquisition_blocks_device_writes_without_altering_existing_owner(
         ({"expected_raw": 501}, 501),
     ],
 )
-def test_reconciliation_schema_normalizes_display_units_only_once(fields, raw):
+def test_reconciliation_preserves_display_field_until_command_is_known(fields, raw):
+    from types import SimpleNamespace
+
     base = {"config_entry_id": "test", "operation_id": "a" * 32}
     payload = REGISTER_SCHEMA({**base, **fields})
-    assert payload == {**base, "expected_raw": raw}
+    assert payload == {**base, **fields}
     assert REGISTER_SCHEMA(payload) == payload
+    capability = "legionella_config" if raw in (0, 1) else "target_temperature"
+    guard = SimpleNamespace(pending={"intent": {"capability": capability}})
+    assert _register_expectation(payload, SimpleNamespace(reference_guard=guard)) == raw
 
 
 @pytest.mark.parametrize(

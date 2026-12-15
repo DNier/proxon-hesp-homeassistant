@@ -21,7 +21,9 @@ T300_READ_ESPHOME_REFERENCE = "esphome_reference_2026_5"
 T300_READ_ESPHOME_D04 = "esphome_reference_d04"
 T300_READ_ESPHOME_CLOCK = "esphome_reference_clock"
 T300_READ_ESPHOME_TARGET = "esphome_reference_menu_b"
+T300_READ_ESPHOME_COMBINED = "esphome_reference_combined"
 T300_BLOCK_CONTROLS = {
+    T300_READ_ESPHOME_COMBINED: "combined",
     T300_READ_ESPHOME_TARGET: "target_temperature",
     T300_READ_ESPHOME_D04: "legionella_config",
     T300_READ_ESPHOME_CLOCK: "clock_minute_qualification",

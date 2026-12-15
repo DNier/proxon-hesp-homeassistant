@@ -185,7 +185,7 @@ def _t300_acquiring(entry) -> bool:
 
 
 class T300OptionsFlow(OptionsFlow):
-    """Choose reading separately from the retained, opt-in write permissions."""
+    """Choose the T300 profile and retain options for the individual profiles."""
 
     async def async_step_init(self, user_input=None) -> ConfigFlowResult:
         errors = {}
@@ -229,6 +229,8 @@ class T300OptionsFlow(OptionsFlow):
                 errors["base"] = "t300_acquisition_active"
             else:
                 options = dict(self.config_entry.options)
+                # The combined profile itself grants its seven controls and
+                # resumes reads. Do not copy those rights to the other profiles.
                 # Preserve internal persistence markers and unrelated options.
                 # Merely inspecting/confirming the default requires no reload.
                 for key in keys:

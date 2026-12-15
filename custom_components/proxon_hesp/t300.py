@@ -27,6 +27,7 @@ from .const import (
     DEFAULT_T300_UNIT_ID,
     T300_BLOCK_CONTROLS,
     T300_BLOCK_STRATEGIES,
+    T300_READ_ESPHOME_COMBINED,
     T300_READ_ESPHOME_REFERENCE,
 )
 from .t300_acquisition import INDEPENDENT_GROUPS, T300Acquisition
@@ -68,7 +69,13 @@ from .t300_reference import (
     REFERENCE_TIMEOUT_SECONDS,
     read_strategy,
 )
-from .t300_write_plan import ClockProposal, propose_d04, propose_target_temperature
+from .t300_settings import SETTINGS
+from .t300_write_plan import (
+    ClockProposal,
+    propose_d04,
+    propose_setting,
+    propose_target_temperature,
+)
 
 if TYPE_CHECKING:
     from .t300_write_guard import T300WriteGuard
@@ -207,8 +214,11 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
         self.reference_read_only = self.strategy == T300_READ_ESPHOME_REFERENCE
         self.uses_reference_blocks = self.strategy in T300_BLOCK_STRATEGIES
         self.reference_recovery_enabled = (
-            self.reference_read_only
-            and entry.options.get(CONF_T300_REFERENCE_RECOVERY) is True
+            self.strategy == T300_READ_ESPHOME_COMBINED
+            or (
+                self.reference_read_only
+                and entry.options.get(CONF_T300_REFERENCE_RECOVERY) is True
+            )
         )
         self.reference_guard = None
         self._reference_software = None
@@ -573,6 +583,10 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             return False
 
     def _control_options_current(self) -> bool:
+        if self.strategy == T300_READ_ESPHOME_COMBINED:
+            # The profile itself is the opt-in. The full options snapshot is
+            # checked by _read_recovery_current, including during reconnect.
+            return self.control_capabilities == SETTINGS.keys()
         if getattr(self, "control_owner", None) is None:
             return True
         return all(
@@ -603,9 +617,7 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
     def _invalidate_setting(self, capability: str) -> None:
         # There can be only one pending operation. Preserve the last complete
         # sample for diagnostics while hiding just the affected setting in HA.
-        self._stale_setting = (
-            "legionella_configured" if capability == "legionella_config" else capability
-        )
+        self._stale_setting = SETTINGS[capability].data_key
         self.async_update_listeners()
 
     @property
@@ -647,22 +659,32 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
         if result.after_raw is None:
             return
         self._stale_setting = None
+        setting = SETTINGS[result.capability]
+        observed = setting.decode(result.after_raw)
         if result.capability == "legionella_config":
-            configured = bool(result.after_raw)
-            self.control_state["legionella_config"] = configured
-            # Only update an existing D04 reading. A targeted readback is
-            # separate from the last complete poll and its raw evidence.
-            if "legionella_configured" in (self.data or {}):
-                self.data = {**self.data, "legionella_configured": configured}
-            self.async_update_listeners()
+            self.control_state["legionella_config"] = observed
         elif result.capability == "target_temperature":
             self._target_raw = result.after_raw
-            data = dict(self.data or {})
-            data["target_temperature"] = result.after_raw / 10
-            # A targeted readback does not replace a complete poll. Keep
-            # its availability and timer unchanged, including after reconcile.
-            self.data = data
-            self.async_update_listeners()
+        # A targeted readback never replaces a full poll, alters its timer or
+        # introduces a missing sensor after reconciliation in another profile.
+        data = self.data or {}
+        if setting.data_key in data or result.capability == "target_temperature":
+            self.data = {**data, setting.data_key: observed}
+        self.async_update_listeners()
+
+    async def async_set_setting(
+        self, capability: str, desired: bool | float
+    ) -> CommandResult:
+        """Bind the request to the last observed value, including any readback."""
+        if self.commands is None or self.strategy != T300_READ_ESPHOME_COMBINED:
+            raise CommandRejected("t300_writes_disabled")
+        intent = propose_setting(capability, desired)
+        setting = SETTINGS[capability]
+        try:
+            before = setting.encode((self.reported_values or {}).get(setting.data_key))
+        except ValueError:
+            raise CommandRejected("t300_configuration_not_observed") from None
+        return await self.commands.apply(intent, expected_before_raw=before)
 
     async def async_set_legionella(self, desired: bool) -> CommandResult:
         if self.commands is None:
@@ -1332,11 +1354,14 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
 
     def _reference_retry_allowed(self) -> bool:
         guard = self.reference_guard
+        combined = self.strategy == T300_READ_ESPHOME_COMBINED
+        # Recording and an unresolved command inhibit writes. The combined
+        # profile can still resume its regular reads without settling a command.
         return (
             self.reference_recovery_enabled
             and not self._entry.pref_disable_polling
-            and not self.acquisition.recording
-            and (guard is None or (guard.ready and guard.pending is None))
+            and (combined or not self.acquisition.recording)
+            and (guard is None or (guard.ready and (combined or guard.pending is None)))
             and (
                 self._entry.state is ConfigEntryState.SETUP_IN_PROGRESS
                 or self._read_recovery_current()

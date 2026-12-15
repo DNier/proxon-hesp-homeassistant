@@ -1,4 +1,4 @@
-"""Entry-scoped T300 setup, with an explicit single-capability control opt-in."""
+"""Entry-scoped T300 setup with explicitly selected control profiles."""
 
 import asyncio
 import hashlib
@@ -33,11 +33,18 @@ from .t300_reference import (
     REFERENCE_TIMEOUT_SECONDS,
     read_strategy,
 )
+from .t300_settings import SETTINGS
 from .t300_write_guard import WriteGuardError
 from .t300_write_plan import WriteRange
 
 # Menu B observed on the reference controller 0038. This is not the D01 range.
-MENU_B_0038 = WriteRange(20, 55, 0.1, "T300:0038:menu-B:v1")
+_MENU_B = SETTINGS["target_temperature"]
+MENU_B_0038 = WriteRange(
+    _MENU_B.minimum / _MENU_B.scale,
+    _MENU_B.maximum / _MENU_B.scale,
+    _MENU_B.step / _MENU_B.scale,
+    _MENU_B.source_id,
+)
 
 PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR]
 
@@ -307,11 +314,14 @@ async def _async_setup_reference_entry(
     try:
         ensure_current()
         if control is not None:
+            capabilities = (
+                frozenset(SETTINGS) if control == "combined" else frozenset({control})
+            )
             policy = WritePolicy(
                 enabled=True,
-                allowed_capabilities=frozenset({control}),
+                allowed_capabilities=capabilities,
                 temperature_range=MENU_B_0038
-                if control == "target_temperature"
+                if "target_temperature" in capabilities
                 else None,
             )
             owner = await async_prepare_control_owner(hass, entry, policy)

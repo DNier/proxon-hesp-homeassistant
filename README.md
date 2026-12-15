@@ -77,7 +77,12 @@ D04, den Warmwasser-Sollwert aus Menü B und die Minutenprüfung der Geräteuhr
 die sieben regulären Leseblöcke bei. Der bisherige Eintrag bleibt beim Update
 in seinem gewählten Profil. Im reinen Leseprofil lassen sich Datum und Uhrzeit
 auf Anforderung mit Home Assistant vergleichen. Die Uhr wird dabei nicht gestellt.
-Die neuen Bedienvarianten sind experimentell. Der Test der Minutenänderung
+Ab **0.17.2b16** gibt es außerdem das optionale
+[gemeinsame Bedienprofil](docs/T300.md#gemeinsames-bedienprofil) für
+Betriebsfreigabe, BOOST, PV-Vorrang, Legionellenfunktion, beide Solltemperaturen
+und Display-Standby. Bei Verbindungsproblemen setzt es das Lesen automatisch
+fort. Schreibbefehle werden nie wiederholt.
+Die Bedienvarianten sind experimentell. Der Test der Minutenänderung
 betrifft nur H201. Die vollständige Kalenderbedienung bleibt offen.
 [Technische Abnahmegrenzen (Englisch)](docs/T300_WRITE_ACCEPTANCE.md).
 [Umfang und Einrichtung](docs/T300.md)

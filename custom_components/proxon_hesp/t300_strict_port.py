@@ -48,9 +48,11 @@ from .t300_read_diagnostics import (
     mark_backend,
 )
 from .t300_reference import CLOCK_SNAPSHOT, COUNTER_SNAPSHOT, REFERENCE_RANGES
+from .t300_settings import SETTINGS
 
 REQUIRED_VERSIONS = {"tmodbus": "1.1.0", "modbus-connection": "4.12.8"}
 _OWNERS: dict[tuple[str, int], weakref.ReferenceType] = {}
+_COMBINED_REGISTERS = {setting.address: setting for setting in SETTINGS.values()}
 
 
 class StrictPortError(ModbusError):
@@ -296,6 +298,7 @@ class T300StrictPort:
                 "legionella_config": [25],
                 "clock_minute_qualification": [201],
                 "target_temperature": [0],
+                "combined": sorted(_COMBINED_REGISTERS),
             }[self.config.reference_control]
         return proof
 
@@ -657,6 +660,14 @@ class T300StrictPort:
             raise StrictPortError("reference_read_only")
         _integer(address, 0, 65535, "address")
         _integer(value, 0, 65535, "value")
+        if self.config.reference_control == "combined":
+            setting = _COMBINED_REGISTERS.get(address)
+            if (
+                setting is None
+                or not setting.valid_write(value)
+                or not callable(before_dispatch)
+            ):
+                raise StrictPortError("reference_combined_only")
         if self.config.reference_control == "target_temperature" and (
             address != 0 or not 200 <= value <= 550 or before_dispatch is None
         ):
