@@ -117,14 +117,18 @@ Home Assistant can retry setup after clean connection teardown. The integration
 never repeats a Modbus request during this step. An existing saved stop still
 prevents the entry from contacting the gateway.
 
-With `t300_reference_recovery` enabled, only the read-only reference profile
-can keep reading after repeated timeouts or connection failures. The live
-coordinator requests a retry after 30, 60, 120, 240 and then 300 seconds.
-An early refresh cannot initiate traffic or extend the deadline. After a
-failed first read, HA schedules setup again using its own timing. Manual
-disabling, unresolved writes, active captures and saved stops take precedence.
-Only a complete cycle restores sensor availability. This option is separate
-from the ESPHome register grouping proof.
+The read-only reference profile supports automatic recovery when
+`t300_reference_recovery` is enabled. Active captures and unresolved commands
+pause recovery in this profile. The [combined profile](T300_WRITE_ACCEPTANCE.md#combined-controls-since-0172b16)
+always enables read recovery, including during a capture or while a command
+is unresolved. Recovery never replays or resolves a write.
+
+After timeouts or connection failures the coordinator requests another read
+after 30, 60, 120, 240 and then 300 seconds. An early refresh cannot initiate
+traffic or extend the deadline. After a failed first read, HA schedules setup
+again using its own timing. A disabled entry or a saved stop still takes
+precedence. Only a complete cycle restores sensor availability. This recovery
+policy is independent of the ESPHome register grouping proof.
 
 The runtime checks read package metadata and hash library files in a worker
 before each connection. A failed check prevents client creation.

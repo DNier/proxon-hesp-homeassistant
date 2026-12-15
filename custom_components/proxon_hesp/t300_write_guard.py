@@ -128,6 +128,14 @@ def _intent(value):
         or not value["source_id"].isprintable()
     ):
         _fail("invalid_guard_intent")
+    # Earlier D01 intents used whole degrees, including the starting value.
+    # Preserve that constraint when reading their original journal records.
+    if (
+        capability == "heat_rod_target"
+        and value["source_id"] != setting.source_id
+        and (value["requested_raw"] % 10 or value["before_raw"] % 10)
+    ):
+        _fail("invalid_guard_intent")
     return copy.deepcopy(value)
 
 

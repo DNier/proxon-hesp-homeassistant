@@ -123,14 +123,14 @@ async def test_menu_b_uses_tenths_via_ha_without_rounding(hass, combined):
 
 
 @pytest.mark.parametrize(
-    ("key", "symbol", "lower", "upper", "before"),
+    ("key", "symbol", "lower", "upper", "before", "step"),
     [
-        ("heat_rod_target", "°C", 20, 70, 43),
-        ("display_standby", "min", 1, 300, 10),
+        ("heat_rod_target", "°C", 20, 70, 43, 0.1),
+        ("display_standby", "min", 1, 300, 10, 1),
     ],
 )
 async def test_native_number_rejects_off_grid_values_without_rounding(
-    combined, key, symbol, lower, upper, before
+    combined, key, symbol, lower, upper, before, step
 ):
     unit, entities = combined
     number = entities[key]
@@ -138,16 +138,18 @@ async def test_native_number_rejects_off_grid_values_without_rounding(
     assert (number.native_min_value, number.native_max_value, number.native_step) == (
         lower,
         upper,
-        1,
+        step,
     )
 
-    for invalid in (True, lower - 1, upper + 1, before + 0.1, float("nan")):
+    for invalid in (True, lower - 1, upper + 1, before + step / 2, float("nan")):
         with pytest.raises(ServiceValidationError):
             await number.async_set_native_value(invalid)
     unit.async_set_setting.assert_not_called()
+    await number.async_set_native_value(before + step)
     await number.async_set_native_value(lower)
     await number.async_set_native_value(upper)
     assert unit.async_set_setting.await_args_list == [
+        call(key, before + step),
         call(key, lower),
         call(key, upper),
     ]

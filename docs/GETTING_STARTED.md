@@ -16,7 +16,7 @@ Wiederverbindung und Diagnoseaufnahmen warten auf vorhandene HESP-Telegramme.
 Eine separat angeschlossene **T300 mit Softwarekennung `0038`** kann als
 weiterer Integrationseintrag mit eigenem Gerät hinzukommen. Das ausdrücklich
 gewählte T300-Profil liest Modbus-Register im 30-Sekunden-Intervall.
-An einer Referenzanlage war die T300 während des Abfragebetriebs zweimal
+An einer Referenzanlage war die T300 während des Abfragebetriebs mehrfach
 vorübergehend auch am Gerät nicht bedienbar. Vor der Einrichtung die
 [Hinweise zum Bedienausfall](T300.md#zeitweiser-bedienausfall) lesen.
 
@@ -28,7 +28,7 @@ Migrationsschritte je Version.
 
 ## Voraussetzungen und Kompatibilität
 
-**Home Assistant ab 2026.12.0** für Version 0.17.0.
+**Home Assistant ab 2026.12.0** für Version 0.17.x.
 
 Für das HESP-Profil:
 
@@ -116,6 +116,16 @@ neun aktiviert und acht Diagnosen standardmäßig deaktiviert. Die Bedienung
 ist standardmäßig gesperrt. Das rein lesende Referenzprofil ergänzt ab
 0.17.2b9 vier [Anzeigen für D01, D03, D04 und D05](T300_REGISTER_MATRIX.md).
 
+Für die **Anzeige** nach dem Neustart das Dashboard neu laden und über
+**Karte hinzufügen** die gewünschte Karte auswählen. Die [P2-Luftstromkarte
+und die T300-Speicherkarte](T300.md#dashboard) lassen sich getrennt anordnen.
+Beide nutzen die vorhandenen Entitäten und benötigen keine Zusatzressource.
+
+Für die **Bedienung** am T300-Eintrag unter **Lese- und Bedienprofil** das
+[gemeinsame Bedienprofil](T300.md#gemeinsames-bedienprofil) auswählen.
+Damit stehen vier Schalter und drei Zahlenfelder bereit. Diese Auswahl ist
+für die Karte optional. Beobachte die erste Änderung am Bedienteil.
+
 Bei manueller Installation den Ordner `custom_components/proxon_hesp`
 aus dem Release in den Ordner `custom_components` der HA-Konfiguration kopieren.
 Danach Home Assistant neu starten und die Integration wie oben hinzufügen.
@@ -157,6 +167,7 @@ Name kannst du über **Neu konfigurieren** ändern.
 
 | Ausgangsversion | Was du beim Update beachten musst |
 |---|---|
+| 0.17.2b16 | Ab 0.17.2rc1 unterstützt D01 Schritte von 0,1 °C. Sobald ein Auftrag einen Zehntelwert wie 43,1 °C als Ausgangs- oder Zielwert enthält, kann b16 das Schreibjournal auch nach Rückstellung nicht mehr laden. Das Journal aufbewahren und eine [kompatible Version](T300.md#gemeinsames-bedienprofil) verwenden. |
 | Vor 0.17.0 | Home Assistant zuerst auf mindestens 2026.12.0 aktualisieren. Der bestehende HESP-Eintrag bleibt erhalten. T300 bei Bedarf als weiteren Eintrag einrichten. |
 | Vor 0.16.11 | Die konfigurierten Wärmepumpen-Schwellen ersetzen `raw_0115` und `raw_011c`. Passe Verweise und Vergleiche in Dashboards und Automationen an die neuen Entitäten mit K bzw. °C an. [Details (Englisch)](SERVICE_SETTINGS_EVIDENCE.md#configured-heat-pump-thresholds) |
 | Vor 0.16.8 | Die optionale **Verdichter-Stellgröße** ersetzt `raw_0120`. Passe eigene Verweise und Vergleiche an die neue Entität und ihren numerischen Prozentwert an. [Details (Englisch)](DATA_POINTS.md#compressor-control-output-0168) |
@@ -181,6 +192,8 @@ Name kannst du über **Neu konfigurieren** ändern.
 
 - [Hardware und Kompatibilität](COMPATIBILITY.md)
 - [T300 als eigenes Gerät](T300.md)
+- [Dashboard mit P2 und T300](T300.md#dashboard)
+- [T300 bedienen](T300.md#gemeinsames-bedienprofil) · [Lesefehler und Wiederverbindung](T300.md#längere-ausfälle)
 - [Heizräume](ROOMS.md)
 - [Gerätezeit abgleichen](CLOCK_SYNC.md)
 - [Diagnose und Aufnahmen](DIAGNOSTICS.md)
