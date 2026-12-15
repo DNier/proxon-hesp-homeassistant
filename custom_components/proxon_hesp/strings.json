@@ -375,6 +375,15 @@
       },
       "t300_legionella_config": {
         "name": "Legionella function"
+      },
+      "t300_operation_enabled": {
+        "name": "Enable operation"
+      },
+      "t300_boost_configured": {
+        "name": "Boost"
+      },
+      "t300_pv_priority_configured": {
+        "name": "PV priority (D05)"
       }
     },
     "binary_sensor": {
@@ -451,6 +460,12 @@
     "number": {
       "t300_target_temperature": {
         "name": "Water target temperature"
+      },
+      "t300_heat_rod_target": {
+        "name": "Electric heater setpoint (D01)"
+      },
+      "t300_display_standby": {
+        "name": "Display standby (D03)"
       }
     },
     "datetime": {
@@ -477,19 +492,19 @@
       },
       "t300": {
         "title": "T300 reading and controls",
-        "description": "The ESPHome profiles read every 30 seconds. The read-only profile blocks all writes. To control D04, select the profile with the switch and enable D04 control. If the gateway is unreachable before the first read, HA retries setup. By default, three consecutive failed cycles stop polling. Invalid replies and connection cleanup or lifecycle faults stop it immediately. A saved stop survives restarts.",
+        "description": "All ESPHome profiles read the same seven blocks every 30 seconds. The read-only profile permits no changes. Selecting combined controls enables seven settings for testing. Check changes at the device. Home Assistant only retries reads and never repeats a write.",
         "data": {
-          "t300_legionella_control": "Control legionella setting D04",
+          "t300_legionella_control": "Allow D04 in the standard and D04 profiles",
           "t300_clock_minute_qualification": "Allow bounded device-clock minute qualification",
-          "t300_read_strategy": "Read strategy",
-          "t300_reference_recovery": "Automatically resume reading after an outage",
+          "t300_read_strategy": "Reading and control profile",
+          "t300_reference_recovery": "Automatically reconnect in the read-only profile",
           "t300_reference_reset": "Reset the error stop for a new reference test"
         },
         "data_description": {
-          "t300_legionella_control": "Adds a switch for the configured D04 selection. Turning on that switch can enable the device’s high-temperature function. This option cannot be changed during an active acquisition.",
-          "t300_clock_minute_qualification": "Off by default. Allows only the explicitly invoked diagnostic action that advances the minute by two. Requires a fresh complete calendar baseline, 24-hour format, firmware 0038 and F17. D04 never grants this permission. Cannot be changed during an acquisition; no automatic time synchronization, date or DST change.",
-          "t300_read_strategy": "All reference profiles poll the same seven blocks. Menu B only allows water temperature changes in 0.1 °C steps. D04 and minute qualification each require their own option. The read-only profile permits no changes.",
-          "t300_reference_recovery": "Only in the read-only ESPHome profile. After a timeout or connection loss, HA waits 30 seconds to 5 minutes between attempts. During setup HA schedules retries. Saved stops remain in effect.",
+          "t300_legionella_control": "Combined controls include the switch regardless of this option. Turning D04 on can activate the T300 high-temperature function.",
+          "t300_clock_minute_qualification": "Applies only to the standard and D06 profiles. Allows a manual minute test (+2 min) with a fresh calendar check, 24-hour format, firmware 0038 and F17. Date and daylight saving time remain unchanged.",
+          "t300_read_strategy": "Combined controls include operation, Boost, PV priority (D05), the Legionella setting (D04) and hot water (Menu B, 20–55 °C in 0.1 °C steps). The electric heater (D01, 20–70 °C in whole degrees) and display standby (D03, 1–300 min) ranges are provisional. D06 remains disabled in this profile.",
+          "t300_reference_recovery": "Always active with combined controls. After a timeout or connection loss, Home Assistant waits 30 seconds to 5 minutes between reads. During setup Home Assistant schedules retries. Saved stops remain in effect. Without automatic reconnection, polling stops after three consecutive failed cycles.",
           "t300_reference_reset": "Only explicitly for the next agreed test. This entry must be disabled and have a stored reference error stop. Resetting starts no connection and does not enable the entry. All other settings and write history are retained."
         }
       }
@@ -668,7 +683,7 @@
         },
         "expected_raw": {
           "name": "Expected current raw value",
-          "description": "For D04 enter 0 for off or 1 for on. For Menu B enter tenths of a degree, e.g. 500 for 50.0 °C. A mismatch leaves the operation pending."
+          "description": "Read the current setting at the device. For operation, Boost, D04 and D05 enter 0 for off or 1 for on. Enter D03 in minutes and D01 or Menu B in tenths of a degree, e.g. 430 for 43.0 °C. A mismatch leaves the operation pending."
         }
       }
     },
@@ -871,7 +886,8 @@
         "esphome_reference_2026_5": "ESPHome reference 2026.5 — read only",
         "esphome_reference_d04": "ESPHome reference with D04 switch",
         "esphome_reference_clock": "ESPHome reference with D06 minute check (+2 min)",
-        "esphome_reference_menu_b": "ESPHome reference with water setpoint control (Menu B, 20–55 °C)"
+        "esphome_reference_menu_b": "ESPHome reference with water setpoint control (Menu B, 20–55 °C)",
+        "esphome_reference_combined": "Combined controls (beta) – 7 settings with automatic reconnection"
       }
     },
     "t300_d04_display": {

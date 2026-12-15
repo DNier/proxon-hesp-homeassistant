@@ -89,7 +89,11 @@ D04 option adds a switch for the configured Legionella function. In **0.17.2b11*
 the Menu B tank temperature target and a bounded minute experiment all
 keep the same seven regular reads. The update preserves the selected profile.
 The read-only profile can compare the device calendar with Home Assistant on
-request. The new control profiles remain experimental. The minute action
+request. From **0.17.2b16**, the optional combined profile shares one
+connection for operation enable, BOOST, PV priority, Legionella mode, tank and
+heater targets and display standby. Reads recover automatically after a timeout
+or disconnection. Writes are never replayed.
+The control profiles remain experimental. The minute action
 targets H201 only. Full calendar adjustment is still unverified.
 See [control and acceptance limits](docs/T300_WRITE_ACCEPTANCE.md). Setup
 validates the chosen profile at the supplied endpoint; it does not search the

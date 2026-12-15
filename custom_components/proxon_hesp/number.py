@@ -1,4 +1,4 @@
-"""Expose the Menu B setpoint only for the selected T300 control profile."""
+"""Expose T300 setpoints and standby delay in the selected control profile."""
 
 from .const import CONF_PROFILE, PROFILE_T300
 

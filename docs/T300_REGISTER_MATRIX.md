@@ -7,7 +7,10 @@ I23, I59 und I60 bleiben als Rohwerte in der Diagnose, weil ihre Bedeutung noch 
 Die Softwareprüfung I81 erfolgt einmal beim Laden des Eintrags und zählt separat.
 Die Schreibfreigabe F17 (H39) gehört nicht zu den sieben Blöcken.
 
-**Das Referenzprofil liest ausschließlich.** Ob das Bedienteil auf Eingaben
+**Die Variante „nur lesen“ bleibt schreibgeschützt.** Das optionale
+[gemeinsame Bedienprofil](T300.md#gemeinsames-bedienprofil) nutzt dieselben
+Leseblöcke. Die Zuordnung eines Messwerts belegt noch keine erfolgreiche
+Änderung am Gerät. Ob das Bedienteil auf Eingaben
 reagiert, lässt sich an den Modbus-Antworten allein nicht erkennen. Bitte die
 [Hinweise zum Bedienausfall](T300.md#zeitweiser-bedienausfall) beachten.
 

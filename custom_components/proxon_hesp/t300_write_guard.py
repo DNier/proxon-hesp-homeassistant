@@ -23,6 +23,7 @@ from pathlib import Path
 
 from .t300_clock_qualification import CAPABILITY as CLOCK_MINUTE
 from .t300_clock_qualification import calendar_words, minute_intent
+from .t300_settings import SETTINGS
 
 MAX_BYTES = 4 * 1024 * 1024
 MAX_EVENTS = 10_000
@@ -106,15 +107,21 @@ def _intent(value):
     }:
         _fail("invalid_guard_intent")
     capability = value["capability"]
-    if capability not in ("legionella_config", "target_temperature"):
+    if not isinstance(capability, str) or capability not in SETTINGS:
         _fail("unsupported_guard_capability")
-    address = 25 if capability == "legionella_config" else 0
-    maximum, minimum = (1, 0) if address == 25 else (800, 50)
+    setting = SETTINGS[capability]
+    # Legacy Menu B records used the caller's sourced range. Keep their
+    # original read limits so enabling combined mode never invalidates history.
+    accepted = (
+        setting.valid_read
+        if capability == "target_temperature"
+        else setting.valid_write
+    )
     if (
         type(value["address"]) is not int
-        or value["address"] != address
-        or not _integer(value["requested_raw"], minimum, maximum)
-        or not _integer(value["before_raw"], minimum, maximum)
+        or value["address"] != setting.address
+        or not accepted(value["requested_raw"])
+        or not accepted(value["before_raw"])
         or not isinstance(value["source_id"], str)
         or not 1 <= len(value["source_id"]) <= 512
         or not value["source_id"].strip()
@@ -156,12 +163,10 @@ def _result(value, pending, kind):
         "error_code",
     }:
         _fail("invalid_guard_result")
-    maximum, minimum = (
-        (1, 0) if pending["intent"]["capability"] == "legionella_config" else (800, 50)
-    )
+    setting = SETTINGS[pending["intent"]["capability"]]
     error = value["error_code"]
     if (
-        not _integer(value["after_raw"], minimum, maximum)
+        not setting.valid_read(value["after_raw"])
         or type(value["acknowledged"]) is not bool
         or (
             error is not None

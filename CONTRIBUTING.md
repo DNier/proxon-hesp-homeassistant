@@ -11,9 +11,10 @@ welcome. Preserve the protocol boundary between the two profiles:
   the configured endpoint and unit ID. The standard plan reads 17 individual
   registers every 30 seconds. The ESPHome reference strategies use seven fixed
   ranges. Keep manual snapshots separate from this schedule and recordings.
-  A read-only strategy must never grant writes. Each block control variant
-  permits one capability only, for D04, Menu B or the bounded H201 experiment.
-  D04 and H201 also require their respective options. Preserve the existing
+  A read-only strategy must never grant writes. The single-control variants
+  permit only D04, Menu B or the bounded H201 experiment. Single D04 and H201
+  also require their respective options. The explicitly selected combined
+  profile permits only H0–H3, H9, H10 and H25. Automatic recovery is read-only. Preserve the existing
   device and entity IDs, exclusive connection, pending command history and
   stop policy. Never retry a write, automatically roll it back or send probes
   to other endpoints. See [T300 setup and boundaries (German)](docs/T300.md).

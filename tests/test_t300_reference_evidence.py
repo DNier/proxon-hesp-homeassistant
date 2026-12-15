@@ -13,6 +13,7 @@ import pytest
 from custom_components.proxon_hesp.const import (
     T300_BLOCK_STRATEGIES,
     T300_READ_ESPHOME_CLOCK,
+    T300_READ_ESPHOME_COMBINED,
     T300_READ_ESPHOME_D04,
     T300_READ_ESPHOME_REFERENCE,
     T300_READ_ESPHOME_TARGET,
@@ -145,6 +146,7 @@ def test_reference_word_count_and_uint16_are_exact(words):
         (T300_READ_ESPHOME_D04, "d04"),
         (T300_READ_ESPHOME_TARGET, "h0"),
         (T300_READ_ESPHOME_CLOCK, "h201"),
+        (T300_READ_ESPHOME_COMBINED, "combined"),
     ],
 )
 async def test_seven_block_receipts_roundtrip_with_all_twenty_two_raw_words(

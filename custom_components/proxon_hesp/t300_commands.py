@@ -31,6 +31,7 @@ from .t300_clock_qualification import (
     read_block_calendar,
     read_calendar,
 )
+from .t300_settings import SETTINGS
 
 if TYPE_CHECKING:
     from .t300_write_guard import T300WriteGuard
@@ -42,7 +43,7 @@ from .t300_write_plan import (
     propose_target_temperature,
 )
 
-CAPABILITIES = frozenset({"legionella_config", "target_temperature", CLOCK_MINUTE})
+CAPABILITIES = frozenset({*SETTINGS, CLOCK_MINUTE})
 _ERROR_CODE = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,63}\Z")
 
 
@@ -156,24 +157,22 @@ class CommandUnconfirmed(RuntimeError):
         super().__init__(result.status)
 
 
-def _word(words: list[int], *, count: int = 1) -> int:
-    """Return the leading register only from a complete response."""
+def _word(words: list[int], *, count: int = 1, offset: int = 0) -> int:
+    """Extract one register only from a complete response."""
     if (
         not isinstance(words, list)
         or len(words) != count
-        or type(words[0]) is not int
-        or not 0 <= words[0] < 0xFFFE
+        or not 0 <= offset < count
+        or type(words[offset]) is not int
+        or not 0 <= words[offset] < 0xFFFE
     ):
         raise ValueError("invalid_command_readback")
-    return words[0]
+    return words[offset]
 
 
 def pending_register(pending: dict) -> CommandResult:
     """Recover a validated single-register intent without inferring an ACK."""
-    if pending["intent"]["capability"] not in (
-        "legionella_config",
-        "target_temperature",
-    ):
+    if pending["intent"]["capability"] not in SETTINGS:
         raise CommandRejected("t300_typed_clock_reconciliation_required")
     intent = pending["intent"]
     return CommandResult(
@@ -192,12 +191,13 @@ def pending_register(pending: dict) -> CommandResult:
 
 def validate_register_expectation(previous: CommandResult, expected_raw: int) -> None:
     """Reject the wrong display or an impossible value before any device I/O."""
-    if type(expected_raw) is int:
-        if previous.capability == "legionella_config" and expected_raw in (0, 1):
-            return
-        if previous.capability == "target_temperature" and 50 <= expected_raw <= 800:
-            return
-    raise CommandRejected("invalid_expected_reconciliation_value")
+    setting = SETTINGS.get(previous.capability)
+    if (
+        setting is None
+        or setting.address != previous.address
+        or not setting.valid_read(expected_raw)
+    ):
+        raise CommandRejected("invalid_expected_reconciliation_value")
 
 
 async def reconcile_register_readback(
@@ -317,6 +317,10 @@ class T300Commands:
         if generation != self._generation:
             raise CommandRejected("t300_command_intent_revoked")
 
+    @property
+    def _reference_control(self) -> str | None:
+        return getattr(getattr(self.port, "config", None), "reference_control", None)
+
     def _intent(self, intent: SingleRegisterIntent) -> SingleRegisterIntent:
         if not isinstance(intent, SingleRegisterIntent):
             raise CommandRejected("unsupported_t300_write_intent")
@@ -326,10 +330,18 @@ class T300Commands:
         )
         if intent.capability == "legionella_config":
             return propose_d04(bool(intent.raw_value))
+        if intent.capability != "target_temperature":
+            if self._reference_control != "combined":
+                raise CommandRejected("t300_write_capability_disabled")
+            return intent
         limits = self.policy.temperature_range
         if limits is None or limits != intent.write_range:
             raise CommandRejected("unapproved_temperature_write_range")
-        if not 50 <= intent.raw_value <= 800:
+        target = SETTINGS[intent.capability]
+        if not target.valid_read(intent.raw_value) or (
+            self._reference_control == "combined"
+            and not target.valid_write(intent.raw_value)
+        ):
             raise CommandRejected("t300_target_outside_readback_model")
         desired = Decimal(f"{intent.raw_value // 10}.{intent.raw_value % 10}")
         return propose_target_temperature(desired, write_range=limits)
@@ -346,7 +358,9 @@ class T300Commands:
         if not self.policy.enabled:
             raise CommandRejected("t300_writes_disabled")
         capability = intent if isinstance(intent, str) else intent.capability
-        if capability not in self.policy.allowed_capabilities:
+        if capability not in self.policy.allowed_capabilities or (
+            self._reference_control == "combined" and capability not in SETTINGS
+        ):
             raise CommandRejected("t300_write_capability_disabled")
         if getattr(self.port, "single_frame_writes_verified", False) is not True:
             raise CommandRejected("t300_single_frame_transport_unverified")
@@ -363,17 +377,23 @@ class T300Commands:
         if pending is not None and pending["operation_id"] != own_operation_id:
             raise CommandRejected("t300_write_outcome_unconfirmed")
 
-    async def _read_target(
-        self, capability: str, address: int, *, count: int = 1
-    ) -> int:
+    async def _read_target(self, capability: str) -> int:
+        setting = SETTINGS[capability]
+        # Combined and reference modes read the regular block even when
+        # reconciling an intent from a different profile. Legacy Menu B also
+        # permits a single H0 read and keeps its original transaction shape.
+        control = self._reference_control
+        if control and not (control == "target_temperature" and setting.address == 0):
+            start, count = setting.block
+        else:
+            start, count = setting.address, 1
         word = _word(
-            await self.port.read_holding_registers(address, count), count=count
+            await self.port.read_holding_registers(start, count),
+            count=count,
+            offset=setting.address - start,
         )
-        if capability == "legionella_config" and word not in (0, 1):
-            raise ValueError("invalid_d04_readback")
-        if capability == "target_temperature" and not 50 <= word <= 800:
-            # This is the existing *read* plausibility bound, not a write range.
-            raise ValueError("invalid_temperature_readback")
+        if not setting.valid_read(word):
+            raise ValueError("invalid_command_readback")
         return word
 
     async def _preflight(self, recheck: Callable[[], None] | None = None) -> None:
@@ -426,12 +446,20 @@ class T300Commands:
     ) -> CommandResult:
         intent = self._intent(intent)
         generation = self._generation
-        bounded = intent.capability == "legionella_config" or (
-            getattr(getattr(self.port, "config", None), "reference_control", None)
-            == "target_temperature"
+        combined = self._reference_control == "combined"
+        bounded = (
+            combined
+            or intent.capability == "legionella_config"
+            or self._reference_control == "target_temperature"
         )
         requested = time.monotonic_ns() if bounded else None
-        if expected_before_raw is not None and (
+        if combined:
+            setting = SETTINGS[intent.capability]
+            if expected_before_raw is None or not setting.valid_write(
+                expected_before_raw
+            ):
+                raise CommandRejected("invalid_expected_before_value")
+        elif expected_before_raw is not None and (
             type(expected_before_raw) is not int
             or not 0 <= expected_before_raw < 0xFFFE
         ):
@@ -441,7 +469,9 @@ class T300Commands:
             self._gate(intent, generation)
             window = (
                 _WriteWindow(
-                    "d04" if intent.capability == "legionella_config" else "h0",
+                    {"legionella_config": "d04", "target_temperature": "h0"}.get(
+                        intent.capability, "setting"
+                    ),
                     requested,
                     time.monotonic_ns(),
                 )
@@ -458,7 +488,7 @@ class T300Commands:
                 if window:
                     window.check()
                 await self._preflight(recheck if window else None)
-                before = await self._read_target(intent.capability, intent.address)
+                before = await self._read_target(intent.capability)
                 if window:
                     recheck()
                     if intent.capability == "target_temperature":
@@ -546,7 +576,7 @@ class T300Commands:
                 error = _error_code(err)
             try:
                 self._lifecycle_gate(generation)
-                after = await self._read_target(intent.capability, intent.address)
+                after = await self._read_target(intent.capability)
                 self._lifecycle_gate(generation)
             except CommandRejected as rejected:
                 raise CommandUnconfirmed(
@@ -687,18 +717,7 @@ class T300Commands:
                 if _word(await self.port.read_input_registers(81, 1)) != 38:
                     raise CommandRejected("unsupported_t300_firmware")
                 self._lifecycle_gate(generation)
-                # After changing to D04 or D06, H0 is only available as
-                # the leading word of the regular H0–H3 reference block.
-                profile = getattr(
-                    getattr(self.port, "config", None), "reference_control", None
-                )
-                use_block = previous.address == 0 and profile in (
-                    "legionella_config",
-                    CLOCK_MINUTE,
-                )
-                after = await self._read_target(
-                    previous.capability, previous.address, count=4 if use_block else 1
-                )
+                after = await self._read_target(previous.capability)
             except CommandRejected:
                 raise
             except Exception:
