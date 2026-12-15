@@ -50,7 +50,7 @@ async def test_reads_wait_for_the_guard_and_report_it(reference, monkeypatch):  
     assert (guard["no_request_start_from_second"], guard["until_second"]) == (57, 3)
 
 
-async def test_unload_during_the_wait_sends_nothing(reference, monkeypatch):  # noqa: F811
+async def test_unload_during_the_wait_sends_nothing(reference, monkeypatch, caplog):  # noqa: F811
     _, owner, unit = reference
     monkeypatch.setattr(t300, "_utcnow", lambda: at(0))
 
@@ -65,3 +65,5 @@ async def test_unload_during_the_wait_sends_nothing(reference, monkeypatch):  # 
     diag = owner.read_diagnostics["reference"]
     assert not diag["stopped"]
     assert diag["stop_rule"]["failed_cycles_total"] == 0
+
+    assert "Error fetching T300 data" not in caplog.text

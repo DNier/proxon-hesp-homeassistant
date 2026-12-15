@@ -681,6 +681,10 @@
         "config_entry_id": {
           "name": "Integrationseintrag",
           "description": "Den separaten T300-Eintrag auswählen."
+        },
+        "preview_datetime": {
+          "name": "Datum und Uhrzeit für die Vorschau",
+          "description": "Optional. Zeigt die Unterschiede zur gewählten Ortszeit von Home Assistant und berechnet den Wochentag. Sekunden werden ignoriert. Die T300 bleibt unverändert."
         }
       }
     },
@@ -798,6 +802,27 @@
     "t300_invalid_cursor": {
       "message": "Der Exportcursor ist für diese Erfassung ungültig."
     },
+    "t300_clock_pending": {
+      "message": "Ein Uhrauftrag ist offen. Nicht erneut senden. Prüfe Zeit und Datum am Display und verwende die Vorgangs-ID aus der Diagnose für den Leseabgleich mit proxon_hesp.reconcile_t300_clock_minute."
+    },
+    "t300_register_pending": {
+      "message": "Eine T300-Einstellung ist noch ungeklärt. Nicht erneut senden. Prüfe den Wert am Display und verwende die Vorgangs-ID aus der Diagnose für den Leseabgleich mit proxon_hesp.reconcile_t300_command."
+    },
+    "t300_write_permission_missing": {
+      "message": "Die T300 meldet über F17 keine Schreibfreigabe. Home Assistant hat keine Änderung gesendet."
+    },
+    "t300_before_value_changed": {
+      "message": "Der gelesene Wert weicht vom erwarteten Ausgangswert ab. Home Assistant hat keine Änderung gesendet. Prüfe den Wert am Gerät."
+    },
+    "t300_clock_minute_boundary": {
+      "message": "Der Minutenwechsel liegt zu nah am Abruf. Home Assistant hat keine Änderung gesendet. Prüfe die Uhrzeit erneut."
+    },
+    "t300_clock_invalid_request": {
+      "message": "Die Minutenprüfung erfordert sieben gültige Kalenderwerte im 24-Stunden-Format, eine Ausgangsminute von 10 bis 50 und genau zwei Minuten Vorlauf."
+    },
+    "t300_preflight_expired": {
+      "message": "Das Zeitfenster für die Änderung ist abgelaufen. Home Assistant hat keine Änderung gesendet. Prüfe den aktuellen Wert am Gerät."
+    },
     "t300_control_unavailable": {
       "message": "Diese Funktion ist derzeit nicht verfügbar. Prüfe die Verbindung und Freigaben."
     },
@@ -815,6 +840,9 @@
     },
     "t300_reference_read_only": {
       "message": "Bei einer Aufnahme im Referenzprofil sind keine zusätzlichen Registergruppen möglich."
+    },
+    "t300_invalid_clock_preview": {
+      "message": "Wähle für die Vorschau ein Datum ab dem Jahr 2000 und eine eindeutige Uhrzeit in {zone}. Bei der Zeitumstellung kann eine Ortszeit fehlen oder doppelt vorkommen."
     }
   },
   "selector": {

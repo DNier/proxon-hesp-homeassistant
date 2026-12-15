@@ -169,8 +169,9 @@ async def test_menu_b_on_block_plan(hass, monkeypatch, tmp_path, f17, delayed):
             await change(50.1)
             assert calls == [(4, 81, 1), (3, 39, 1), (3, 0, 1)]
         else:
-            with pytest.raises(ServiceValidationError):
+            with pytest.raises(ServiceValidationError) as error:
                 await change(50.1)
+            assert error.value.translation_key == "t300_write_permission_missing"
             assert calls == [(4, 81, 1), (3, 39, 1)]
             assert float(hass.states.get(number).state) == 50
         assert unit.commands.write_guard.pending is None

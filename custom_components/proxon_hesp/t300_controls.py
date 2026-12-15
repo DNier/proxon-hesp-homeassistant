@@ -25,6 +25,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .const import DOMAIN, T300_BLOCK_CONTROLS
 from .t300_commands import CommandRejected, CommandUnconfirmed
 from .t300_entities import T300ConfigEntry, T300Entity
+from .t300_services import control_error_key
 from .t300_write_plan import WriteRange
 
 SWITCH_DESCRIPTION = SwitchEntityDescription(
@@ -150,18 +151,20 @@ class T300Control(T300Entity):
         # Runtime methods recheck under the existing owner's operation lock.
         if not self.available:
             raise ServiceValidationError(
-                translation_domain=DOMAIN, translation_key="t300_control_unavailable"
+                translation_domain=DOMAIN,
+                translation_key=control_error_key(self.coordinator),
             )
         try:
             await getattr(self.coordinator, method)(value)
-        except CommandRejected:
+        except CommandRejected as err:
             raise ServiceValidationError(
-                translation_domain=DOMAIN, translation_key="t300_control_unavailable"
+                translation_domain=DOMAIN,
+                translation_key=control_error_key(self.coordinator, err),
             ) from None
-        except CommandUnconfirmed:
+        except CommandUnconfirmed as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
-                translation_key="t300_control_outcome_unconfirmed",
+                translation_key=control_error_key(self.coordinator, err),
             ) from None
         except ValueError:
             raise ServiceValidationError(
@@ -252,7 +255,8 @@ class T300TargetTemperatureNumber(T300Control, NumberEntity):
         limits = _write_range(self.coordinator)
         if limits is None:
             raise ServiceValidationError(
-                translation_domain=DOMAIN, translation_key="t300_control_unavailable"
+                translation_domain=DOMAIN,
+                translation_key=control_error_key(self.coordinator),
             )
         try:
             limits.raw_value(value)

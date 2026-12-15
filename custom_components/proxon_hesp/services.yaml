@@ -132,6 +132,9 @@ read_t300_clock:
       selector:
         config_entry:
           integration: proxon_hesp
+    preview_datetime:
+      selector:
+        datetime:
 qualify_t300_clock_minute:
   fields:
     config_entry_id:
