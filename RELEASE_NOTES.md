@@ -3,6 +3,71 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.17.2 – T300 bedienen und das Heizende auf der Speicherkarte sehen
+
+Das **Gemeinsame Bedienprofil** für die PROXON T300 mit Software **0038**
+ist jetzt stabil. Wähle es in den Optionen des T300-Eintrags unter
+**Lese- und Bedienprofil**. Beim Update bleibt dein bisheriges Profil
+erhalten. Für die Anzeige genügt weiterhin der reine Lesezugriff.
+
+### Sieben Einstellungen in Home Assistant
+
+- Vier Schalter bedienen Betriebsfreigabe, BOOST, Legionellenfunktion und
+  PV-Vorrang. Sie zeigen die gespeicherte Auswahl. Ob ein Heizzyklus
+  tatsächlich läuft, erkennst du an den gemeldeten Betriebszuständen.
+- Drei Zahlenfelder steuern die Warmwasser-Solltemperatur (Menü B), die
+  Heizstab-Solltemperatur (D01) und den Display-Standby in Minuten (D03).
+  Beide Temperaturen lassen sich getrennt in Schritten von 0,1 °C ändern.
+  Die Eingabegrenzen von D01 und D03 bleiben vorläufig.
+- Nach Verbindungsfehlern wiederholt HA die Leseversuche mit Abständen
+  von bis zu fünf Minuten. Schreibbefehle werden nie wiederholt.
+  [Unbestätigte Änderungen abgleichen](https://github.com/DNier/proxon-hesp-homeassistant/blob/v0.17.2/docs/T300.md#offene-aufträge-im-leseprofil-klären)
+
+An einer T300 mit Software 0038 wurden alle sieben Einstellungen über HA
+geändert und wiederhergestellt. Beim Test von D01 bestätigten Rücklesung
+und Display auch 43,0 → 43,1 → 43,0 °C. Menü B blieb bei 50,0 °C.
+Das gemeinsame Profil stellt weder Datum noch Uhrzeit.
+
+### Zwei eigenständige Dashboard-Karten
+
+Unter **Karte hinzufügen → PROXON T300** findest du die Speicherkarte.
+Wenn du den standardmäßig deaktivierten Sensor **Heizende Warmwasser
+(Schätzung)** einschaltest, zeigt die Karte bei geeignetem Heizverlauf die
+voraussichtliche Abschaltzeit des Verdichters. Die Schätzung nutzt vorhandene
+Messwerte bei 48 bis 50 °C Solltemperatur. Eine Wasserentnahme kann die
+Uhrzeit deutlich verschieben. [Verfahren und Grenzen](https://github.com/DNier/proxon-hesp-homeassistant/blob/v0.17.2/docs/T300_FORECAST.md)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/DNier/proxon-hesp-homeassistant/v0.17.2/docs/images/proxon-t300-card.png">
+  <img src="https://raw.githubusercontent.com/DNier/proxon-hesp-homeassistant/v0.17.2/docs/images/proxon-t300-card-light.png" width="592" alt="T300 mit geschätztem Heizende um 18:25 Uhr, zwei Speichertemperaturen, Sollwerten und Schaltzuständen">
+</picture>
+
+*Beispiel mit simulierten Werten. „Sollwert“ im Speicher gehört zu Menü B,
+„Soll D01“ links unten zum Heizstab.*
+
+Die [P2-Luftstromkarte](https://github.com/DNier/proxon-hesp-homeassistant/blob/v0.17.2/README.md#luftstromkarte-fürs-dashboard)
+zeigt auf dem Handy größere Luftwege. BDE-LED, Verdichter und Ventile
+lassen sich unter der Grafik einblenden. Die Auswertung von BDE-LED,
+Ventilzuständen und Luftstufe wurde erweitert. Im [Dashboard-Beispiel](https://github.com/DNier/proxon-hesp-homeassistant/blob/v0.17.2/docs/T300.md#dashboard)
+stehen beide Karten am Desktop nebeneinander und am Handy untereinander.
+
+### Installation und Versionswechsel
+
+Home Assistant ab **2026.12.0**. Vor dem Update laufende Aufnahmen abschließen
+und Daten sichern. Nach dem Marketplace-Update Home Assistant neu starten
+und das Dashboard neu laden. Vor dem Einrichten der T300 die
+[Hinweise zum zeitweisen Bedienausfall](https://github.com/DNier/proxon-hesp-homeassistant/blob/v0.17.2/docs/T300.md#zeitweiser-bedienausfall) lesen.
+
+Bewahre das Schreibjournal auf. Sobald es für D01 einen Ausgangs- oder
+Zielwert mit Nachkommastelle wie 43,1 °C enthält, benötigt es mindestens
+0.17.2rc1. Auch eine Rückstellung auf ganze Grad macht es für b16 nicht
+wieder lesbar.
+
+[Gesamte Dokumentation](https://github.com/DNier/proxon-hesp-homeassistant/blob/v0.17.2/README.md#dokumentation) ·
+[Installation und Updates](https://github.com/DNier/proxon-hesp-homeassistant/blob/v0.17.2/docs/GETTING_STARTED.md) ·
+[T300-Anleitung](https://github.com/DNier/proxon-hesp-homeassistant/blob/v0.17.2/docs/T300.md) ·
+[22 Register](https://github.com/DNier/proxon-hesp-homeassistant/blob/v0.17.2/docs/T300_REGISTER_MATRIX.md)
+
 ## 0.17.2rc2 – Warmwasserprognose für die T300
 
 Die T300-Karte kann jetzt anzeigen, wann der Verdichter voraussichtlich

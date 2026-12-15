@@ -81,11 +81,11 @@ _REVIEWED_IMAGES = {
         "documentation",
     ),
     "docs/images/proxon-t300-card.png": (
-        "4edcaea06566c1e7041bc1dce6dd83d7dac1d80dafd10305fecff8b2ff79cadb",
+        "7ec1430022a1c38293f38199ed22643316c28815de7f882298b59a77e685853b",
         "documentation",
     ),
     "docs/images/proxon-t300-card-light.png": (
-        "6c016899b65102e7419078901e154d4592dbb823d06087fa4c9b34106b543f43",
+        "8f35b7e150af2ca182fb5225a19c740a1753ad5a0772af926f96d8abfa39b832",
         "documentation",
     ),
 }
