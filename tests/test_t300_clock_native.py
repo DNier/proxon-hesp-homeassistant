@@ -135,7 +135,7 @@ async def test_clock_only_setup_has_one_strict_owner_and_no_control_entity(
     assert len(setup_state.ports) == 1 and runtime.unit.strict
     assert len(runtime.unit.calls) == 17 and runtime.unit.writes == 0
     entities = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
-    assert len(entities) == 17
+    assert len(entities) == 18
     assert {entity.domain for entity in entities} == {"sensor", "binary_sensor"}
     assert runtime.control_state["device_datetime"] is None
     assert runtime.control_state["clock_words"] is None

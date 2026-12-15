@@ -257,7 +257,7 @@ async def test_reference_setup_ignores_saved_write_optins_and_owns_only_reader(
     reference_state.prepare.assert_not_called()
     reference_state.load_guard.assert_awaited_once_with(hass, entry)
     entities = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
-    assert len(entities) == 21
+    assert len(entities) == 22
     assert {item.domain for item in entities} == {"sensor", "binary_sensor"}
     assert len({item.device_id for item in entities}) == 1
     assert (

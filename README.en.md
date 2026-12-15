@@ -79,8 +79,9 @@ For the HESP profile:
   correct the clock immediately when fresh device time shows a difference.
   An enabled switch checks again on daylight saving transitions.
 
-The standard T300 profile creates **17 entities** with nine enabled and eight
-diagnostic entities disabled by default. From 0.17.2b9 the read-only reference
+The standard T300 profile creates **18 entities**. Nine are enabled by default.
+Eight diagnostics and the heating end estimate are disabled by default.
+From 0.17.2b9 the read-only reference
 profile also shows the electric heater setpoint (D01), display standby delay
 (D03), Legionella setting (D04) and PV priority (D05) from existing reads.
 [Register details (German)](docs/T300_REGISTER_MATRIX.md).
@@ -175,6 +176,12 @@ Tap any reading to open its details. Missing readings show a dash.
 When the corresponding binary sensors are present, the footer shows the
 saved Legionella protection and Boost settings. These settings alone do
 not indicate whether a heating cycle is running or has completed.
+
+Enable **Water heating end (estimate)** on the T300 device to see an
+approximate compressor stop time on the card. The estimate appears during
+the final part of a stable heating cycle with software 0038 and a tank
+target of 48–50 °C. Water use can shift the end time considerably.
+[Method and limitations (German)](docs/T300_FORECAST.md)
 
 Add the airflow and tank cards separately so you can edit and move each one.
 For a [three-column section](docs/T300.md#dashboard), give the airflow card

@@ -3,6 +3,41 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.17.2rc2 – Warmwasserprognose für die T300
+
+Die T300-Karte kann jetzt anzeigen, wann der Verdichter voraussichtlich
+abschaltet. Aktiviere dazu am T300-Gerät **Heizende Warmwasser (Schätzung)**.
+Die Karte zeigt dann während einer geeigneten Heizphase zum Beispiel
+„Heizende ca. 18:25“. Ein Tipp auf die Uhrzeit öffnet den Sensor.
+
+### Wann die Uhrzeit erscheint
+
+Die Prognose nutzt die bereits gemeldeten Temperaturen unten und in der
+Mitte, den Sollwert aus Menü B und den Verlauf bisheriger Heizphasen.
+Sie gilt zunächst für Software 0038 und Sollwerte von 48 bis 50 °C.
+Bei BOOST, Heizstabbetrieb, Abtauung oder fehlenden Daten bleibt sie
+ausgeblendet. Die Berechnung erfordert keine zusätzlichen Registerabfragen.
+
+Eine Wasserentnahme kann das Ende deutlich verschieben. Die Schätzung
+beschreibt das Abschalten des Verdichters. Die verfügbare Warmwassermenge
+lässt sich daraus nicht bestimmen.
+[Verfahren und Genauigkeit](https://github.com/DNier/proxon-hesp-homeassistant/blob/v0.17.2rc2/docs/T300_FORECAST.md)
+
+### Installation und Versionswechsel
+
+Home Assistant ab **2026.12.0** wird vorausgesetzt. Vor dem Update laufende
+Aufnahmen abschließen und Daten sichern. Nach dem Marketplace-Update Home
+Assistant neu starten und das Dashboard neu laden. Vorhandene Entitäten,
+Einstellungen und Leseprofile bleiben erhalten. Der neue Sensor ist zunächst
+deaktiviert. Bei der Aktivierung kann Home Assistant den T300-Eintrag
+neu laden und die regulären Startabfragen ausführen.
+
+Ein T300-Schreibjournal mit Zehntelwerten für D01 benötigt mindestens
+0.17.2rc1. Bewahre das Journal auch bei einem Versionswechsel auf.
+
+[T300-Anleitung](https://github.com/DNier/proxon-hesp-homeassistant/blob/v0.17.2rc2/docs/T300.md) ·
+[Installation und Updates](https://github.com/DNier/proxon-hesp-homeassistant/blob/v0.17.2rc2/docs/GETTING_STARTED.md)
+
 ## 0.17.2rc1 – T300-Karte und sieben Bedienelemente mit Zehntelgrad für D01
 
 **Neu gegenüber b16** ist die Schrittweite von 0,1 °C für den Heizstab-Sollwert

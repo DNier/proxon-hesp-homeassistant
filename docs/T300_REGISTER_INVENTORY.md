@@ -74,7 +74,9 @@ or promote any source candidate to a supported entity.
 
 ## Released fields: 17 entities
 
-There are nine enabled entities and eight diagnostic entities disabled by default.
+Nine register-backed entities are enabled and eight diagnostic entities are
+disabled by default. The separate [heating end estimate](T300_FORECAST.md) is
+a calculated, disabled-by-default sensor with no register of its own.
 `on` and `diag/off` below describe entity defaults, not device operating states.
 Let `w` be a validated unsigned 16-bit response word. Current boolean fields
 accept only `0` and `1`; invalid values remain unavailable. For ordinary values,

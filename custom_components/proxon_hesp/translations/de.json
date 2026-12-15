@@ -318,6 +318,9 @@
       "fan_extract_control_percent": {
         "name": "Abluft-Ansteuerung"
       },
+      "t300_heating_end_estimate": {
+        "name": "Heizende Warmwasser (Schätzung)"
+      },
       "t300_tank_bottom": {
         "name": "Tanktemperatur unten"
       },

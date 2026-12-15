@@ -34,4 +34,4 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: node --test tests/proxon-airflow-card.test.cjs
+      - run: node --test tests/proxon-*.test.cjs

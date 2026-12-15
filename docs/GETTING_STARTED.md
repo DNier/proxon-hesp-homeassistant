@@ -111,8 +111,9 @@ Marketplace ist seit Home Assistant 2026.11 der eingebaute Nachfolger von HACS.
 
 Beim HESP-Profil wartet der Verbindungstest bis zu 20 Sekunden auf gültige,
 unterstützte Telegramme. T300 prüft durch gezielte Leseabfragen Softwarekennung
-und beide Tanktemperaturregister. Im Standardprofil sind von 17 Entitäten
-neun aktiviert und acht Diagnosen standardmäßig deaktiviert. Die Bedienung
+und beide Tanktemperaturregister. Im Standardprofil sind von 18 Entitäten
+neun aktiviert. Acht Diagnosen und die [Warmwasserprognose](T300_FORECAST.md)
+sind standardmäßig deaktiviert. Die Bedienung
 ist standardmäßig gesperrt. Das rein lesende Referenzprofil ergänzt ab
 0.17.2b9 vier [Anzeigen für D01, D03, D04 und D05](T300_REGISTER_MATRIX.md).
 
