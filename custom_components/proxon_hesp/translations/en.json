@@ -318,6 +318,9 @@
       "fan_extract_control_percent": {
         "name": "Extract fan control"
       },
+      "t300_heating_end_estimate": {
+        "name": "Water heating end (estimate)"
+      },
       "t300_tank_bottom": {
         "name": "Tank bottom temperature"
       },

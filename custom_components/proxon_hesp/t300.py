@@ -256,6 +256,7 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             else None,
         )
         self.last_poll: dict = {}
+        self.published_poll: dict = {}
         self._poll_id = 0
         # The default remains the same 17 reads. An explicitly opted-in setup
         # can bind one strict owner and its durable guard below.
@@ -1535,6 +1536,9 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             values = await self._refresh_tank()
             # A new sample restores the sensor, never the pending write.
             self._stale_setting = None
+            # last_poll changes before the acquisition flush has completed.
+            # Publish the matching receipt only with the resulting HA cache.
+            self.published_poll = self.last_poll
             return values
         except _ReadingNotAllowed as err:
             # A reload can retire the owner while a refresh waits for the

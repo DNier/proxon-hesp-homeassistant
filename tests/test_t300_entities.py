@@ -110,8 +110,8 @@ async def test_device_grouping_allowlist_and_diagnostic_defaults(hass, configure
         name="P2",
         model="PROXON (HESP)",
     )
-    assert set(entities) == set(SAMPLE)
-    assert len(entities) == 17
+    assert set(entities) == set(SAMPLE) | {"heating_end_estimate"}
+    assert len(entities) == 18
     assert {item.domain for item in entities.values()} == {"sensor", "binary_sensor"}
     device_ids = {item.device_id for item in entities.values()}
     assert len(device_ids) == 1
@@ -124,7 +124,12 @@ async def test_device_grouping_allowlist_and_diagnostic_defaults(hass, configure
     assert device.via_device_id is None
     assert len(dr.async_entries_for_config_entry(devices, entry.entry_id)) == 1
     for key, entity in entities.items():
-        if key in DISABLED_KEYS:
+        if key == "heating_end_estimate":
+            assert entity.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+            assert entity.entity_category is None
+            assert entity.translation_key == "t300_heating_end_estimate"
+            assert hass.states.get(entity.entity_id) is None
+        elif key in DISABLED_KEYS:
             assert entity.disabled_by is er.RegistryEntryDisabler.INTEGRATION
             assert entity.entity_category is EntityCategory.DIAGNOSTIC
             assert hass.states.get(entity.entity_id) is None

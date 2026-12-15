@@ -413,7 +413,7 @@ async def test_real_t300_setup_routes_only_read_only_platforms_and_own_device(ha
         room_setup.assert_not_called()
         retire.assert_not_called()
         entities = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
-        assert len(entities) == 17
+        assert len(entities) == 18
         assert {item.domain for item in entities} == {"sensor", "binary_sensor"}
         device_ids = {item.device_id for item in entities}
         assert len(device_ids) == 1

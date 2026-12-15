@@ -1,5 +1,8 @@
 """Read-only entities for the separately configured T300 device."""
 
+from dataclasses import dataclass
+from datetime import datetime
+from hashlib import sha256
 from typing import Any
 
 from homeassistant.components.binary_sensor import (
@@ -13,16 +16,26 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import PERCENTAGE, UnitOfTemperature, UnitOfTime
-from homeassistant.core import HomeAssistant
+from homeassistant.const import (
+    CONF_HOST,
+    CONF_PORT,
+    PERCENTAGE,
+    UnitOfTemperature,
+    UnitOfTime,
+)
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.entity import DeviceInfo, EntityCategory, EntityDescription
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.event import async_track_point_in_utc_time
+from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 from homeassistant.helpers.update_coordinator import (
     CoordinatorEntity,
     DataUpdateCoordinator,
 )
+from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN, T300_BLOCK_STRATEGIES
+from .const import CONF_UNIT_ID, DEFAULT_T300_UNIT_ID, DOMAIN, T300_BLOCK_STRATEGIES
+from .t300_forecast import MAX_GAP, HeatingForecast
 from .t300_reference import read_strategy
 
 type T300ConfigEntry = ConfigEntry[DataUpdateCoordinator[dict[str, Any]]]
@@ -149,7 +162,9 @@ async def async_setup_t300_sensors(
     descriptions = SENSOR_DESCRIPTIONS
     if read_strategy(entry.options) in T300_BLOCK_STRATEGIES:
         descriptions = (*descriptions, *REFERENCE_SENSOR_DESCRIPTIONS)
-    async_add_entities(T300Sensor(entry, item) for item in descriptions)
+    async_add_entities(
+        [*(T300Sensor(entry, item) for item in descriptions), T300HeatingEnd(entry)]
+    )
 
 
 async def async_setup_t300_binary_sensors(
@@ -220,3 +235,127 @@ class T300BinarySensor(T300Entity, BinarySensorEntity):
     def is_on(self) -> bool | None:
         value = self._value
         return value if isinstance(value, bool) else None
+
+
+@dataclass(frozen=True)
+class _HeatingHistory(ExtraStoredData):
+    """Only reuse calibration for the same entry and Modbus endpoint."""
+
+    binding: str
+    rates: list[float]
+
+    def as_dict(self) -> dict:
+        return {"binding": self.binding, "v": 1, "rates": self.rates}
+
+
+class T300HeatingEnd(T300Entity, SensorEntity, RestoreEntity):
+    """Observe complete polls only while the user has enabled the estimate."""
+
+    def __init__(self, entry: T300ConfigEntry) -> None:
+        super().__init__(
+            entry,
+            SensorEntityDescription(
+                key="heating_end_estimate",
+                translation_key="t300_heating_end_estimate",
+                device_class=SensorDeviceClass.TIMESTAMP,
+                entity_registry_enabled_default=False,
+                icon="mdi:clock-end",
+            ),
+        )
+        identity = (
+            entry.entry_id,
+            entry.data.get(CONF_HOST),
+            entry.data.get(CONF_PORT),
+            entry.data.get(CONF_UNIT_ID, DEFAULT_T300_UNIT_ID),
+        )
+        self._binding = sha256(repr(identity).encode()).hexdigest()
+        self._model = HeatingForecast()
+        self._expiry: CALLBACK_TYPE | None = None
+        self._last_poll_id: int | None = None
+        self._last_settings: tuple | None = None
+        self._attr_native_value = None
+        self._attr_available = False
+
+    @property
+    def available(self) -> bool:
+        # A healthy tank at rest has no forecast. Do not equate this with
+        # communication loss or resurrect yesterday's timestamp from storage.
+        return self.coordinator.last_update_success and self._attr_available
+
+    @property
+    def extra_restore_state_data(self) -> ExtraStoredData:
+        return _HeatingHistory(self._binding, self._model.rates)
+
+    async def async_added_to_hass(self) -> None:
+        if stored := await self.async_get_last_extra_data():
+            history = stored.as_dict()
+            if history.get("binding") == self._binding and history.get("v") == 1:
+                self._model.restore(history.get("rates"))
+        await super().async_added_to_hass()
+        self.async_on_remove(self._cancel_expiry)
+        self._consume_poll()
+
+    async def async_update(self) -> None:
+        """Only coordinator notifications can advance this cached estimate."""
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        self._consume_poll()
+        self.async_write_ha_state()
+
+    def _cancel_expiry(self) -> None:
+        if self._expiry is not None:
+            self._expiry()
+            self._expiry = None
+
+    def _clear(self) -> None:
+        self._cancel_expiry()
+        self._model.reset()
+        self._attr_native_value = None
+        self._attr_extra_state_attributes = None
+        self._attr_available = False
+
+    @callback
+    def _expired(self, _: datetime) -> None:
+        self._expiry = None
+        self._clear()
+        self.async_write_ha_state()
+
+    def _consume_poll(self) -> None:
+        coordinator = self.coordinator
+        poll = coordinator.published_poll
+        if (
+            not coordinator.last_update_success
+            or poll.get("success") is not True
+            or coordinator.reference_stopped
+            or coordinator.closing
+        ):
+            self._clear()
+            return
+
+        data = coordinator.reported_values or {}
+        settings = (
+            data.get("operation_enabled"),
+            data.get("boost_configured"),
+            data.get("target_temperature"),
+        )
+        # Settings may be invalidated or reconciled between full polls.
+        # Neither the cached temperatures nor the freshness deadline advance.
+        if self._last_poll_id == poll["poll_id"]:
+            if settings != self._last_settings:
+                self._clear()
+            return
+        self._last_poll_id = poll["poll_id"]
+        self._last_settings = settings
+        finished = datetime.fromisoformat(poll["finished_at_utc"])
+        deadline = finished + MAX_GAP
+        if not finished <= dt_util.utcnow() < deadline:
+            self._clear()
+            return
+        self._cancel_expiry()
+        self._attr_native_value = self._model.observe(finished, data)
+        self._attr_available = True
+        self._attr_extra_state_attributes = (
+            {"valid_until": deadline.isoformat()} if self._attr_native_value else None
+        )
+        self._expiry = async_track_point_in_utc_time(self.hass, self._expired, deadline)
