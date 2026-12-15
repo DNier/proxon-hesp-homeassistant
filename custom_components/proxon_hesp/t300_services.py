@@ -16,8 +16,13 @@ from .const import CONF_PROFILE, DOMAIN, PROFILE_T300
 from .t300_acquisition import CANDIDATES
 from .t300_clock import ClockDisplayError
 from .t300_clock_qualification import BERLIN, ClockMinuteResult, calendar_words
-from .t300_commands import CLOCK_MINUTE, CommandRejected, CommandUnconfirmed
-from .t300_write_plan import propose_clock
+from .t300_commands import (
+    CLOCK_MINUTE,
+    CommandRejected,
+    CommandResult,
+    CommandUnconfirmed,
+)
+from .t300_write_plan import displayed_target_raw, propose_clock
 
 
 def control_error_key(coordinator, error=None) -> str:
@@ -70,13 +75,75 @@ def _clock_response(result: ClockMinuteResult) -> dict:
     }
 
 
+def _register_response(result: CommandResult) -> dict:
+    """Expose the current observation independently of the original request."""
+
+    def display(raw: int | None):
+        if raw is None:
+            return None
+        if result.capability == "legionella_config":
+            return "on" if raw else "off"
+        return raw / 10
+
+    return {
+        **asdict(result),
+        "display": {
+            "menu": "D04" if result.address == 25 else "B",
+            "unit": "°C" if result.address == 0 else None,
+            "before": display(result.before_raw),
+            "requested": display(result.requested_raw),
+            "observed": display(result.after_raw),
+        },
+    }
+
+
 def _integer(value):
     if type(value) is not int:
         raise vol.Invalid("Expected an integer")
     return value
 
 
+def _register_fields(fields: dict) -> dict:
+    """Keep the internal service payload in raw units, even if revalidated."""
+    data = fields.copy()
+    if "expected_legionella" in data:
+        data["expected_raw"] = int(data.pop("expected_legionella") == "on")
+    elif "expected_temperature" in data:
+        try:
+            data["expected_raw"] = displayed_target_raw(
+                data.pop("expected_temperature")
+            )
+        except ValueError:
+            raise vol.Invalid(
+                "Expected 5.0 to 80.0 °C in tenths", path=["expected_temperature"]
+            ) from None
+    return data
+
+
 ENTRY_SCHEMA = {vol.Required("config_entry_id"): cv.string}
+REGISTER_SCHEMA = vol.All(
+    vol.Schema(
+        {
+            **ENTRY_SCHEMA,
+            vol.Required("operation_id"): vol.All(
+                cv.string, vol.Match(r"^[0-9a-f]{32}\Z")
+            ),
+            vol.Exclusive("expected_legionella", "register_display"): vol.In(
+                ("off", "on")
+            ),
+            vol.Exclusive("expected_temperature", "register_display"): vol.Any(
+                int, float
+            ),
+            vol.Exclusive("expected_raw", "register_display"): vol.All(
+                _integer, vol.Range(min=0, max=65533)
+            ),
+        }
+    ),
+    cv.has_at_least_one_key(
+        "expected_legionella", "expected_temperature", "expected_raw"
+    ),
+    _register_fields,
+)
 CLOCK_WORDS = vol.All(
     [vol.All(_integer, vol.Range(min=0, max=65535))], vol.Length(min=7, max=7)
 )
@@ -210,7 +277,7 @@ def async_register_t300_services(hass: HomeAssistant) -> None:
                 translation_domain=DOMAIN,
                 translation_key="t300_reconciliation_failed",
             ) from None
-        return asdict(result)
+        return _register_response(result)
 
     async def read_counter_words(call: ServiceCall) -> dict:
         coordinator = runtime(call)
@@ -409,16 +476,6 @@ def async_register_t300_services(hass: HomeAssistant) -> None:
         DOMAIN,
         "reconcile_t300_command",
         reconcile,
-        schema=vol.Schema(
-            {
-                **ENTRY_SCHEMA,
-                vol.Required("operation_id"): vol.All(
-                    cv.string, vol.Match(r"^[0-9a-f]{32}$")
-                ),
-                vol.Required("expected_raw"): vol.All(
-                    _integer, vol.Range(min=0, max=65533)
-                ),
-            }
-        ),
+        schema=REGISTER_SCHEMA,
         supports_response=SupportsResponse.ONLY,
     )

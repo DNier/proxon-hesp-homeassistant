@@ -115,6 +115,45 @@ async def calendar_entry(hass, monkeypatch, tmp_path, strategy):
     assert not opened
 
 
+@pytest.mark.parametrize("strategy", [c.T300_READ_ESPHOME_TARGET])
+@pytest.mark.parametrize(
+    "new_profile", [c.T300_READ_ESPHOME_D04, c.T300_READ_ESPHOME_CLOCK]
+)
+async def test_pending_menu_b_uses_permitted_block_after_profile_change(
+    hass, calendar_entry, new_profile
+):
+    """The other two control profiles can read H0 only in the H0–H3 block."""
+    entry, calls, words, _, mode = calendar_entry
+    mode[0] = "lost"
+    with pytest.raises(t300_commands.CommandUnconfirmed):
+        await entry.runtime_data.async_set_target_temperature(50.1)
+    token = entry.runtime_data.reference_guard.pending["operation_id"]
+    assert words[3, 0] == 501
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, c.CONF_T300_READ_STRATEGY: new_profile}
+    )
+    mode[0] = None
+    words[3, 39] = 0
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    calls.clear()
+    result = await hass.services.async_call(
+        c.DOMAIN,
+        "reconcile_t300_command",
+        {
+            "config_entry_id": entry.entry_id,
+            "operation_id": token,
+            "expected_temperature": 50.1,
+        },
+        blocking=True,
+        return_response=True,
+    )
+    assert calls == [(4, 81, 1), (3, 0, 4)]
+    assert result["display"]["observed"] == 50.1
+    assert not result["acknowledged"] and not result["write_attempted"]
+    assert entry.runtime_data.reference_guard.pending is None
+
+
 @pytest.mark.parametrize(
     ("strategy", "address", "target"),
     [(c.T300_READ_ESPHOME_D04, 25, 1), (c.T300_READ_ESPHOME_TARGET, 0, 501)],
@@ -153,13 +192,13 @@ async def test_reader_reconciles_on_next_regular_poll(
     token = pending["operation_id"]
     calls.clear()
 
-    async def reconcile(raw=target, operation_id=token):
+    async def reconcile(raw=target, operation_id=token, **display):
         return await hass.services.async_call(
             c.DOMAIN,
             "reconcile_t300_command",
             {
                 "config_entry_id": entry.entry_id,
-                "expected_raw": raw,
+                **(display or {"expected_raw": raw}),
                 "operation_id": operation_id,
             },
             blocking=True,
@@ -171,6 +210,11 @@ async def test_reader_reconciles_on_next_regular_poll(
     assert err.value.translation_key == "t300_reconciliation_failed"
     with pytest.raises(ServiceValidationError):
         await reconcile(raw=2 if address == 25 else 801)
+    with pytest.raises(ServiceValidationError):
+        if address == 25:
+            await reconcile(expected_temperature=50.1)
+        else:
+            await reconcile(expected_legionella="off")
     await reader.acquisition.start(3600, [])
     with pytest.raises(ServiceValidationError):
         await reconcile()
@@ -186,9 +230,9 @@ async def test_reader_reconciles_on_next_regular_poll(
 
     monkeypatch.setattr(reader._poll_finished, "wait", waiting)
 
-    async def request():
+    async def request(**display):
         started.clear()
-        task = asyncio.create_task(reconcile())
+        task = asyncio.create_task(reconcile(**display))
         await asyncio.wait_for(started.wait(), 2)
         assert not calls and not task.done()
         return task
@@ -222,12 +266,24 @@ async def test_reader_reconciles_on_next_regular_poll(
     assert calls == list(REFERENCE_RANGES)
     assert reader.last_update_success and guard.pending == pending
     calls.clear()
-    task = await request()
+    display = (
+        {"expected_legionella": "on"}
+        if address == 25
+        else {"expected_temperature": 50.1}
+    )
+    task = await request(**display)
     await reader.async_refresh()
     result = await task
     assert result["status"] == "explicitly_reconciled"
     assert result["operation_id"] == token
     assert result["address"] == address and result["after_raw"] == target
+    assert result["display"] == {
+        "menu": "D04" if address == 25 else "B",
+        "unit": None if address == 25 else "°C",
+        "before": "off" if address == 25 else before / 10,
+        "requested": "on" if address == 25 else 50.1,
+        "observed": "on" if address == 25 else 50.1,
+    }
     assert result["acknowledged"] is False and result["write_attempted"] is False
     assert calls == list(REFERENCE_RANGES)
     assert reader.read_diagnostics["reference"]["pending"] is None

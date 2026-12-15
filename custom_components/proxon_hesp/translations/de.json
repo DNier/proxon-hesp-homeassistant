@@ -649,7 +649,7 @@
     },
     "reconcile_t300_command": {
       "name": "Offenen T300-Befehl lesend abgleichen",
-      "description": "Gleicht den aktuellen Wert von D04 oder Menü B ab. Im reinen Referenzprofil wartet die Aktion auf den nächsten regulären Lesezyklus. Sie sendet keinen Schreibbefehl. Ein fehlendes Echo bleibt unbestätigt.",
+      "description": "Gib die Vorgangs-ID und genau eine aktuelle Anzeige ein. Im reinen Referenzprofil wartet HA auf die nächste reguläre Abfrage. Der Abgleich schreibt nichts und bestätigt nur den abgelesenen Wert.",
       "fields": {
         "config_entry_id": {
           "name": "Integrationseintrag"
@@ -657,6 +657,14 @@
         "operation_id": {
           "name": "Vorgangs-ID",
           "description": "Exakte ID aus der Diagnose des offenen T300-Befehls."
+        },
+        "expected_legionella": {
+          "name": "D04 · Legionellenfunktion",
+          "description": "Wähle die aktuelle Einstellung am Display."
+        },
+        "expected_temperature": {
+          "name": "Menü B · Warmwasser-Sollwert",
+          "description": "Gib den aktuellen Sollwert in °C ein. 5 bis 80 °C gelten nur für den Leseabgleich."
         },
         "expected_raw": {
           "name": "Erwarteter aktueller Rohwert",
@@ -844,7 +852,7 @@
       "message": "Die Änderung konnte nicht bestätigt werden. Weitere Änderungen sind gesperrt. Prüfe den Zustand am Gerät vor einem ausdrücklichen Leseabgleich."
     },
     "t300_reconciliation_failed": {
-      "message": "Der offene T300-Befehl konnte nicht lesend abgeglichen werden. Vorgangs-ID, aktuellen Rohwert und Verbindung prüfen; es wurde nichts geschrieben."
+      "message": "Der Leseabgleich ist fehlgeschlagen. Prüfe Vorgangs-ID, aktuelle Anzeige und Verbindung. HA hat keinen Schreibbefehl gesendet."
     },
     "t300_reference_read_only": {
       "message": "Bei einer Aufnahme im Referenzprofil sind keine zusätzlichen Registergruppen möglich."
@@ -864,6 +872,12 @@
         "esphome_reference_d04": "ESPHome-Referenz mit D04-Schalter",
         "esphome_reference_clock": "ESPHome-Referenz mit D06-Minutenprüfung (+2 min)",
         "esphome_reference_menu_b": "ESPHome-Referenz mit Warmwasser-Sollwert (Menü B, 20–55 °C)"
+      }
+    },
+    "t300_d04_display": {
+      "options": {
+        "off": "Aus",
+        "on": "Ein"
       }
     }
   }

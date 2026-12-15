@@ -649,7 +649,7 @@
     },
     "reconcile_t300_command": {
       "name": "Reconcile pending T300 command by reading",
-      "description": "Check the current D04 or Menu B value. In the read-only reference profile this action waits for the next regular poll. It sends no write. A missing acknowledgement remains unconfirmed.",
+      "description": "Enter the operation ID and exactly one current reading. In the read-only reference profile Home Assistant waits for the next regular poll. This action only confirms the observed value and never writes.",
       "fields": {
         "config_entry_id": {
           "name": "Integration entry"
@@ -657,6 +657,14 @@
         "operation_id": {
           "name": "Operation ID",
           "description": "Exact ID from the pending T300 command diagnostics."
+        },
+        "expected_legionella": {
+          "name": "D04 · Legionella setting",
+          "description": "Choose the setting currently shown on the display."
+        },
+        "expected_temperature": {
+          "name": "Menu B · Hot water target",
+          "description": "Enter the current target in °C. The 5 to 80 °C range applies only to readback."
         },
         "expected_raw": {
           "name": "Expected current raw value",
@@ -844,7 +852,7 @@
       "message": "The change could not be confirmed. Further changes are blocked. Check the device before explicitly reconciling its current state."
     },
     "t300_reconciliation_failed": {
-      "message": "The pending T300 command could not be reconciled by reading. Check the operation ID, current raw value and connection; no write was sent."
+      "message": "The readback failed. Check the operation ID, current display and connection. Home Assistant sent no write command."
     },
     "t300_reference_read_only": {
       "message": "A reference profile recording cannot include additional register groups."
@@ -864,6 +872,12 @@
         "esphome_reference_d04": "ESPHome reference with D04 switch",
         "esphome_reference_clock": "ESPHome reference with D06 minute check (+2 min)",
         "esphome_reference_menu_b": "ESPHome reference with water setpoint control (Menu B, 20–55 °C)"
+      }
+    },
+    "t300_d04_display": {
+      "options": {
+        "off": "Off",
+        "on": "On"
       }
     }
   }
