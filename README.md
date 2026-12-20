@@ -16,8 +16,10 @@ gewählte T300-Profil liest Modbus-Register im 30-Sekunden-Intervall.
 > Die Ursache ist offen.
 > Vor dem Einrichten die [Hinweise zum Bedienausfall](docs/T300.md#zeitweiser-bedienausfall) lesen.
 
-![PROXON-Luftstromkarte mit vier farbigen Luftwegen, Temperaturen und Lüfterdrehzahlen](docs/images/proxon-airflow-card.png#gh-dark-mode-only)
-![PROXON-Luftstromkarte mit vier farbigen Luftwegen, Temperaturen und Lüfterdrehzahlen](docs/images/proxon-airflow-card-light.png#gh-light-mode-only)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/images/proxon-airflow-card.png">
+  <img src="./docs/images/proxon-airflow-card-light.png" width="1038" alt="PROXON-Luftstromkarte mit vier farbigen Luftwegen, Temperaturen und Lüfterdrehzahlen">
+</picture>
 
 *Luftstromkarte mit simulierten Messwerten.* [Zur separaten T300-Karte](#warmwasserspeicher-t300)
 
@@ -154,8 +156,8 @@ prüfen, ob noch weitere Karten die alte Ressource benötigen.
 ## Warmwasserspeicher T300
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/proxon-t300-card.png">
-  <img src="docs/images/proxon-t300-card-light.png" width="592" alt="T300 mit geschätztem Heizende um 18:25 Uhr, zwei Speichertemperaturen, Sollwerten und Schaltzuständen">
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/images/proxon-t300-card.png">
+  <img src="./docs/images/proxon-t300-card-light.png" width="592" alt="T300 mit geschätztem Heizende um 18:25 Uhr, zwei Speichertemperaturen, Sollwerten und Schaltzuständen">
 </picture>
 
 *Beispiel mit simulierten Werten. Der Sollwert im Speicher gehört zu Menü B.

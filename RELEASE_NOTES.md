@@ -3,6 +3,22 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.17.3 – Luftstufe 2 in Eco Winter und Kartenbilder im Marketplace
+
+Mit aktivierter Option **BDE-Anzeige für P2-Referenzgerät** erkennt der
+Sensor **Luftstufe laut Steuerung** die **Luftstufe 2** jetzt auch in
+einer weiteren Betriebssituation in **Eco Winter** bei laufendem
+Verdichter. Dafür müssen alle vier benötigten Messwerte aktuell sein
+und zum belegten Muster passen.
+
+Die Erkennung betrifft nur die Anzeige. Deine Einstellungen und
+Entitäts-IDs bleiben erhalten. Bei ausgeschalteter Option ändert sich
+das Verhalten nicht.
+
+Die deutsche und englische Beschreibung verwenden für die Luftstromkarte
+und die T300-Karte jetzt einheitliche Bildpfade und jeweils eine Vorschau
+mit heller und dunkler Variante für den Marketplace.
+
 ## 0.17.2 – T300 bedienen und das Heizende auf der Speicherkarte sehen
 
 Das **Gemeinsame Bedienprofil** für die PROXON T300 mit Software **0038**
