@@ -16,8 +16,10 @@ selected profile polls Modbus registers every 30 seconds.
 > The cause remains unresolved. Before setup, read the
 > [observations and when to stop polling (German)](docs/T300.md#zeitweiser-bedienausfall).
 
-![PROXON airflow card showing four colour-coded air paths, temperatures and fan speeds](docs/images/proxon-airflow-card.png#gh-dark-mode-only)
-![PROXON airflow card showing four colour-coded air paths, temperatures and fan speeds](docs/images/proxon-airflow-card-light.png#gh-light-mode-only)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/images/proxon-airflow-card.png">
+  <img src="./docs/images/proxon-airflow-card-light.png" width="1038" alt="PROXON airflow card showing four colour-coded air paths, temperatures and fan speeds">
+</picture>
 
 *Airflow card with simulated readings.* [View the separate T300 card](#t300-hot-water-tank)
 
@@ -161,8 +163,8 @@ the old dashboard resource and refresh the dashboard.
 ## T300 hot water tank
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/proxon-t300-card.png">
-  <img src="docs/images/proxon-t300-card-light.png" width="592" alt="T300 with estimated heating end at 18:25, tank temperatures, setpoints and switch states">
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/images/proxon-t300-card.png">
+  <img src="./docs/images/proxon-t300-card-light.png" width="592" alt="T300 with estimated heating end at 18:25, tank temperatures, setpoints and switch states">
 </picture>
 
 *Simulated readings in the German interface. The tank target in the centre
