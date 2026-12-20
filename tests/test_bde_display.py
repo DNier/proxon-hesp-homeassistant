@@ -89,6 +89,7 @@ STATUS_8000121A = checked(STATUS[:8] + bytes.fromhex("1a120080"))
 STATUS_8000931A = checked(STATUS[:8] + bytes.fromhex("1a930080"))
 STATUS_9000131A = checked(STATUS[:8] + bytes.fromhex("1a130090"))
 STATUS_9000931A = checked(STATUS[:8] + bytes.fromhex("1a930090"))
+STATUS_92001112 = checked(STATUS[:8] + bytes.fromhex("12110092"))
 STATUS_92009312 = checked(STATUS[:8] + bytes.fromhex("12930092"))
 COMFORT_BLANK_SOURCES = (COMFORT_UNMAPPED[0], STATUS_9000131A, A7, RPM)
 COMFORT_STARTUP_FAN_SOURCES = (COMFORT_UNMAPPED[0], STATUS_8000121A, A7, STOPPED)
@@ -1619,6 +1620,89 @@ def test_p2_comfort_startup_fan_needs_a_status_received_in_comfort(led_stream):
     display.configure_p2_reference(False)
     feed(b"".join(COMFORT_STARTUP_FAN_SOURCES), 6)
     assert display.fan_level(6) is None
+
+
+@pytest.mark.parametrize(
+    ("mode", "status", "valve", "rpm", "expected"),
+    (
+        (MODE, STATUS_92001112, VALVES, RPM, 2),
+        (COMFORT_UNMAPPED[0], STATUS_92001112, VALVES, RPM, None),
+        (MODE, checked(STATUS[:8] + bytes.fromhex("12110090")), VALVES, RPM, None),
+        (MODE, STATUS_92001112, A7, RPM, None),
+        (MODE, STATUS_92001112, VALVES, STOPPED, None),
+        (
+            MODE,
+            STATUS_92001112,
+            VALVES,
+            checked(RPM[:8] + struct.pack("<f", float("nan"))),
+            None,
+        ),
+        (MODE, STATUS_92001112, VALVES, b"", None),
+        (MODE, STATUS_92001112, b"", RPM, None),
+        (
+            MODE,
+            STATUS_92001112[:-1] + bytes([STATUS_92001112[-1] ^ 1]),
+            VALVES,
+            RPM,
+            None,
+        ),
+    ),
+    ids=(
+        "exact",
+        "comfort",
+        "adjacent-word",
+        "defrost",
+        "stopped",
+        "invalid-rpm",
+        "missing-rpm",
+        "missing-valve",
+        "bad-checksum",
+    ),
+)
+async def test_p2_winter_stage_two_context(hass, mode, status, valve, rpm, expected):
+    runtime = ProxonRuntime(
+        hass, "gateway.test", 4196, profile=PROFILE, p2_reference_display=True
+    )
+    runtime.connected = True
+    with patch(
+        "custom_components.proxon_hesp.coordinator.time",
+        SimpleNamespace(monotonic=lambda: 10.0),
+    ):
+        for chunk in (mode + status[:9], status[9:] + valve + rpm):
+            for reading in runtime.decoder.feed(chunk):
+                assert reading.key != "controller_fan_level"
+                runtime.values[reading.key] = reading, 10.0
+    assert runtime.controller_fan_level(17.0)[0] == expected
+    assert runtime.controller_fan_level(17.001) == (None, None)
+    assert runtime.application_bytes_sent == 0
+
+
+def test_p2_winter_stage_two_requires_mode_before_status(display_stream):
+    display, feed, _ = display_stream
+    display.configure_p2_reference(True)
+    feed(STATUS_92001112 + VALVES + RPM + MODE, 0)
+    assert display.fan_level(0) is None
+    feed(STATUS_92001112, 1)
+    assert display.fan_level(1) == 2
+    feed(A7, 2)
+    assert display.fan_level(2) is None
+    feed(VALVES, 3)
+    assert display.fan_level(3) == 2
+    feed(STOPPED, 4)
+    assert display.fan_level(4) is None
+
+
+async def test_winter_context_preserves_generic_stage_without_p2(hass):
+    runtime = ProxonRuntime(hass, "gateway.test", 4196, profile=PROFILE)
+    runtime.connected = True
+    for at, data in (
+        (10.0, STATUS_8000931A),
+        (11.0, MODE + STATUS_92001112 + VALVES + RPM),
+    ):
+        for reading in runtime.decoder.feed(data):
+            runtime.values[reading.key] = reading, at
+    assert runtime.controller_fan_level(11.0) == (3, "reported_status_word")
+    assert runtime.controller_fan_level(41.0) == (None, None)
 
 
 @pytest.mark.parametrize(

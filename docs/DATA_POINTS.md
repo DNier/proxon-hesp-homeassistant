@@ -322,6 +322,19 @@ receive all four fresh sources. Other valve words, a different mode, expired
 sources or a stopped compressor do not admit this level. The general decoder
 and existing six-second P2 word-only rules are unchanged.
 
+With **P2 reference BDE display** enabled, the controller reports level 2
+for Eco Winter, status `12110092` (`0x92001112`), valve payload `27000000`
+and finite positive compressor RPM. A fresh mode receipt must precede the
+status. All four sources must be fresh within seven seconds.
+
+A panel photo shows Eco Winter and level 2. The recorded device clock and
+calendar place the entire displayed minute within the same sampled context.
+A separate passive capture corroborates level 2 through matching supply
+and extract fan curves. Another photo shows the same mode and stage, but
+the valve word changes during its displayed minute. It cannot establish
+the valve word at exposure. The rule does not cover `a7000000` for this
+status or infer a heating indication, LED or PTC state.
+
 The P2 reference also reports level 3 in the complete Comfort contexts
 `1a930090 / a7000000` and `1a130090 / a7000000` with positive compressor speed.
 A fresh Comfort mode
