@@ -142,6 +142,7 @@ FAN_FEEDBACK_SIZES = {"fan_controls": 2, "fan_supply_curve": 4, "fan_extract_cur
 P2_CONTROLLER_FAN_LEVELS = {"1a130092": 3, "1a930082": 3}
 # Complete references include the valve word and whether the compressor is running.
 P2_CONTEXT_CONTROLLER_FAN_LEVELS = {
+    ("eco_winter", "12110092", "27000000", True): 2,
     ("eco_winter", "12930080", "27000000", True): 2,
     ("eco_winter", "12930092", "a7000000", True): 2,
     ("eco_winter", "12930092", "27000000", True): 2,
@@ -156,6 +157,9 @@ P2_CONTEXT_CONTROLLER_FAN_LEVELS = {
     ("comfort", "1a120080", "a7000000", False): 3,
     ("comfort", "1a120080", "e7000000", False): 3,
 }
+# Preserve the existing generic-stage suppression outside the P2 option.
+# New P2 contexts must never change this fallback for other installations.
+LEGACY_WINTER_FAN_WORDS = frozenset({"1a130092", "1a930082", "12930080", "12930092"})
 P2_CONTEXT_FAN_WORDS = frozenset(
     status for _, status, _, _ in P2_CONTEXT_CONTROLLER_FAN_LEVELS
 )
@@ -918,7 +922,7 @@ class BdeDisplay:
 
     def uses_fan_level_context(self, status: str) -> bool:
         """Keep the established Eco Winter path and scope Comfort to P2."""
-        return ("eco_winter", status) in P2_FAN_MODE_STATUS or (
+        return status in LEGACY_WINTER_FAN_WORDS or (
             self._p2_reference
             and (status in P2_CONTEXT_FAN_WORDS or status == COMFORT_BOOST_WORD)
         )
