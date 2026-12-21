@@ -3,6 +3,22 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.17.4 – T300 nach einem Neustart von Home Assistant
+
+Wenn Home Assistant beim Herunterfahren eine laufende T300-Blockabfrage
+abbrach, konnte der Speicher nach dem Neustart dauerhaft als nicht verfügbar
+erscheinen. Die Integration schließt die Verbindung jetzt in diesem Fall
+ohne neue Fehlersperre, sofern der Abbruch sauber verläuft. Beim nächsten
+Start kann sie mit dem bisherigen Profil wieder lesen.
+
+Unvollständige Messungen werden verworfen. Bereits aufgezeichnete Blöcke
+bleiben erhalten. Die Schutzmechanismen bei fehlerhaften Antworten und
+Verbindungsproblemen bleiben aktiv.
+
+**Falls bereits eine Fehlersperre gespeichert ist**, hebt das Update sie
+nicht automatisch auf. Prüfe zuerst die Ursache und folge den
+[Hinweisen zur Wiederinbetriebnahme](https://github.com/DNier/proxon-hesp-homeassistant/blob/v0.17.4/docs/T300.md#verhalten-bei-verbindungsfehlern).
+
 ## 0.17.3 – Luftstufe 2 in Eco Winter und Kartenbilder im Marketplace
 
 Mit aktivierter Option **BDE-Anzeige für P2-Referenzgerät** erkennt der

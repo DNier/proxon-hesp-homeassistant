@@ -26,7 +26,7 @@ from .const import (
     T300_BLOCK_STRATEGIES,
 )
 from .hesp.transport import NoSupportedData
-from .t300 import T300Coordinator
+from .t300 import T300Coordinator, _ReadingNotAllowed
 from .t300_commands import WritePolicy
 from .t300_reference import (
     REFERENCE_SPACING_SECONDS,
@@ -273,6 +273,10 @@ async def async_setup_t300_entry(hass: HomeAssistant, entry: ConfigEntry) -> boo
     return True
 
 
+class _SetupStopping(ConfigEntryError):
+    """HA stopped setup without a device or configuration fault."""
+
+
 async def _async_setup_reference_entry(
     hass: HomeAssistant, entry: ConfigEntry, *, control: str | None
 ) -> bool:
@@ -301,8 +305,7 @@ async def _async_setup_reference_entry(
 
     def ensure_current():
         if (
-            hass.is_stopping
-            or entry.disabled_by is not None
+            entry.disabled_by is not None
             or hass.config_entries.async_get_entry(entry.entry_id) is not entry
             or entry.state is not ConfigEntryState.SETUP_IN_PROGRESS
             or initial
@@ -310,6 +313,8 @@ async def _async_setup_reference_entry(
             or (published and getattr(entry, "runtime_data", None) is not coordinator)
         ):
             raise ConfigEntryError("T300 reference setup changed; reader stopped")
+        if hass.is_stopping:
+            raise _SetupStopping("T300 setup interrupted by HA shutdown")
 
     try:
         ensure_current()
@@ -355,7 +360,14 @@ async def _async_setup_reference_entry(
         coordinator.reference_guard = guard
         if owner is not None:
             coordinator.prepare_controls(guard, owner.policy)
-        await coordinator.async_config_entry_first_refresh()
+        try:
+            await coordinator.async_config_entry_first_refresh()
+        except ConfigEntryNotReady as error:
+            # HA wraps a lifecycle refusal between two blocks. Only reclassify
+            # that refusal, never an actual failed response during shutdown.
+            if isinstance(error.__cause__, _ReadingNotAllowed) and hass.is_stopping:
+                ensure_current()
+            raise
         ensure_current()
         entry.runtime_data = coordinator
         published = True
@@ -382,7 +394,8 @@ async def _async_setup_reference_entry(
             )
         ) and not (unit.cleanup_failed or unit.callback_failed)
         latch_error = None
-        if not retry_connect and not isinstance(err, asyncio.CancelledError):
+        interrupted = isinstance(err, (asyncio.CancelledError, _SetupStopping))
+        if not retry_connect and not interrupted:
             try:
                 _latch_reference_stop(hass, entry)
             except Exception as stop_error:
@@ -390,8 +403,10 @@ async def _async_setup_reference_entry(
         try:
             if unit is not None:
                 await _close_link(unit, owner)
+                if unit.cleanup_failed or unit.callback_failed:
+                    raise UpdateFailed("T300 reference transport cleanup failed")
         except BaseException as cleanup_error:
-            if retry_connect:
+            if retry_connect or interrupted:
                 _latch_reference_stop(hass, entry)
             if isinstance(err, asyncio.CancelledError) or isinstance(
                 cleanup_error, asyncio.CancelledError
@@ -400,7 +415,7 @@ async def _async_setup_reference_entry(
             raise ConfigEntryError(
                 "T300 reference setup stopped; connection cleanup incomplete"
             ) from cleanup_error
-        if isinstance(err, asyncio.CancelledError):
+        if interrupted:
             raise
         if latch_error is not None:
             raise ConfigEntryError(

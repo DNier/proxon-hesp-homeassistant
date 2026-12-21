@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
+from homeassistant.core import CoreState
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -538,6 +539,53 @@ async def test_stopped_reference_is_not_revived_by_options_reload_or_setup_retry
     assert len(reference_state.ports) == 1
     assert reference_state.load_guard.await_count == 1
     assert entry.options[CONF_T300_REFERENCE_STOPPED] is True
+
+
+@pytest.mark.parametrize("during", ["connect", "first_poll", "close_error", "callback"])
+async def test_shutdown_during_setup_requires_a_clean_close(
+    hass, reference_state, monkeypatch, during
+):
+    entry = reference_state.entry()
+    before = dict(entry.options)
+    previous = hass.state
+    reference_state.hold_start = True
+    reference_state.start_release.clear()
+    task = asyncio.create_task(hass.config_entries.async_setup(entry.entry_id))
+    try:
+        await asyncio.wait_for(reference_state.start_entered.wait(), 1)
+        (port,) = reference_state.ports
+        if during == "first_poll":
+            read = port.read_input_registers
+
+            async def stop_after_version(address, count):
+                result = await read(address, count)
+                hass.set_state(CoreState.stopping)
+                return result
+
+            monkeypatch.setattr(port, "read_input_registers", stop_after_version)
+        else:
+            hass.set_state(CoreState.stopping)
+        reference_state.fail_close = during == "close_error"
+        if during == "callback":
+            close = port.disconnect
+
+            async def fail_callback():
+                await close()
+                port.callback_failed = True
+
+            monkeypatch.setattr(port, "disconnect", fail_callback)
+        reference_state.start_release.set()
+        assert not await task
+        assert not port.connected
+        assert port.calls == ([(4, 81, 1)] if during == "first_poll" else [])
+        if during in {"close_error", "callback"}:
+            assert entry.options[CONF_T300_REFERENCE_STOPPED] is True
+        else:
+            assert entry.options == before
+    finally:
+        hass.set_state(previous)
+        reference_state.start_release.set()
+        await asyncio.gather(task, return_exceptions=True)
 
 
 @pytest.mark.parametrize("change", ["strategy", "endpoint"])
