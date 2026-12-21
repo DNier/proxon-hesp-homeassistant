@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
+from homeassistant.core import CoreState
 from homeassistant.exceptions import ServiceValidationError
 from modbus_connection import ModbusError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -139,6 +140,46 @@ async def reference(hass, monkeypatch, tmp_path):
         if owner.acquisition.recording:
             await owner.acquisition.stop("test_cleanup")
         entry.mock_state(hass, ConfigEntryState.NOT_LOADED)
+
+
+async def test_shutdown_keeps_recorded_blocks_without_publishing_partial_poll(
+    hass, reference, monkeypatch
+):
+    entry, owner, unit = reference
+    await owner.async_refresh()
+    receipt = owner.published_poll
+    before = dict(entry.options)
+    await owner.acquisition.start(3600, [])
+    received = asyncio.Event()
+    read = unit.read_holding_registers
+
+    async def signal_first_block(address, count):
+        words = await read(address, count)
+        received.set()
+        return words
+
+    monkeypatch.setattr(unit, "read_holding_registers", signal_first_block)
+    monkeypatch.setattr(t300, "INTER_READ_DELAY", 30)
+    previous = hass.state
+    task = asyncio.create_task(owner.async_refresh())
+    try:
+        await asyncio.wait_for(received.wait(), 2)
+        hass.set_state(CoreState.stopping)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert entry.options == before
+        assert owner.published_poll is receipt
+        assert not unit.connected and unit.disconnect_count == 1
+        assert not owner.acquisition.recording
+        assert owner.acquisition.summary()["stop_reason"] == "entry_unload"
+        (record,) = owner.acquisition.recorder.export()["records"]
+        assert record["words"] == [unit.words[3, i] for i in range(4)]
+    finally:
+        hass.set_state(previous)
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
 
 async def test_exact_pinned_ranges_firmware_once_and_existing_decode(reference):
