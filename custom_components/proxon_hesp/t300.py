@@ -1549,6 +1549,45 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                 raise asyncio.CancelledError("entry_unloading") from err
             raise
 
+    def _shutdown_cancelled_poll(self, error: asyncio.CancelledError) -> bool:
+        """Only HA stopping a task, never an SDK or masked transport failure."""
+        task = asyncio.current_task()
+        return (
+            self.hass.is_stopping
+            and task is not None
+            and task.cancelling() > 0
+            # A cancellation during transport invalidation may mask a real
+            # failure. Even 'raise CancelledError from None' keeps its context.
+            and error.__context__ is None
+            and error.__cause__ is None
+            and not self.reference_stopped
+            and not getattr(self.unit, "cleanup_failed", False)
+            and not getattr(self.unit, "callback_failed", False)
+        )
+
+    async def _finish_reference_close(
+        self, shutdown_cancel: asyncio.CancelledError | None
+    ) -> Exception | None:
+        """Report cleanup faults without swallowing a shutdown cancellation."""
+        try:
+            await self._close_read_recovery_link()
+        except asyncio.CancelledError as error:
+            self._stop_reference_reading(error)
+            raise
+        except Exception as error:
+            self._reference_cleanup_failed = True
+            if shutdown_cancel is None:
+                return error
+            self._stop_reference_reading(error)
+        else:
+            # The port records callback failures even when close returns.
+            if shutdown_cancel is not None and (
+                getattr(self.unit, "cleanup_failed", False)
+                or getattr(self.unit, "callback_failed", False)
+            ):
+                self._stop_reference_reading(shutdown_cancel)
+        return None
+
     async def _refresh_tank(self) -> dict:
         """Serialize a poll with manual snapshots, commands and unload."""
         async with self.operation_lock:
@@ -1567,6 +1606,7 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             started = datetime.now(UTC)
             mono = time.monotonic_ns()
             successful = False
+            shutdown_cancel = None
             if self.uses_reference_blocks:
                 # Reopening can fail before the first block of the new cycle.
                 self._reference_current_reads = []
@@ -1584,13 +1624,22 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                     self._reference_consecutive_failed_cycles = 0
                     self._read_failure_logged = False
                 return values
-            except asyncio.CancelledError:
+            except asyncio.CancelledError as error:
                 if self.uses_reference_blocks:
-                    self._stop_reference_reading(asyncio.CancelledError())
-                if self._read_recovery_supported:
+                    if self._shutdown_cancelled_poll(error):
+                        # Revoke this owner immediately, but do not prevent
+                        # the next HA process from starting after a clean close.
+                        shutdown_cancel = error
+                        self.closing = True
+                        self.update_interval = None
+                        if self.commands is not None:
+                            self.commands.close()
+                    else:
+                        self._stop_reference_reading(error)
+                elif self._read_recovery_supported:
                     self._read_recovery.block("cancelled")
-                if self._read_recovery.in_progress:
-                    await self._close_read_recovery_link()
+                    if self._read_recovery.in_progress:
+                        await self._close_read_recovery_link()
                 raise
             except Exception as error:
                 if self.uses_reference_blocks:
@@ -1605,14 +1654,12 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                 raise
             finally:
                 reference_cleanup_error = None
-                if self.uses_reference_blocks and self._reference_failure is not None:
-                    try:
-                        await self._close_read_recovery_link()
-                    except asyncio.CancelledError:
-                        raise
-                    except Exception as error:
-                        self._reference_cleanup_failed = True
-                        reference_cleanup_error = error
+                if self.uses_reference_blocks and (
+                    self._reference_failure is not None or shutdown_cancel is not None
+                ):
+                    reference_cleanup_error = await self._finish_reference_close(
+                        shutdown_cancel
+                    )
                 if self._read_recovery.in_progress:
                     self._revoke_read_recovery_intents()
                 connected = getattr(self.unit, "connected", True) is True
@@ -1645,9 +1692,11 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                             else "core_complete; optional_read_failures_separate"
                         ),
                     }
-                if self.uses_reference_blocks and self._reference_failure is not None:
-                    if self.acquisition.recording:
+                if self.uses_reference_blocks and self.acquisition.recording:
+                    if self._reference_failure is not None:
                         await self.acquisition.stop("reference_error")
+                    elif shutdown_cancel is not None:
+                        await self.acquisition.stop("entry_unload")
                 await self.acquisition.flush()
                 if self.reference_read_only:
                     self._poll_finished.notify_all()

@@ -1,8 +1,10 @@
 """One HA entry and a synthetic SDK client. No gateway or hardware access."""
 
+import asyncio
 from types import SimpleNamespace
 
 import pytest
+from homeassistant.core import CoreState
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -150,6 +152,152 @@ async def test_combined_transport_rejects_unscoped_writes_and_single_reads(entry
     with pytest.raises(strict.StrictPortError, match="reference_read_not_allowed"):
         await port.read_holding_registers(0, 1)
     assert not peer.calls
+
+
+@pytest.mark.parametrize(
+    ("state", "pause", "fault"),
+    [
+        (CoreState.stopping, "between", None),
+        (CoreState.stopping, "reading", None),
+        (CoreState.final_write, "reading", None),
+        (CoreState.running, "reading", None),
+        (CoreState.stopping, "reading", "cleanup_failed"),
+        (CoreState.stopping, "reading", "callback_failed"),
+        (CoreState.stopping, "between", "cleanup_failed"),
+        (CoreState.stopping, "between", "callback_failed"),
+    ],
+)
+async def test_combined_poll_cancel_only_spares_clean_shutdown(
+    hass, entry, peer, monkeypatch, state, pause, fault
+):
+    """Interrupt a real HA refresh, either inside or between SDK calls."""
+    runtime = entry.runtime_data
+    before = dict(entry.options)
+    sample = dict(runtime.data)
+    receipt = runtime.published_poll
+    started = asyncio.Event()
+    read = strict.AsyncModbusClient.read_holding_registers
+
+    async def hold(client, address, count):
+        words = await read(client, address, count)
+        started.set()
+        if pause == "reading":
+            await asyncio.Future()
+        return words
+
+    monkeypatch.setattr(strict.AsyncModbusClient, "read_holding_registers", hold)
+    monkeypatch.setattr(t300, "INTER_READ_DELAY", 30)
+    if fault == "cleanup_failed":
+        disconnect = strict.AsyncModbusClient.disconnect
+
+        async def fail_once(client):
+            monkeypatch.setattr(strict.AsyncModbusClient, "disconnect", disconnect)
+            raise OSError("synthetic disconnect failure")
+
+        monkeypatch.setattr(strict.AsyncModbusClient, "disconnect", fail_once)
+    elif fault == "callback_failed":
+
+        def fail_callback(_state):
+            raise RuntimeError("synthetic callback failure")
+
+        monkeypatch.setattr(runtime.unit, "_on_state_change", fail_callback)
+
+    previous = hass.state
+    task = asyncio.create_task(runtime.async_refresh())
+    try:
+        await asyncio.wait_for(started.wait(), timeout=2)
+        hass.set_state(state)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert not runtime.last_update_success
+        assert runtime.data == sample
+        assert runtime.published_poll is receipt
+        assert not runtime.unit.connected
+        attempt = runtime.read_diagnostics["reference"]["last_attempt_reads"]
+        assert len(attempt) == 1
+        assert attempt[0]["error"] == ("cancelled" if pause == "reading" else None)
+        if pause == "between" and fault == "cleanup_failed":
+            # A first disconnect in the final close is a coordinator error.
+            assert runtime.read_diagnostics["reference"]["cleanup_failed"]
+        elif fault:
+            assert getattr(runtime.unit, fault)
+        if state is not CoreState.running and not fault:
+            assert entry.options == before
+        else:
+            assert entry.options == {**before, c.CONF_T300_REFERENCE_STOPPED: True}
+        await runtime.async_refresh()
+        assert peer.calls == [REFERENCE_RANGES[0]]
+    finally:
+        hass.set_state(previous)
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_combined_sdk_cancel_is_not_a_shutdown_cancellation(
+    hass, entry, peer, monkeypatch
+):
+    runtime = entry.runtime_data
+    receipt = runtime.published_poll
+    read = strict.AsyncModbusClient.read_holding_registers
+
+    async def cancel_from_sdk(client, address, count):
+        await read(client, address, count)
+        hass.set_state(CoreState.stopping)
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(
+        strict.AsyncModbusClient, "read_holding_registers", cancel_from_sdk
+    )
+    previous = hass.state
+    try:
+        # HA records cancellation from an SDK without cancelling the caller.
+        await runtime.async_refresh()
+        assert isinstance(runtime.last_exception, asyncio.CancelledError)
+        assert entry.options[c.CONF_T300_REFERENCE_STOPPED] is True
+        assert runtime.published_poll is receipt
+        assert peer.calls == [REFERENCE_RANGES[0]]
+    finally:
+        hass.set_state(previous)
+
+
+@pytest.mark.parametrize("cancel_during_disconnect", [False, True])
+async def test_combined_invalid_reply_at_shutdown_still_persists_stop(
+    hass, entry, peer, monkeypatch, cancel_during_disconnect
+):
+    runtime = entry.runtime_data
+    receipt = runtime.published_poll
+    read = strict.AsyncModbusClient.read_holding_registers
+    disconnect = strict.AsyncModbusClient.disconnect
+
+    async def truncated(client, address, count):
+        words = await read(client, address, count)
+        hass.set_state(CoreState.stopping)
+        return words[:-1]
+
+    async def cancel_after_fault(client):
+        # The strict port drains disconnect before propagating cancellation.
+        # The invalid response that triggered the disconnect still matters.
+        task.cancel()
+        await disconnect(client)
+
+    monkeypatch.setattr(strict.AsyncModbusClient, "read_holding_registers", truncated)
+    if cancel_during_disconnect:
+        monkeypatch.setattr(strict.AsyncModbusClient, "disconnect", cancel_after_fault)
+    previous = hass.state
+    try:
+        task = asyncio.create_task(runtime.async_refresh())
+        if cancel_during_disconnect:
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        else:
+            await task
+        assert entry.options[c.CONF_T300_REFERENCE_STOPPED] is True
+        assert runtime.published_poll is receipt
+        assert peer.calls == [REFERENCE_RANGES[0]]
+    finally:
+        hass.set_state(previous)
 
 
 async def _recover(runtime, peer, monkeypatch):
