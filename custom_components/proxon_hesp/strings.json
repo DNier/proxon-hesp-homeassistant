@@ -458,6 +458,12 @@
       },
       "t300_modbus_write_enabled": {
         "name": "Modbus write permission"
+      },
+      "outdoor_temperature_deviation": {
+        "name": "Fresh air deviation"
+      },
+      "t300_settings_changed_after_gap": {
+        "name": "Settings changed after a reading gap"
       }
     },
     "number": {
@@ -480,35 +486,97 @@
   "options": {
     "step": {
       "init": {
-        "title": "Capture and BDE display options",
+        "title": "Capture, BDE and fresh air",
         "description": "Capture duration changes apply to the next recording. Running and saved recordings are preserved. Memory limits may end a recording earlier.",
         "data": {
           "capture_duration": "Capture duration (seconds)",
           "event_capture_enabled": "Automatic event capture",
-          "p2_reference_display": "P2 reference BDE display"
+          "p2_reference_display": "P2 reference BDE display",
+          "outdoor_temperature_sensor": "Outdoor reference sensor for T3"
         },
         "data_description": {
           "capture_duration": "30–600 seconds; default: 120.",
           "event_capture_enabled": "Buffers up to 180 seconds before and after a compressor start/stop or a change of experimental status bit 28 (0x0208). Automatically keeps the four latest recordings, replacing older ones. Memory only; restart discards them.",
-          "p2_reference_display": "Enable for PROXON P2 with LT-ZIM V1.6 and BDE Comfort. Sets the device model to PROXON P2 (HESP) and enables the upper green LED interpretation, the verified Comfort cooling label and one Eco Winter fan-level context."
+          "p2_reference_display": "Enable for PROXON P2 with LT-ZIM V1.6 and BDE Comfort. Sets the device model to PROXON P2 (HESP) and enables the upper green LED interpretation, the verified Comfort cooling label and one Eco Winter fan-level context.",
+          "outdoor_temperature_sensor": "Choose an independent outdoor sensor in °C or °F, preferably in shade. Enable the “Fresh air deviation” diagnostic on the device. Clear this field to stop comparing."
         }
       },
       "t300": {
-        "title": "T300 reading and controls",
-        "description": "All ESPHome profiles read the same seven blocks every 30 seconds. The read-only profile permits no changes. Combined controls let you change seven settings. Check the first change on the device display. Home Assistant only retries reads and never repeats a write.",
+        "title": "T300 · Reading and controls",
+        "description": "Basic provides the main readings. Extended adds the heater target, display standby, PV priority, legionella setting and the diagnostic after gaps. Both read-only profiles disable controls.",
         "data": {
-          "t300_legionella_control": "Allow D04 in the standard and D04 profiles",
-          "t300_clock_minute_qualification": "Allow bounded device-clock minute qualification",
-          "t300_read_strategy": "Reading and control profile",
-          "t300_reference_recovery": "Automatically reconnect in the read-only profile",
-          "t300_reference_reset": "Reset the error stop for a new reference test"
+          "t300_read_strategy": "Tank access",
+          "t300_reference_reset": "Reset saved read lock"
         },
         "data_description": {
-          "t300_legionella_control": "Combined controls include the switch regardless of this option. Turning D04 on can activate the T300 high-temperature function.",
-          "t300_clock_minute_qualification": "Applies only to the standard and D06 profiles. Allows a manual minute test (+2 min) with a fresh calendar check, 24-hour format, firmware 0038 and F17. Date and daylight saving time remain unchanged.",
-          "t300_read_strategy": "Combined controls include operation, Boost, PV priority (D05), the Legionella setting (D04) and hot water (Menu B, 20–55 °C in 0.1 °C steps). The electric heater (D01, 20–70 °C in 0.1 °C steps) and display standby (D03, 1–300 min) ranges are provisional. D06 remains disabled in this profile.",
-          "t300_reference_recovery": "Always active with combined controls. After a timeout or connection loss, Home Assistant waits 30 seconds to 5 minutes between reads. During setup Home Assistant schedules retries. Saved stops remain in effect. Without automatic reconnection, polling stops after three consecutive failed cycles.",
-          "t300_reference_reset": "Only explicitly for the next agreed test. This entry must be disabled and have a stored reference error stop. Resetting starts no connection and does not enable the entry. All other settings and write history are retained."
+          "t300_reference_reset": "Only after checking the cause. Keep the current profile. The entry stays disabled."
+        }
+      },
+      "t300_read": {
+        "title": "Extended readings",
+        "description": "The T300 supplies seven blocks every 30 seconds. All writes stay disabled.",
+        "data": {
+          "t300_reference_recovery": "Reconnect after connection errors"
+        },
+        "data_description": {
+          "t300_reference_recovery": "While running, Home Assistant waits between 30 seconds and 5 minutes. Without this option, reading stops after three consecutive failed cycles. Saved locks remain in effect."
+        }
+      },
+      "t300_controls": {
+        "title": "Enable controls",
+        "description": "Enable four switches for operation, BOOST, PV priority and legionella protection, plus inputs for water target, heater target and display standby. Check existing automations. Clock changes stay disabled. Only reads retry automatically.",
+        "data": {
+          "confirm": "Allow all seven settings"
+        },
+        "data_description": {
+          "confirm": "D04 can activate high-temperature operation. Check the first change on the device."
+        }
+      },
+      "t300_single": {
+        "title": "Individual permissions",
+        "description": "For individual tests. The first three choices use extended readings.",
+        "data": {
+          "t300_read_strategy": "Special profile"
+        }
+      },
+      "t300_target": {
+        "title": "Confirm individual permission",
+        "description": "Menu B allows 20 to 55 °C. Review existing automations and check the first change on the device.",
+        "data": {
+          "confirm": "Allow changes to the hot water target (menu B)"
+        }
+      },
+      "t300_permissions": {
+        "title": "Basic · Individual functions",
+        "description": "Leave both off to keep Basic read-only.",
+        "data": {
+          "t300_legionella_control": "Allow the legionella setting (D04)",
+          "t300_clock_minute_qualification": "Allow the minute test (D06, +2 min)"
+        },
+        "data_description": {
+          "t300_legionella_control": "Turning this on can activate high-temperature operation on the T300.",
+          "t300_clock_minute_qualification": "A manual test advances the clock by two minutes. It requires a current calendar check, 24-hour format and permission on the device."
+        }
+      },
+      "t300_d04": {
+        "title": "Confirm individual permission",
+        "description": "Turning this on can activate high-temperature operation on the T300.",
+        "data": {
+          "t300_legionella_control": "Allow the legionella setting (D04)"
+        }
+      },
+      "t300_clock": {
+        "title": "Confirm individual permission",
+        "description": "A manual test advances the clock by two minutes. It requires a current calendar check, 24-hour format and permission on the device.",
+        "data": {
+          "t300_clock_minute_qualification": "Allow the minute test (D06, +2 min)"
+        }
+      },
+      "t300_revoke": {
+        "title": "Switch to read-only Basic",
+        "description": "Individual permissions are still saved for Basic. Switching clears those permissions and keeps history and command records.",
+        "data": {
+          "confirm": "Remove saved D04 and D06 permissions"
         }
       }
     },
@@ -516,9 +584,15 @@
       "invalid_duration": "Enter a whole number between 30 and 600.",
       "invalid_input": "Enter a valid value.",
       "t300_acquisition_active": "T300 acquisition is running. Try again after it completes.",
-      "t300_reference_reset_requires_disabled": "Disable the entry before resetting an existing reference error stop.",
+      "t300_reference_reset_requires_disabled": "Reset only a saved read lock. Disable the entry and keep the current profile.",
       "t300_d04_permission_required": "Enable D04 control or select the read-only strategy.",
-      "t300_clock_permission_required": "Enable the minute check or select the read-only profile."
+      "t300_clock_permission_required": "Enable the minute check or select the read-only profile.",
+      "invalid_outdoor_temperature_sensor": "Select an independent, enabled temperature sensor in °C or °F.",
+      "confirmation_required": "Confirm this choice to continue.",
+      "select_permission": "Select an individual permission."
+    },
+    "abort": {
+      "options_changed": "The entry changed. Reopen options to review the latest settings."
     }
   },
   "config_subentries": {
@@ -885,18 +959,30 @@
   "selector": {
     "t300_read_strategy": {
       "options": {
-        "standard": "Standard",
-        "esphome_reference_2026_5": "ESPHome reference 2026.5 — read only",
-        "esphome_reference_d04": "ESPHome reference with D04 switch",
-        "esphome_reference_clock": "ESPHome reference with D06 minute check (+2 min)",
-        "esphome_reference_menu_b": "ESPHome reference with water setpoint control (Menu B, 20–55 °C)",
-        "esphome_reference_combined": "Combined controls – 7 settings with automatic reconnection"
+        "standard": "Read only · Basic",
+        "esphome_reference_2026_5": "Read only · Extended",
+        "esphome_reference_combined": "Read and control · 7 settings",
+        "individual": "Individual permissions …"
       }
     },
     "t300_d04_display": {
       "options": {
         "off": "Off",
         "on": "On"
+      }
+    },
+    "device_profile": {
+      "options": {
+        "lt_zim_16_observed": "Heat pump and ventilation (HESP)",
+        "t300_v38_modbus": "T300 hot water (Modbus, firmware 0038)"
+      }
+    },
+    "t300_single": {
+      "options": {
+        "esphome_reference_menu_b": "Water temperature target only (menu B)",
+        "esphome_reference_d04": "Legionella setting only (D04)",
+        "esphome_reference_clock": "Minute test only (D06)",
+        "standard": "Basic with D04 or D06"
       }
     }
   }

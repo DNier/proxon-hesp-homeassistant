@@ -99,6 +99,8 @@ async def test_menu_b_on_block_plan(
     try:
         flow = hass.config_entries.options
         form = await flow.async_init(entry.entry_id)
+        single = await flow.async_configure(form["flow_id"], {})
+        assert single["step_id"] == "t300_single"
         result = await flow.async_configure(
             form["flow_id"], {c.CONF_T300_READ_STRATEGY: c.T300_READ_ESPHOME_TARGET}
         )

@@ -102,6 +102,12 @@ async def test_clock_option_is_separate_default_off_and_preserves_history(hass):
     assert initial["type"] is FlowResultType.FORM
     assert initial["step_id"] == "t300"
     assert initial["data_schema"]({}) == {}
+    await hass.config_entries.options.async_configure(
+        initial["flow_id"], {"t300_read_strategy": "individual"}
+    )
+    await hass.config_entries.options.async_configure(
+        initial["flow_id"], {"t300_read_strategy": "standard"}
+    )
     result = await hass.config_entries.options.async_configure(
         initial["flow_id"], {CLOCK: True}
     )
@@ -115,6 +121,12 @@ async def test_options_cannot_reload_an_active_acquisition(hass, option):
     entry = make_entry(hass)
     entry.runtime_data = SimpleNamespace(acquisition=SimpleNamespace(recording=True))
     initial = await hass.config_entries.options.async_init(entry.entry_id)
+    await hass.config_entries.options.async_configure(
+        initial["flow_id"], {"t300_read_strategy": "individual"}
+    )
+    await hass.config_entries.options.async_configure(
+        initial["flow_id"], {"t300_read_strategy": "standard"}
+    )
     result = await hass.config_entries.options.async_configure(
         initial["flow_id"], {option: True}
     )

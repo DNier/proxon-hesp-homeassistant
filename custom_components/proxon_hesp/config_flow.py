@@ -12,20 +12,16 @@ from homeassistant.config_entries import (
 from homeassistant.const import CONF_HOST, CONF_NAME, CONF_PORT
 from homeassistant.core import callback
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import selector
 
 from .capture import DURATION, MAX_DURATION, MIN_DURATION, validate_duration
 from .const import (
     CONF_CAPTURE_DURATION,
     CONF_EVENT_CAPTURE,
+    CONF_OUTDOOR_TEMPERATURE_SENSOR,
     CONF_P2_REFERENCE_DISPLAY,
     CONF_PROFILE,
-    CONF_T300_CLOCK_MINUTE_QUALIFICATION,
-    CONF_T300_LEGIONELLA_CONTROL,
-    CONF_T300_READ_STRATEGY,
-    CONF_T300_REFERENCE_RECOVERY,
-    CONF_T300_REFERENCE_RESET,
-    CONF_T300_REFERENCE_STOPPED,
     CONF_UNIT_ID,
     DEFAULT_PORT,
     DEFAULT_T300_UNIT_ID,
@@ -33,13 +29,10 @@ from .const import (
     PROBE_TIMEOUT,
     PROFILE,
     PROFILE_T300,
-    T300_BLOCK_STRATEGIES,
-    T300_READ_ESPHOME_CLOCK,
-    T300_READ_ESPHOME_D04,
-    T300_READ_STANDARD,
 )
 from .hesp.transport import NoSupportedData, probe
 from .room_flow import RoomSubentryFlow
+from .t300_options import T300OptionsFlow, t300_acquiring
 
 
 class ProxonConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -54,7 +47,7 @@ class ProxonConfigFlow(ConfigFlow, domain=DOMAIN):
 
     @staticmethod
     @callback
-    def async_get_options_flow(config_entry) -> ProxonOptionsFlow:
+    def async_get_options_flow(config_entry) -> OptionsFlow:
         if config_entry.data.get(CONF_PROFILE) == PROFILE_T300:
             return T300OptionsFlow()
         return ProxonOptionsFlow()
@@ -69,7 +62,13 @@ class ProxonConfigFlow(ConfigFlow, domain=DOMAIN):
                 vol.Required(CONF_NAME, default=defaults.get(CONF_NAME, "PROXON")): str,
                 vol.Required(
                     CONF_PROFILE, default=defaults.get(CONF_PROFILE, PROFILE)
-                ): vol.In([PROFILE, PROFILE_T300]),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=[PROFILE, PROFILE_T300],
+                        translation_key="device_profile",
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
                 vol.Optional(
                     CONF_UNIT_ID,
                     default=defaults.get(CONF_UNIT_ID, DEFAULT_T300_UNIT_ID),
@@ -119,7 +118,7 @@ class ProxonConfigFlow(ConfigFlow, domain=DOMAIN):
                             )
                         )
                     )
-                    if t300_entry_changed and _t300_acquiring(entry):
+                    if t300_entry_changed and t300_acquiring(entry):
                         return self.async_show_form(
                             step_id=step,
                             data_schema=self._schema(defaults),
@@ -143,7 +142,7 @@ class ProxonConfigFlow(ConfigFlow, domain=DOMAIN):
                     errors["base"] = "cannot_connect"
                 else:
                     # A reference capture may start while the probe is awaited.
-                    if t300_entry_changed and _t300_acquiring(entry):
+                    if t300_entry_changed and t300_acquiring(entry):
                         return self.async_show_form(
                             step_id=step,
                             data_schema=self._schema(defaults),
@@ -177,120 +176,36 @@ class ProxonConfigFlow(ConfigFlow, domain=DOMAIN):
         return await self._step("reconfigure", user_input)
 
 
-def _t300_acquiring(entry) -> bool:
-    """Do not interrupt an opted-in reference recording via an options reload."""
-    runtime = getattr(entry, "runtime_data", None)
-    acquisition = getattr(runtime, "acquisition", None)
-    return acquisition is not None and acquisition.recording
-
-
-class T300OptionsFlow(OptionsFlow):
-    """Choose the T300 profile and retain options for the individual profiles."""
-
-    async def async_step_init(self, user_input=None) -> ConfigFlowResult:
-        errors = {}
-        keys = (
-            CONF_T300_LEGIONELLA_CONTROL,
-            CONF_T300_CLOCK_MINUTE_QUALIFICATION,
-            CONF_T300_REFERENCE_RECOVERY,
-        )
-        enabled = {key: self.config_entry.options.get(key) is True for key in keys}
-        strategy = self.config_entry.options.get(
-            CONF_T300_READ_STRATEGY, T300_READ_STANDARD
-        )
-        stopped = self.config_entry.options.get(CONF_T300_REFERENCE_STOPPED, False)
-        if user_input is not None:
-            desired = {key: user_input.get(key, enabled[key]) for key in keys}
-            desired_strategy = user_input.get(CONF_T300_READ_STRATEGY, strategy)
-            reset = user_input.get(CONF_T300_REFERENCE_RESET, False)
-            if any(type(value) is not bool for value in desired.values()) or (
-                type(reset) is not bool
-                or type(desired_strategy) is not str
-                or desired_strategy not in (T300_READ_STANDARD, *T300_BLOCK_STRATEGIES)
-            ):
-                errors["base"] = "invalid_input"
-            elif (
-                desired_strategy == T300_READ_ESPHOME_D04
-                and not desired[CONF_T300_LEGIONELLA_CONTROL]
-            ):
-                errors["base"] = "t300_d04_permission_required"
-            elif (
-                desired_strategy == T300_READ_ESPHOME_CLOCK
-                and not desired[CONF_T300_CLOCK_MINUTE_QUALIFICATION]
-            ):
-                errors["base"] = "t300_clock_permission_required"
-            elif reset and (
-                self.config_entry.disabled_by is None or stopped is not True
-            ):
-                errors["base"] = "t300_reference_reset_requires_disabled"
-            elif (
-                desired != enabled or desired_strategy != strategy or reset
-            ) and _t300_acquiring(self.config_entry):
-                errors["base"] = "t300_acquisition_active"
-            else:
-                options = dict(self.config_entry.options)
-                # The combined profile itself grants its seven controls and
-                # resumes reads. Do not copy those rights to the other profiles.
-                # Preserve internal persistence markers and unrelated options.
-                # Merely inspecting/confirming the default requires no reload.
-                for key in keys:
-                    if desired[key] or key in options:
-                        options[key] = desired[key]
-                if (
-                    desired_strategy != T300_READ_STANDARD
-                    or CONF_T300_READ_STRATEGY in options
-                ):
-                    options[CONF_T300_READ_STRATEGY] = desired_strategy
-                if reset:
-                    options[CONF_T300_REFERENCE_STOPPED] = False
-                options.pop(CONF_T300_REFERENCE_RESET, None)
-                return self.async_create_entry(data=options)
-        return self.async_show_form(
-            step_id="t300",
-            data_schema=self.add_suggested_values_to_schema(
-                vol.Schema(
-                    {
-                        vol.Optional(CONF_T300_READ_STRATEGY): selector.SelectSelector(
-                            selector.SelectSelectorConfig(
-                                options=[
-                                    T300_READ_STANDARD,
-                                    *T300_BLOCK_STRATEGIES,
-                                ],
-                                translation_key="t300_read_strategy",
-                                mode=selector.SelectSelectorMode.DROPDOWN,
-                            )
-                        ),
-                        vol.Optional(CONF_T300_REFERENCE_RESET): bool,
-                        **{vol.Optional(key): bool for key in keys},
-                    }
-                ),
-                {
-                    **enabled,
-                    CONF_T300_READ_STRATEGY: strategy,
-                    CONF_T300_REFERENCE_RESET: False,
-                },
-            ),
-            errors=errors,
-        )
-
-    async def async_step_t300(self, user_input=None) -> ConfigFlowResult:
-        return await self.async_step_init(user_input)
-
-
 class ProxonOptionsFlow(OptionsFlow):
     """Configure recording and display options on the existing connection."""
 
     async def async_step_init(self, user_input=None) -> ConfigFlowResult:
+        from .outdoor_monitor import resolve_reference, valid_reference
+
         errors = {}
+        reference = CONF_OUTDOOR_TEMPERATURE_SENSOR
+        registry = er.async_get(self.hass)
+        previous = resolve_reference(
+            self.hass, self.config_entry.options.get(reference)
+        )
         if user_input is not None:
+            source = user_input.get(reference)
+            if source and not valid_reference(self.hass, source):
+                errors[reference] = "invalid_outdoor_temperature_sensor"
             try:
                 duration = validate_duration(user_input[CONF_CAPTURE_DURATION])
             except ValueError, KeyError:
                 errors[CONF_CAPTURE_DURATION] = "invalid_duration"
-            else:
+            if not errors:
+                options = dict(self.config_entry.options)
+                if source:
+                    registered = registry.async_get(source)
+                    options[reference] = registered.id if registered else source
+                else:
+                    options.pop(reference, None)
                 return self.async_create_entry(
                     data={
-                        **self.config_entry.options,
+                        **options,
                         CONF_CAPTURE_DURATION: duration,
                         CONF_EVENT_CAPTURE: user_input.get(
                             CONF_EVENT_CAPTURE,
@@ -306,27 +221,45 @@ class ProxonOptionsFlow(OptionsFlow):
                 )
         return self.async_show_form(
             step_id="init",
-            data_schema=vol.Schema(
-                {
-                    vol.Required(
-                        CONF_CAPTURE_DURATION,
-                        default=self.config_entry.options.get(
-                            CONF_CAPTURE_DURATION, DURATION
+            data_schema=self.add_suggested_values_to_schema(
+                vol.Schema(
+                    {
+                        vol.Required(
+                            CONF_CAPTURE_DURATION,
+                            default=self.config_entry.options.get(
+                                CONF_CAPTURE_DURATION, DURATION
+                            ),
+                        ): vol.All(int, vol.Range(min=MIN_DURATION, max=MAX_DURATION)),
+                        vol.Required(
+                            CONF_EVENT_CAPTURE,
+                            default=self.config_entry.options.get(
+                                CONF_EVENT_CAPTURE, False
+                            ),
+                        ): bool,
+                        vol.Required(
+                            CONF_P2_REFERENCE_DISPLAY,
+                            default=self.config_entry.options.get(
+                                CONF_P2_REFERENCE_DISPLAY, False
+                            ),
+                        ): bool,
+                        vol.Optional(reference): selector.EntitySelector(
+                            selector.EntitySelectorConfig(
+                                filter=selector.EntityFilterSelectorConfig(
+                                    domain="sensor",
+                                    device_class="temperature",
+                                    unit_of_measurement=["°C", "°F"],
+                                ),
+                                exclude_entities=[
+                                    item.entity_id
+                                    for item in registry.entities.values()
+                                    if item.platform == DOMAIN
+                                    and item.domain == "sensor"
+                                ],
+                            )
                         ),
-                    ): vol.All(int, vol.Range(min=MIN_DURATION, max=MAX_DURATION)),
-                    vol.Required(
-                        CONF_EVENT_CAPTURE,
-                        default=self.config_entry.options.get(
-                            CONF_EVENT_CAPTURE, False
-                        ),
-                    ): bool,
-                    vol.Required(
-                        CONF_P2_REFERENCE_DISPLAY,
-                        default=self.config_entry.options.get(
-                            CONF_P2_REFERENCE_DISPLAY, False
-                        ),
-                    ): bool,
-                }
+                    }
+                ),
+                {reference: previous} if previous else {},
             ),
             errors=errors,
         )

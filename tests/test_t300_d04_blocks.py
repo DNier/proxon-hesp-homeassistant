@@ -107,11 +107,16 @@ async def test_d04_on_block_plan(hass, monkeypatch, tmp_path, f17, delayed, fail
         flow = hass.config_entries.options
         form = await flow.async_init(entry.entry_id)
         selection = {c.CONF_T300_READ_STRATEGY: c.T300_READ_ESPHOME_D04}
-        refused = await flow.async_configure(form["flow_id"], selection)
+        await flow.async_configure(
+            form["flow_id"], {c.CONF_T300_READ_STRATEGY: "individual"}
+        )
+        permission = await flow.async_configure(form["flow_id"], selection)
+        assert permission["step_id"] == "t300_d04"
+        refused = await flow.async_configure(form["flow_id"], {})
         assert refused["errors"] == {"base": "t300_d04_permission_required"}
         assert not calls and not opened
         result = await flow.async_configure(
-            form["flow_id"], {**selection, c.CONF_T300_LEGIONELLA_CONTROL: True}
+            form["flow_id"], {c.CONF_T300_LEGIONELLA_CONTROL: True}
         )
         assert result["type"] == "create_entry" and not calls
         if failure and failure[0] != 6:
