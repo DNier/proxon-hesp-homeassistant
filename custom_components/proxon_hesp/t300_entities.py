@@ -173,10 +173,16 @@ async def async_setup_t300_binary_sensors(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Expose reported T300 relay and configuration states without controls."""
-    descriptions = BINARY_SENSOR_DESCRIPTIONS
+    entities = [T300BinarySensor(entry, item) for item in BINARY_SENSOR_DESCRIPTIONS]
     if read_strategy(entry.options) in T300_BLOCK_STRATEGIES:
-        descriptions = (*descriptions, *REFERENCE_BINARY_SENSOR_DESCRIPTIONS)
-    async_add_entities(T300BinarySensor(entry, item) for item in descriptions)
+        from .t300_gap_entity import T300SettingsChangedAfterGap
+
+        entities.extend(
+            T300BinarySensor(entry, item)
+            for item in REFERENCE_BINARY_SENSOR_DESCRIPTIONS
+        )
+        entities.append(T300SettingsChangedAfterGap(entry))
+    async_add_entities(entities)
 
 
 class T300Entity(CoordinatorEntity[DataUpdateCoordinator[dict[str, Any]]]):

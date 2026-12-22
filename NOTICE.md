@@ -100,6 +100,15 @@ unchanged code from an external pinned ESPHome 2026.5.0 source tree. ESPHome's
 GPLv3 source remains external and is not included in this project's MIT code.
 See docs/T300_ESPHOME_REFERENCE.md for exact sources and reproduction limits.
 
+## Diagnostic ideas
+
+[Olf1337/ha-proxon-control 2.1.0](https://github.com/Olf1337/ha-proxon-control/releases/tag/v2.1.0)
+inspired the [comparison of settings across reading gaps](https://github.com/Olf1337/ha-proxon-control/blob/v2.1.0/custom_components/proxon_control/outage.py)
+and the [day and night comparison for fresh air](https://github.com/Olf1337/ha-proxon-control/blob/v2.1.0/custom_components/proxon_control/outdoor_check.py),
+including the initial time and temperature thresholds. PROXON HESP uses its
+own implementation with passive HESP data, a selected temperature sensor and
+the direct T300 block readings.
+
 ## Logo
 
 The supplied PROXON logo in `custom_components/proxon_hesp/brand/` is used

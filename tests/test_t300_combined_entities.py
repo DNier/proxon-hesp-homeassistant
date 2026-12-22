@@ -35,6 +35,11 @@ async def test_combined_selection_needs_no_extra_flags_or_clock_permission(hass)
         result = await flow.async_configure(
             form["flow_id"], {c.CONF_T300_READ_STRATEGY: strategy}
         )
+        confirm = strategy == c.T300_READ_ESPHOME_COMBINED
+        assert result["step_id"] == ("t300_controls" if confirm else "t300_read")
+        result = await flow.async_configure(
+            form["flow_id"], {"confirm": True} if confirm else {}
+        )
         assert result["type"] == "create_entry"
         assert entry.options == {**original, c.CONF_T300_READ_STRATEGY: strategy}
 

@@ -53,3 +53,4 @@ DEFROST_VALVE_WORDS = frozenset(
         "c7000000",
     }
 )
+CONF_OUTDOOR_TEMPERATURE_SENSOR = "outdoor_temperature_sensor"

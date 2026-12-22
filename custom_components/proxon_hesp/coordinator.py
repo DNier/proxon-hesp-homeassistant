@@ -59,6 +59,7 @@ class ProxonRuntime:
         self.port = port
         self.connected = False
         self.values: dict[str, tuple[Reading, float]] = {}
+        self._rejected_outdoor_inputs: set[str] = set()
         self.listeners: set[Callable[[], None]] = set()
         self.ready = asyncio.Event()
         self.last_error: str | None = None
@@ -114,6 +115,7 @@ class ProxonRuntime:
         self.bde_display.reset()
         self.heat_recovery.reset()
         self.values.clear()
+        self._rejected_outdoor_inputs.clear()
         self.listeners.clear()
         self.diagnostic_listeners.clear()
 
@@ -182,6 +184,7 @@ class ProxonRuntime:
                 self.bde_display.reset()
                 self.heat_recovery.reset()
                 self.values.clear()
+                self._rejected_outdoor_inputs.clear()
                 self.event_capture.disconnect()
                 self.capture.stop("disconnected")
                 self._notify()
@@ -198,6 +201,15 @@ class ProxonRuntime:
             delay = min(delay * 2, 60)
 
     def _observe_validated_frame(self, source: str, readings: list[Reading]) -> None:
+        # A rejected field can leave a normally fresh cached value behind.
+        # Exclude it from the T3 comparison, even within a single TCP batch.
+        if source in ("temperatures", "fan_speeds"):
+            key = "temperature_fresh" if source == "temperatures" else "fan_supply_rpm"
+            if any(reading.key == key for reading in readings):
+                self._rejected_outdoor_inputs.discard(key)
+            else:
+                self._rejected_outdoor_inputs.add(key)
+                self._observation_changed = True
         previous_deadlines = (
             self.bde_display.expires_at,
             self.bde_display.green_led_expires_at,
@@ -408,6 +420,10 @@ class ProxonRuntime:
             level, _ = self.controller_fan_level(now)
             return Reading(key, level) if level is not None else None
         return self._reading_at(key, now)
+
+    def outdoor_input(self, key: str) -> Reading | None:
+        """Only use a field when its latest validated source frame supplied it."""
+        return None if key in self._rejected_outdoor_inputs else self.get(key)
 
     def get_heat_recovery_estimate(self) -> int | None:
         """Read the passive estimate within the currently connected session."""

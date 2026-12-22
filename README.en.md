@@ -74,6 +74,9 @@ For the HESP profile:
   **P2 reference BDE display** integration option enables the upper green LED
   interpretation, additional heating and controller fan-level contexts, and
   one cooling context on the reference P2.
+- Optionally compare T3 with an independent outdoor temperature sensor selected
+  in the HESP options. Enable **Fresh air deviation** on the device. Only
+  fresh readings with a running supply fan count towards the comparison.
 - Capture [diagnostic recordings](docs/DIAGNOSTICS.md) over the existing
   connection or monitor [heating rooms](docs/ROOMS.md) with existing HA entities.
 - Align the [device clock](docs/CLOCK_SYNC.md) using the optional button or the
@@ -81,14 +84,17 @@ For the HESP profile:
   correct the clock immediately when fresh device time shows a difference.
   An enabled switch checks again on daylight saving transitions.
 
-The standard T300 profile creates **18 entities**. Nine are enabled by default.
+The default T300 profile **Read only · Basic** creates **18 entities**. Nine are enabled by default.
 Eight diagnostics and the heating end estimate are disabled by default.
-The read-only reference profile also shows the heater setpoint (D01), display
+**Read only · Extended** also shows the heater setpoint (D01), display
 standby delay (D03), Legionella setting (D04) and PV priority (D05).
+The optional **Settings changed after a reading gap** diagnostic compares
+seven settings after a gap of at least five minutes. It never writes to the
+tank. For a single control, choose **Individual permissions …**.
 [Register details (German)](docs/T300_REGISTER_MATRIX.md).
 
 **T300 controls.** Version 0.17.2 makes the optional
-[combined profile](docs/T300.md#gemeinsames-bedienprofil) stable for software
+[Read and control · 7 settings](docs/T300.md#gemeinsames-bedienprofil) profile stable for software
 0038. Four switches control operation, BOOST, Legionella mode and PV priority.
 Three number fields set the water target (Menu B), heater target (D01) and
 display standby delay (D03). Both targets support 0.1 °C steps. Reads recover

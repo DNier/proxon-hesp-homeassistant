@@ -54,7 +54,7 @@ Verhalten nach einem Stromausfall stehen unter [Herstellerangaben](MANUFACTURER_
 
 Für T300 einen separaten RS485-Anschluss und ein eigenes Gateway mit
 **19200 Baud, 8E1** im transparenten RTU-über-TCP-Betrieb verwenden. Das
-T300-Profil `t300_v38_modbus` und die bestätigte Modbus-Adresse angeben;
+Profil **T300 Warmwasser (Modbus, Software 0038)** und die bestätigte Modbus-Adresse angeben,
 der Standardwert ist **20**. Die Einrichtung prüft bekannte Register am
 angegebenen Gateway. Eine Netzwerk- oder Adresssuche findet nicht statt.
 [Voraussetzungen und unterstützte Entitäten](T300.md)
@@ -113,17 +113,19 @@ Beim HESP-Profil wartet der Verbindungstest bis zu 20 Sekunden auf gültige,
 unterstützte Telegramme. T300 prüft durch gezielte Leseabfragen Softwarekennung
 und beide Tanktemperaturregister. Im Standardprofil sind von 18 Entitäten
 neun aktiviert. Acht Diagnosen und die [Warmwasserprognose](T300_FORECAST.md)
-sind standardmäßig deaktiviert. Die Bedienung
-ist standardmäßig gesperrt. Das rein lesende Referenzprofil ergänzt
-vier [Anzeigen für D01, D03, D04 und D05](T300_REGISTER_MATRIX.md).
+sind standardmäßig deaktiviert. Neue Einträge starten mit **Nur lesen · Basis**.
+Unter **Konfigurieren → Zugriff auf den Speicher** ergänzt **Nur lesen · Erweitert**
+vier [Anzeigen für D01, D03, D04 und D05](T300_REGISTER_MATRIX.md) und die
+optionale [Diagnose nach Lesepausen](#einstellungen-nach-lesepause-geändert).
+Bei beiden Leseprofilen bleibt die Bedienung gesperrt.
 
 Für die **Anzeige** nach dem Neustart das Dashboard neu laden und über
 **Karte hinzufügen** die gewünschte Karte auswählen. Die [P2-Luftstromkarte
 und die T300-Speicherkarte](T300.md#dashboard) lassen sich getrennt anordnen.
 Beide nutzen die vorhandenen Entitäten und benötigen keine Zusatzressource.
 
-Für die **Bedienung** am T300-Eintrag unter **Lese- und Bedienprofil** das
-[gemeinsame Bedienprofil](T300.md#gemeinsames-bedienprofil) auswählen.
+Für die **Bedienung** am T300-Eintrag unter **Zugriff auf den Speicher**
+[Lesen und bedienen · 7 Einstellungen](T300.md#gemeinsames-bedienprofil) wählen und bestätigen.
 Seit 0.17.2 ist dieses Profil für Software 0038 stabil. Es bietet vier
 Schalter und drei Zahlenfelder. Für die Karte genügt das Leseprofil.
 Beim Update bleibt die bisherige Auswahl erhalten. Prüfe die erste Änderung
@@ -132,6 +134,43 @@ am Bedienteil.
 Bei manueller Installation den Ordner `custom_components/proxon_hesp`
 aus dem Release in den Ordner `custom_components` der HA-Konfiguration kopieren.
 Danach Home Assistant neu starten und die Integration wie oben hinzufügen.
+
+## Optionale Diagnosen für Frischluft und Warmwasser
+
+### Frischluftabweichung
+
+1. Im HESP-Eintrag unter **Konfigurieren → Externer Außenfühler für T3**
+   einen unabhängigen, möglichst verschatteten Außensensor wählen. Home Assistant
+   muss ihn als Temperatursensor mit °C oder °F führen. Die eigenen
+   PROXON-Sensoren sind ausgeschlossen.
+2. Am HESP-Gerät die deaktivierte Diagnose **Frischluftabweichung** aktivieren.
+   Die Integration nutzt den vorhandenen Empfang und den HA-Zustand des Fühlers.
+   Der Vergleich verändert den Messwert T3 nicht.
+3. Zum Wechseln einen anderen Sensor wählen, zum Beenden das Feld leeren und
+   speichern. Bei registrierten Sensoren bleibt die Zuordnung auch beim
+   Umbenennen erhalten. Ein anderer Sensor beginnt einen neuen Vergleich.
+
+Die Abweichung ist T3 minus Außenmessung. Positive Werte bedeuten wärmere
+Frischluft am Gerät. Das Ergebnis **Unbekannt** bedeutet, dass noch
+Vergleichsstunden fehlen. Bei stehendem Zuluftlüfter, fehlender Verbindung,
+ungültigem T3 oder fehlender bzw. mindestens eine Stunde alter Außenmessung
+ist der Vergleich **Nicht verfügbar**. Die Attribute geben bei laufender
+Auswertung die Zahl der Stunden und die typischen Differenzen in Kelvin an.
+
+Innerhalb von 72 Stunden braucht es mindestens 36 abgeschlossene Stunden mit
+je 30 gültigen Messminuten, davon mindestens je sechs Stunden am Tag
+(11–17 Uhr) und in der Nacht (0–6 Uhr). Die Diagnose meldet eine Abweichung,
+wenn der Median der nächtlichen Stundendifferenzen mindestens 4 K von null
+entfernt ist. Bei unauffälligen Nächten und einer tagsüber um mindestens
+6 K höheren Differenz ist Sonneneinfluss möglich. Prüfe dann die Lage beider
+Fühler und des Lufteinlasses. Die Schwellen sind Anhaltspunkte.
+
+### Einstellungen nach Lesepause geändert
+
+Am T300-Gerät mit **Nur lesen · Erweitert** oder **Lesen und bedienen**
+die gleichnamige Diagnose aktivieren. Sie prüft sieben Einstellungen aus
+den vorhandenen Messblöcken. Änderungen lösen keine Rückstellung aus.
+[Vergleich, Grenzen und weitere Profile](T300.md#einstellungen-nach-lesepause)
 
 ## Optionale Rückwärmzahl
 

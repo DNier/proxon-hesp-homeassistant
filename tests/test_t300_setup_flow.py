@@ -188,9 +188,7 @@ async def test_t300_has_no_rooms_or_hesp_capture_options(hass):
         assert form["type"] is FlowResultType.FORM
         assert form["step_id"] == "t300"
         assert form["data_schema"]({}) == {}
-        assert list(form["data_schema"]({"t300_legionella_control": True})) == [
-            "t300_legionella_control"
-        ]
+        assert list(form["data_schema"].schema) == ["t300_read_strategy"]
         result = await hass.config_entries.options.async_configure(form["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert entry.options == {}
@@ -216,6 +214,12 @@ async def test_t300_control_option_preserves_marker_and_never_opens_a_connection
     )
     with patch(T300_PROBE) as probe:
         form = await hass.config_entries.options.async_init(entry.entry_id)
+        await hass.config_entries.options.async_configure(
+            form["flow_id"], {"t300_read_strategy": "individual"}
+        )
+        await hass.config_entries.options.async_configure(
+            form["flow_id"], {"t300_read_strategy": "standard"}
+        )
         result = await hass.config_entries.options.async_configure(
             form["flow_id"], {CONF_T300_LEGIONELLA_CONTROL: True}
         )
@@ -241,8 +245,12 @@ async def test_t300_disabling_control_retains_persistence_marker(hass):
     )
     entry.add_to_hass(hass)
     form = await hass.config_entries.options.async_init(entry.entry_id)
+    revoke = await hass.config_entries.options.async_configure(
+        form["flow_id"], {"t300_read_strategy": "standard"}
+    )
+    assert revoke["step_id"] == "t300_revoke"
     result = await hass.config_entries.options.async_configure(
-        form["flow_id"], {CONF_T300_LEGIONELLA_CONTROL: False}
+        form["flow_id"], {"confirm": True}
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert entry.options == {

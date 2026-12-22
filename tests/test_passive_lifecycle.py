@@ -41,7 +41,7 @@ async def test_receive_capture_reconnect_reload_remain_read_only(hass, frames):
             entity.unique_id: entity.entity_id
             for entity in er.async_entries_for_config_entry(registry, entry.entry_id)
         }
-        assert len(ids) == 82
+        assert len(ids) == 83
         estimate = registry.async_get(ids["passive-unit_heat_recovery_estimate"])
         assert estimate.disabled_by == er.RegistryEntryDisabler.INTEGRATION
         assert "passive-unit_auto_clock_sync" in ids

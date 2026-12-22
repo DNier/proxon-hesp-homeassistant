@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import pytest
 from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.core import CoreState
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from modbus_connection import ModbusError
@@ -205,6 +205,8 @@ async def test_disabled_options_select_reference_without_probe_reload_or_activat
         result = await hass.config_entries.options.async_configure(
             form["flow_id"], {CONF_T300_READ_STRATEGY: T300_READ_ESPHOME_REFERENCE}
         )
+        assert result["step_id"] == "t300_read"
+        result = await hass.config_entries.options.async_configure(form["flow_id"], {})
         await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert entry.options == {
@@ -232,6 +234,8 @@ async def test_reference_options_cannot_change_during_an_acquisition(hass):
     result = await hass.config_entries.options.async_configure(
         form["flow_id"], {CONF_T300_READ_STRATEGY: T300_READ_ESPHOME_REFERENCE}
     )
+    assert result["step_id"] == "t300_read"
+    result = await hass.config_entries.options.async_configure(form["flow_id"], {})
     assert result["errors"] == {"base": "t300_acquisition_active"}
     assert entry.options == {}
 
@@ -258,7 +262,12 @@ async def test_reference_setup_ignores_saved_write_optins_and_owns_only_reader(
     reference_state.prepare.assert_not_called()
     reference_state.load_guard.assert_awaited_once_with(hass, entry)
     entities = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
-    assert len(entities) == 22
+    assert len(entities) == 23
+    (gap,) = (
+        e for e in entities if e.translation_key == "t300_settings_changed_after_gap"
+    )
+    assert gap.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+    assert hass.states.get(gap.entity_id) is None
     assert {item.domain for item in entities} == {"sensor", "binary_sensor"}
     assert len({item.device_id for item in entities}) == 1
     assert (
@@ -500,10 +509,11 @@ async def test_reset_requires_a_disabled_entry_with_a_stored_stop(
     )
     entry.add_to_hass(hass)
     form = await hass.config_entries.options.async_init(entry.entry_id)
-    result = await hass.config_entries.options.async_configure(
-        form["flow_id"], {CONF_T300_REFERENCE_RESET: True}
-    )
-    assert result["errors"] == {"base": "t300_reference_reset_requires_disabled"}
+    assert CONF_T300_REFERENCE_RESET not in form["data_schema"].schema
+    with pytest.raises(InvalidData):
+        await hass.config_entries.options.async_configure(
+            form["flow_id"], {CONF_T300_REFERENCE_RESET: True}
+        )
     assert entry.options == original
 
 
@@ -746,6 +756,7 @@ async def test_strategy_roundtrip_keeps_entities_device_and_user_metadata(
             f"{entry.unique_id}_display_standby",
             f"{entry.unique_id}_pv_priority_configured",
             f"{entry.unique_id}_legionella_configured",
+            f"{entry.unique_id}_settings_changed_after_gap",
         }
         hass.config_entries.async_update_entry(
             entry,
@@ -847,6 +858,8 @@ async def test_retry_option_does_not_clear_saved_stop_or_enable_entry(
         options={CONF_T300_REFERENCE_STOPPED: True}, disabled=True
     )
     form = await hass.config_entries.options.async_init(entry.entry_id)
+    read = await hass.config_entries.options.async_configure(form["flow_id"], {})
+    assert read["step_id"] == "t300_read"
     result = await hass.config_entries.options.async_configure(
         form["flow_id"], {CONF_T300_REFERENCE_RECOVERY: True}
     )

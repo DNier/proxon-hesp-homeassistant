@@ -53,6 +53,8 @@ Für das HESP-Profil:
   P2-Referenzgerät** gibt für die geprüfte P2-Anlage die Auswertung der oberen
   grünen LED, weitere Heizkonstellationen, einen Kühlzustand und weitere
   Zustände der Regler-Luftstufe frei.
+- [Frischluftabweichung](docs/GETTING_STARTED.md#frischluftabweichung)
+  vergleicht T3 bei laufendem Zuluftlüfter mit einem wählbaren Außenfühler.
 - Optionale **Rückwärmzahl (Schätzung)** für das P2-Referenzgerät. Der Wert
   zeigt anhand dreier Lufttemperaturen, wie stark die Abluft im Wärmetauscher
   abkühlt. [Aktivierung und Verfügbarkeit](docs/GETTING_STARTED.md#optionale-rückwärmzahl)
@@ -65,15 +67,16 @@ Für das HESP-Profil:
   Sommer- und Winterzeit. Beim Einschalten kann der Schalter die Gerätezeit
   sofort korrigieren.
 
-Das T300-Standardprofil umfasst **18 Entitäten**. Neun sind aktiviert.
+Das T300-Profil **Nur lesen · Basis** umfasst **18 Entitäten**. Neun sind aktiviert.
 Acht Diagnosen und die [Warmwasserprognose](docs/T300_FORECAST.md) sind
-standardmäßig deaktiviert. Das reine Referenz-Leseprofil zeigt zusätzlich
+standardmäßig deaktiviert. **Nur lesen · Erweitert** zeigt zusätzlich
 Heizstab-Solltemperatur (D01), Display-Standby (D03), Legionellenfunktion (D04)
-und PV-Vorrang (D05). [Alle 22 Register und ihre Bedeutung](docs/T300_REGISTER_MATRIX.md).
+und PV-Vorrang (D05). Die optionale [Diagnose nach Lesepausen](docs/T300.md#einstellungen-nach-lesepause)
+meldet Änderungen an sieben Einstellungen. [Alle 22 Register und ihre Bedeutung](docs/T300_REGISTER_MATRIX.md).
 
-**T300 bedienen.** Mit 0.17.2 ist das optionale
-[gemeinsame Bedienprofil](docs/T300.md#gemeinsames-bedienprofil) für Software
-0038 stabil. Es umfasst vier Schalter für Betriebsfreigabe, BOOST,
+**T300 bedienen.** Das optionale Profil
+[Lesen und bedienen · 7 Einstellungen](docs/T300.md#gemeinsames-bedienprofil)
+ist seit 0.17.2 für Software 0038 stabil. Es umfasst vier Schalter für Betriebsfreigabe, BOOST,
 Legionellenfunktion und PV-Vorrang sowie drei Zahlenfelder für Warmwasser
 (Menü B), Heizstab (D01) und Display-Standby (D03). Beide Solltemperaturen
 lassen sich getrennt in Schritten von 0,1 °C ändern. Bei Verbindungsproblemen

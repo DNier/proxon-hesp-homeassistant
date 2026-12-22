@@ -458,6 +458,12 @@
       },
       "t300_modbus_write_enabled": {
         "name": "Modbus-Schreibfreigabe"
+      },
+      "outdoor_temperature_deviation": {
+        "name": "Frischluftabweichung"
+      },
+      "t300_settings_changed_after_gap": {
+        "name": "Einstellungen nach Lesepause geändert"
       }
     },
     "number": {
@@ -480,35 +486,97 @@
   "options": {
     "step": {
       "init": {
-        "title": "Aufnahmen und BDE-Anzeige",
+        "title": "Aufnahmen, BDE und Frischluft",
         "description": "Eine geänderte Aufnahmedauer gilt ab der nächsten Aufnahme. Laufende und gespeicherte Aufnahmen bleiben erhalten. Speichergrenzen können die Aufnahme früher beenden.",
         "data": {
           "capture_duration": "Aufnahmedauer (Sekunden)",
           "event_capture_enabled": "Automatische Ereignisaufnahme",
-          "p2_reference_display": "BDE-Anzeige für P2-Referenzgerät"
+          "p2_reference_display": "BDE-Anzeige für P2-Referenzgerät",
+          "outdoor_temperature_sensor": "Externer Außenfühler für T3"
         },
         "data_description": {
           "capture_duration": "30–600 Sekunden; Standard: 120.",
           "event_capture_enabled": "Puffert bis zu 180 Sekunden vor und nach einem Verdichterstart/-stopp oder einem Wechsel des experimentellen Statusbits 28 (0x0208). Behält automatisch die vier neuesten Aufnahmen; ältere werden ersetzt. Nur im Arbeitsspeicher; Neustart verwirft sie.",
-          "p2_reference_display": "Für PROXON P2 mit LT-ZIM V1.6 und BDE Comfort aktivieren. Setzt das Gerätemodell auf PROXON P2 (HESP) und gibt die Auswertung der oberen grünen LED, den belegten Kühlbetrieb in Komfort und eine Luftstufen-Zuordnung in Eco Winter frei."
+          "p2_reference_display": "Für PROXON P2 mit LT-ZIM V1.6 und BDE Comfort aktivieren. Setzt das Gerätemodell auf PROXON P2 (HESP) und gibt die Auswertung der oberen grünen LED, den belegten Kühlbetrieb in Komfort und eine Luftstufen-Zuordnung in Eco Winter frei.",
+          "outdoor_temperature_sensor": "Unabhängigen, möglichst schattigen Außenfühler in °C oder °F wählen. Für den Vergleich die Diagnose „Frischluftabweichung“ am Gerät aktivieren. Leeren beendet den Vergleich."
         }
       },
       "t300": {
-        "title": "T300 – Lesen und Bedienung",
-        "description": "Die ESPHome-Profile lesen alle 30 Sekunden dieselben sieben Blöcke. Das reine Leseprofil erlaubt keine Änderungen. Mit dem gemeinsamen Bedienprofil kannst du sieben Einstellungen ändern. Prüfe die erste Änderung am Display des Geräts. HA wiederholt nur Leseversuche, niemals Schreibbefehle.",
+        "title": "T300 · Lesen und Bedienung",
+        "description": "Basis liefert die wichtigsten Messwerte. Erweitert ergänzt Heizstab-Soll, Display-Standby, PV-Vorrang, Legionellenfunktion und die Diagnose nach Lesepausen. Beide Leseprofile sperren die Bedienung.",
         "data": {
-          "t300_legionella_control": "D04 für Standard- und D04-Profil freigeben",
-          "t300_clock_minute_qualification": "Begrenzte Minutenprüfung der Geräteuhr freigeben",
-          "t300_read_strategy": "Lese- und Bedienprofil",
-          "t300_reference_recovery": "Im reinen Leseprofil automatisch wieder verbinden",
-          "t300_reference_reset": "Fehlersperre für neuen Referenztest zurücksetzen"
+          "t300_read_strategy": "Zugriff auf den Speicher",
+          "t300_reference_reset": "Gespeicherte Lesesperre zurücksetzen"
         },
         "data_description": {
-          "t300_legionella_control": "Im gemeinsamen Profil ist der Schalter unabhängig von dieser Option verfügbar. Das Einschalten von D04 kann die Hochtemperaturfunktion der T300 aktivieren.",
-          "t300_clock_minute_qualification": "Nur im Standard- und D06-Profil. Erlaubt einen manuellen Minutentest (+2 min) mit aktuellem Kalenderabgleich, 24-Stunden-Format, Software 0038 und F17. Datum und Sommerzeit bleiben unverändert.",
-          "t300_read_strategy": "Das gemeinsame Profil umfasst Betriebsfreigabe, BOOST, PV-Vorrang (D05), Legionellenfunktion (D04) und Warmwasser (Menü B, 20–55 °C in 0,1-°C-Schritten). Die Bereiche für Heizstab (D01, 20–70 °C in 0,1-°C-Schritten) und Display-Standby (D03, 1–300 min) sind vorläufig. D06 bleibt in diesem Profil gesperrt.",
-          "t300_reference_recovery": "Im gemeinsamen Bedienprofil immer aktiv. Bei Zeitüberschreitungen und Verbindungsfehlern wartet HA 30 Sekunden bis 5 Minuten zwischen Leseversuchen. Während der Einrichtung bestimmt HA den Abstand. Gespeicherte Sperren bleiben bestehen. Ohne Wiederverbindung stoppt das Lesen nach drei Fehlzyklen in Folge.",
-          "t300_reference_reset": "Nur ausdrücklich für den nächsten gemeinsam vereinbarten Test. Zum Zurücksetzen muss dieser Eintrag deaktiviert sein und eine gespeicherte Fehlersperre vorliegen. Die Aktion startet keine Verbindung und aktiviert den Eintrag nicht. Alle anderen Einstellungen und die Schreibhistorie bleiben erhalten."
+          "t300_reference_reset": "Nur nach Klärung der Ursache. Profil beibehalten. Der Eintrag bleibt deaktiviert."
+        }
+      },
+      "t300_read": {
+        "title": "Erweitert lesen",
+        "description": "Die T300 liefert alle 30 Sekunden sieben Messblöcke. Schreibbefehle bleiben gesperrt.",
+        "data": {
+          "t300_reference_recovery": "Bei Verbindungsfehlern erneut verbinden"
+        },
+        "data_description": {
+          "t300_reference_recovery": "Im laufenden Betrieb wartet Home Assistant zwischen 30 Sekunden und 5 Minuten. Ohne diese Option endet das Lesen nach drei aufeinanderfolgenden Fehlzyklen. Eine gespeicherte Sperre bleibt bestehen."
+        }
+      },
+      "t300_controls": {
+        "title": "Bedienung freigeben",
+        "description": "Du erhältst vier Schalter für Betrieb, BOOST, PV-Vorrang und Legionellenfunktion sowie drei Eingabefelder für Warmwasser-Soll, Heizstab-Soll und Display-Standby. Prüfe bestehende Automationen. Die Geräteuhr bleibt gesperrt. Nur Leseversuche werden automatisch wiederholt.",
+        "data": {
+          "confirm": "Alle sieben Einstellungen freigeben"
+        },
+        "data_description": {
+          "confirm": "D04 kann die Hochtemperaturfunktion aktivieren. Prüfe die erste Änderung am Gerät."
+        }
+      },
+      "t300_single": {
+        "title": "Einzelfreigaben",
+        "description": "Für gezielte Einzeltests. Die ersten drei Varianten verwenden die erweiterten Messwerte.",
+        "data": {
+          "t300_read_strategy": "Sonderprofil"
+        }
+      },
+      "t300_target": {
+        "title": "Einzelfreigabe bestätigen",
+        "description": "Menü B erlaubt 20 bis 55 °C. Prüfe bestehende Automationen und kontrolliere die erste Änderung am Gerät.",
+        "data": {
+          "confirm": "Warmwasser-Solltemperatur bedienen (Menü B)"
+        }
+      },
+      "t300_permissions": {
+        "title": "Basis · Einzelne Funktionen",
+        "description": "Ohne Freigaben bleibt die Basis auf Lesen beschränkt.",
+        "data": {
+          "t300_legionella_control": "Legionellenfunktion bedienen (D04)",
+          "t300_clock_minute_qualification": "Minutenprüfung erlauben (D06, +2 min)"
+        },
+        "data_description": {
+          "t300_legionella_control": "Das Einschalten kann die Hochtemperaturfunktion der T300 aktivieren.",
+          "t300_clock_minute_qualification": "Ein manueller Test stellt die Uhr um zwei Minuten vor. Er setzt einen aktuellen Kalenderabgleich, das 24-Stunden-Format und die Freigabe am Gerät voraus."
+        }
+      },
+      "t300_d04": {
+        "title": "Einzelfreigabe bestätigen",
+        "description": "Das Einschalten kann die Hochtemperaturfunktion der T300 aktivieren.",
+        "data": {
+          "t300_legionella_control": "Legionellenfunktion bedienen (D04)"
+        }
+      },
+      "t300_clock": {
+        "title": "Einzelfreigabe bestätigen",
+        "description": "Ein manueller Test stellt die Uhr um zwei Minuten vor. Er setzt einen aktuellen Kalenderabgleich, das 24-Stunden-Format und die Freigabe am Gerät voraus.",
+        "data": {
+          "t300_clock_minute_qualification": "Minutenprüfung erlauben (D06, +2 min)"
+        }
+      },
+      "t300_revoke": {
+        "title": "Zur Basis ohne Bedienung wechseln",
+        "description": "Für die Basis sind noch Einzelfreigaben gespeichert. Der Wechsel löscht diese Freigaben. Der Verlauf und die Auftragshistorie bleiben erhalten.",
+        "data": {
+          "confirm": "Gespeicherte Freigaben für D04 und D06 entfernen"
         }
       }
     },
@@ -516,9 +584,15 @@
       "invalid_duration": "Eine ganze Zahl zwischen 30 und 600 eingeben.",
       "invalid_input": "Bitte einen gültigen Wert eingeben.",
       "t300_acquisition_active": "Der T300-Mitschnitt läuft. Nach dessen Abschluss erneut versuchen.",
-      "t300_reference_reset_requires_disabled": "Zum Zurücksetzen muss der Eintrag deaktiviert sein und eine gespeicherte Referenz-Fehlersperre vorliegen.",
+      "t300_reference_reset_requires_disabled": "Nur bei gespeichertem Lesestopp zurücksetzen. Eintrag deaktivieren und Profil unverändert lassen.",
       "t300_d04_permission_required": "Aktiviere die Bedienung von D04 oder wähle die reine Lesestrategie.",
-      "t300_clock_permission_required": "Aktiviere die Minutenprüfung oder wähle das reine Leseprofil."
+      "t300_clock_permission_required": "Aktiviere die Minutenprüfung oder wähle das reine Leseprofil.",
+      "invalid_outdoor_temperature_sensor": "Wähle einen unabhängigen, aktivierten Temperatursensor in °C oder °F.",
+      "confirmation_required": "Bitte die Auswahl ausdrücklich bestätigen.",
+      "select_permission": "Wähle eine Einzelfreigabe aus."
+    },
+    "abort": {
+      "options_changed": "Der Eintrag hat sich inzwischen geändert. Öffne die Optionen erneut."
     }
   },
   "config_subentries": {
@@ -885,18 +959,30 @@
   "selector": {
     "t300_read_strategy": {
       "options": {
-        "standard": "Standard",
-        "esphome_reference_2026_5": "ESPHome-Referenz 2026.5 – nur lesen",
-        "esphome_reference_d04": "ESPHome-Referenz mit D04-Schalter",
-        "esphome_reference_clock": "ESPHome-Referenz mit D06-Minutenprüfung (+2 min)",
-        "esphome_reference_menu_b": "ESPHome-Referenz mit Warmwasser-Sollwert (Menü B, 20–55 °C)",
-        "esphome_reference_combined": "Gemeinsames Bedienprofil – 7 Funktionen mit Wiederverbindung"
+        "standard": "Nur lesen · Basis",
+        "esphome_reference_2026_5": "Nur lesen · Erweitert",
+        "esphome_reference_combined": "Lesen und bedienen · 7 Einstellungen",
+        "individual": "Einzelfreigaben …"
       }
     },
     "t300_d04_display": {
       "options": {
         "off": "Aus",
         "on": "Ein"
+      }
+    },
+    "device_profile": {
+      "options": {
+        "lt_zim_16_observed": "Wärmepumpe und Lüftung (HESP)",
+        "t300_v38_modbus": "T300 Warmwasser (Modbus, Software 0038)"
+      }
+    },
+    "t300_single": {
+      "options": {
+        "esphome_reference_menu_b": "Nur Warmwasser-Solltemperatur (Menü B)",
+        "esphome_reference_d04": "Nur Legionellenfunktion (D04)",
+        "esphome_reference_clock": "Nur Minutenprüfung (D06)",
+        "standard": "Basis mit D04 oder D06"
       }
     }
   }

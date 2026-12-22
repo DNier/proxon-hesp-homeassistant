@@ -3,6 +3,29 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.17.5 – Frischluftvergleich, T300-Diagnose und übersichtlichere Profile
+
+- **Frischluftabweichung** vergleicht T3 bei laufendem Zuluftlüfter mit
+  einem unabhängigen Außenfühler in Home Assistant. Wähle den Fühler unter
+  **Konfigurieren → Externer Außenfühler für T3**. Nach mindestens 36
+  geeigneten Stunden erkennt die Diagnose anhaltende Unterschiede und
+  möglichen Sonneneinfluss. Der T3-Messwert bleibt unverändert.
+- **Einstellungen nach Lesepause geändert** vergleicht sieben T300-Werte
+  vor und nach einer längeren Unterbrechung. Die Details zeigen die
+  betroffenen Einstellungen und die Messzeitpunkte. Eine Abweichung
+  belegt keinen Stromausfall. Es erfolgt keine automatische Rückstellung.
+- Bei der T300 findest du **Nur lesen · Basis**, **Nur lesen · Erweitert**
+  und **Lesen und bedienen · 7 Einstellungen** direkt im ersten Dialog.
+  Einzelne Funktionen liegen unter **Einzelfreigaben**. Die bisherige
+  Auswahl und bestehende Freigaben bleiben beim Update erhalten.
+
+Beide Diagnosen sind standardmäßig deaktiviert. Aktiviere sie am jeweiligen
+Gerät in Home Assistant. Für die T300 genügt das erweiterte Leseprofil.
+Die Diagnosen nutzen vorhandene Messwerte und lösen keine zusätzlichen
+Geräteabfragen aus.
+
+[Diagnosen einrichten](https://github.com/DNier/proxon-hesp-homeassistant/blob/v0.17.5/docs/GETTING_STARTED.md#optionale-diagnosen-für-frischluft-und-warmwasser) · [T300-Profile](https://github.com/DNier/proxon-hesp-homeassistant/blob/v0.17.5/docs/T300.md#t300-bedienen-oder-prüfen)
+
 ## 0.17.4 – T300 nach einem Neustart von Home Assistant
 
 Wenn Home Assistant beim Herunterfahren eine laufende T300-Blockabfrage

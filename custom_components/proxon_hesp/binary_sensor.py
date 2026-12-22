@@ -47,9 +47,13 @@ async def async_setup_entry(
 
         await async_setup_t300_binary_sensors(hass, entry, async_add_entities)
         return
+    from .outdoor_monitor import OutdoorDeviation
+
     await async_setup_rooms(hass, entry, async_add_entities, "binary_sensor")
-    led_entities = (
-        [ProxonBdeGreenLed(entry)] if entry.runtime_data.profile == PROFILE else []
+    p2_entities = (
+        [ProxonBdeGreenLed(entry), OutdoorDeviation(entry)]
+        if entry.runtime_data.profile == PROFILE
+        else []
     )
     async_add_entities(
         [
@@ -57,7 +61,7 @@ async def async_setup_entry(
             *(ProxonExperimentalBit(entry, bit) for bit in (8, 9, 28)),
             ProxonHeatCoolValve(entry),
             ProxonDefrostValve(entry),
-            *led_entities,
+            *p2_entities,
             ProxonCompressorSensor(
                 entry,
                 BinarySensorEntityDescription(
