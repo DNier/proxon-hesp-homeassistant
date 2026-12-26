@@ -5,7 +5,7 @@ import json
 from dataclasses import asdict
 from pathlib import Path
 
-from custom_components.proxon_hesp.hesp.decoder import Decoder
+from custom_components.proxon_hesp.hesp.decoder import Decoder, Reading
 from tools.analyze_temperature_checksum import read
 from tools.inventory_capture import load_capture
 
@@ -14,16 +14,21 @@ def replay(data: bytes, chunk_size: int = 127) -> dict:
     """Bound output by supported sensor keys; do not export raw traffic."""
     if chunk_size < 1:
         raise ValueError("chunk_size must be positive")
-    decoder = Decoder()
     readings = {}
-    for offset in range(0, len(data), chunk_size):
-        for reading in decoder.feed(data[offset : offset + chunk_size]):
+
+    def observe(_source: str, values: list[Reading]) -> None:
+        # Include diagnostic-only replies without qualifying them as live traffic.
+        for reading in values:
             item = readings.setdefault(
                 reading.key,
                 {"count": 0, "first": reading.value, "last": reading.value},
             )
             item["count"] += 1
             item["last"] = reading.value
+
+    decoder = Decoder(observe)
+    for offset in range(0, len(data), chunk_size):
+        decoder.feed(data[offset : offset + chunk_size])
     return {"statistics": asdict(decoder.stats), "readings": readings}
 
 

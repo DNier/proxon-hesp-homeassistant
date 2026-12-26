@@ -3,7 +3,7 @@
 import math
 
 from .const import FAN_CURVE_TOLERANCE, STALE_SECONDS
-from .hesp.decoder import Reading
+from .hesp.decoder import BDE_BOOST_KEY, BDE_FAN_LEVELS, Reading
 
 SOURCE_KEYS = {
     "operating_mode": "operating_mode",
@@ -200,6 +200,8 @@ class BdeDisplay:
         self._fan_level_status_confirmed = False
         self._fan_feedback: dict[str, tuple[tuple[float, ...], float]] = {}
         self._boost: tuple[bool, float] | None = None
+        self._boost_readback: tuple[bool, float] | None = None
+        self._fan_readbacks: dict[str, tuple[int, float]] = {}
         self._post_defrost_since: float | None = None
         self._post_defrost_fan_hold_until: float | None = None
         self.post_defrost_fan_expires_at: float | None = None
@@ -232,6 +234,8 @@ class BdeDisplay:
         self._fan_level_status_confirmed = False
         self._fan_feedback.clear()
         self._boost = None
+        self._boost_readback = None
+        self._fan_readbacks.clear()
         self._post_defrost_since = None
         self._post_defrost_fan_hold_until = None
         self.post_defrost_fan_expires_at = None
@@ -242,8 +246,50 @@ class BdeDisplay:
         self._since = None
         self._qualified = False
 
+    def boost_readback(self, now: float) -> dict[str, bool | int] | None:
+        """A point-in-time panel reply, independent of the regular 01F8 flag."""
+        if self._boost_readback is None:
+            return None
+        active, stamp = self._boost_readback
+        age = now - stamp
+        if not 0 <= age < STALE_SECONDS:
+            return None
+        return {"active": active, "age_seconds": int(age)}
+
+    def fan_readback(self, key: str, now: float) -> dict[str, int] | None:
+        """Return one independently timed observation, never a live fallback."""
+        sample = self._fan_readbacks.get(key)
+        if sample is None:
+            return None
+        level, stamp = sample
+        age = now - stamp
+        if not 0 <= age < STALE_SECONDS:
+            return None
+        return {"level": level, "age_seconds": int(age)}
+
     def observe(self, source: str, readings: list[Reading], now: float) -> bool:
         """Accept one exact checksum-validated source frame in wire order."""
+        if source in BDE_FAN_LEVELS:
+            # A rejected value clears only its own reply. Never refresh the
+            # other two observations or affect regular 00E1 / 0208 evidence.
+            value = next((r.value for r in readings if r.key == source), None)
+            if (
+                self._p2_reference
+                and type(value) is int
+                and value in BDE_FAN_LEVELS[source]
+            ):
+                self._fan_readbacks[source] = (value, now)
+            else:
+                self._fan_readbacks.pop(source, None)
+            return False
+        if source == BDE_BOOST_KEY:
+            # A reserved payload invalidates the last observation immediately.
+            # Never refresh _boost or influence the fan-level fallback here.
+            value = next((r.value for r in readings if r.key == source), None)
+            self._boost_readback = (
+                (value, now) if self._p2_reference and type(value) is bool else None
+            )
+            return False
         if self._p2_reference and source == "intensive_ventilation":
             boost = next(
                 (r.value for r in readings if r.key == "intensive_ventilation"), None

@@ -116,6 +116,37 @@ POINTS = {
     0x0227: ("target_temperature", 4),
 }
 
+BDE_BOOST_DP = 0x019A
+BDE_BOOST_KEY = "bde_boost_readback"
+# Direct BDE replies only. Admit the observed levels per point, including
+# boost on request and feedback but never on the stored Eco selection.
+BDE_FAN_POINTS = {
+    0x0192: "bde_controller_fan_level_readback",
+    0x019D: "bde_requested_fan_level_readback",
+    0x0196: "bde_eco_fan_level_readback",
+}
+BDE_FAN_LEVELS = {
+    BDE_FAN_POINTS[0x0192]: (2, 3, 4),
+    BDE_FAN_POINTS[0x019D]: (2, 3, 4),
+    BDE_FAN_POINTS[0x0196]: (2, 3),
+}
+_POINTS_BY_IDENTITY = {
+    b"\x22\x40\x00": RESPONSE_POINTS,
+    b"\x11\x80\x00": POINTS,
+    # Panel response 1 → 1. The same DP on other routes has no such meaning.
+    b"\x12\x40\x00": {
+        BDE_BOOST_DP: (BDE_BOOST_KEY, 1),
+        **{dp: (key, 2) for dp, key in BDE_FAN_POINTS.items()},
+    },
+}
+
+
+def decode_bde_boost(payload: bytes) -> bool | None:
+    """Only the two single bytes observed at the reference BDE are known."""
+    if payload not in (b"\x00", b"\x01"):
+        return None
+    return payload == b"\x01"
+
 
 @dataclass(frozen=True)
 class Reading:
@@ -133,6 +164,8 @@ class Statistics:
     checksum_unsupported: int = 0
     value_rejected: int = 0
     discarded_bytes: int = 0
+    bde_boost_replies: int = 0
+    bde_fan_replies: int = 0
 
 
 class Decoder:
@@ -159,13 +192,7 @@ class Decoder:
             header = self.buffer[:8]
             dp = int.from_bytes(header[3:5], "little")
             identity = bytes(header[:3])
-            points = (
-                RESPONSE_POINTS
-                if identity == b"\x22\x40\x00"
-                else POINTS
-                if identity == b"\x11\x80\x00"
-                else {}
-            )
+            points = _POINTS_BY_IDENTITY.get(identity, {})
             spec = points.get(dp) or PANEL_RAW_POINTS.get(identity, {}).get(dp)
             if header[5:7] != b"\x00\x00" or spec is None or header[7] != spec[1] * 2:
                 del self.buffer[0]
@@ -189,11 +216,18 @@ class Decoder:
                     )
                 if self._on_validated_frame is not None:
                     self._on_validated_frame(key, decoded)
-                if decoded:
+                if not decoded:
+                    self.stats.value_rejected += 1
+                elif identity == b"\x12\x40\x00":
+                    # Observer only. A single solicited reply must not qualify
+                    # setup, refresh regular telemetry or defer a reconnect.
+                    if key == BDE_BOOST_KEY:
+                        self.stats.bde_boost_replies += 1
+                    else:
+                        self.stats.bde_fan_replies += 1
+                else:
                     readings.extend(decoded)
                     self.stats.accepted += 1
-                else:
-                    self.stats.value_rejected += 1
                 del self.buffer[:length]
                 continue
             # Rescan after a corrupt candidate; never trust its frame boundary.
@@ -303,6 +337,13 @@ class Decoder:
 
     @staticmethod
     def _value(key: str, payload: bytes) -> float | int | str | bool | None:
+        if key == BDE_BOOST_KEY:
+            return decode_bde_boost(payload)
+        if key in BDE_FAN_LEVELS:
+            if len(payload) != 2:
+                return None
+            level = int.from_bytes(payload, "little")
+            return level if level in BDE_FAN_LEVELS[key] else None
         if key == "controller_fan_level":
             return CONTROLLER_FAN_LEVELS.get(int.from_bytes(payload, "little"))
         if key == "bypass_status":

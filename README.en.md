@@ -74,6 +74,9 @@ For the HESP profile:
   **P2 reference BDE display** integration option enables the upper green LED
   interpretation, additional heating and controller fan-level contexts, and
   one cooling context on the reference P2.
+- With **P2 reference BDE display** enabled, diagnostics show recent
+  [panel replies](docs/BDE_READBACKS.md) for the reported level, requested
+  level, stored Eco level and intensive ventilation. No polling is added.
 - Optionally compare T3 with an independent outdoor temperature sensor selected
   in the HESP options. Enable **Fresh air deviation** on the device. Only
   fresh readings with a running supply fan count towards the comparison.
