@@ -65,6 +65,11 @@ ECO_SUMMER = synthetic_payload(MODE, bytes.fromhex("0100"))
 DARK_STATUS = synthetic_payload(STATUS, bytes.fromhex("0a100080"))
 STOPPED = synthetic_payload(RPM, struct.pack("<f", 0))
 COMFORT_STOPPED = (COMFORT, STATUS_1A100080, VALVES_25, STOPPED)
+STATUS_12100080 = synthetic_payload(STATUS, bytes.fromhex("12100080"))
+STATUS_22100080 = synthetic_payload(STATUS, bytes.fromhex("22100080"))
+VALVES_65 = synthetic_payload(VALVES, bytes.fromhex("65000000"))
+VALVES_45 = synthetic_payload(VALVES, bytes.fromhex("45000000"))
+
 WINTER_RUNNING_BLANK = (MODE, STATUS_1A930080, VALVES, RPM)
 COMFORT_RUNNING_BLANK = (COMFORT, STATUS_1A130090, VALVES_A7, RPM)
 COMFORT_LED_GAP_CONTEXTS = (
@@ -228,6 +233,161 @@ def test_comfort_led_off_needs_the_exact_pair_and_a_stopped_compressor(stream):
     display.configure_p2_reference(False)
     feed(b"".join(COMFORT_STOPPED), 7)
     assert display.green_led(7) is None
+
+
+@pytest.mark.parametrize(
+    ("mode", "status", "valves"),
+    (
+        (COMFORT, STATUS_22100080, VALVES_25),
+        (COMFORT, STATUS_1A100080, VALVES_65),
+        (COMFORT, STATUS_1A100080, VALVES_45),
+        (MODE, STATUS_1A100080, VALVES_25),
+        (MODE, STATUS_12100080, VALVES_25),
+        (MODE, STATUS_1A100080, VALVES_65),
+        (MODE, STATUS_1A100080, VALVES_45),
+    ),
+)
+def test_stopped_led_references_are_exact_and_p2_only(stream, mode, status, valves):
+    display, feed = stream
+    frame = mode + status + valves
+    feed(frame, 0)
+    assert display.green_led(0) is None
+    feed(RPM, 1)
+    assert display.green_led(1) is None
+    feed(STOPPED, 2)
+    assert display.green_led(2) is False
+    assert display.green_led_basis(2) == "display_reference"
+    assert display.green_led(8.001) is None
+    feed(frame + STOPPED, 9)
+    feed(synthetic_payload(RPM, struct.pack("<f", float("nan"))), 10)
+    assert display.green_led(10) is None
+    display.configure_p2_reference(False)
+    feed(frame + STOPPED, 11)
+    assert display.green_led(11) is None
+
+
+@pytest.mark.parametrize(
+    "frame",
+    (
+        MODE + STATUS_22100080 + VALVES_25,
+        COMFORT + STATUS_12100080 + VALVES_25,
+        MODE + STATUS_12100080 + VALVES_65,
+        COMFORT + STATUS_22100080 + VALVES_45,
+        COMFORT + STATUS_1A100080 + VALVES_67,
+    ),
+)
+def test_stopped_led_does_not_generalize_to_other_combinations(stream, frame):
+    display, feed = stream
+    feed(frame + STOPPED, 0)
+    assert display.green_led(0) is None
+
+
+@pytest.mark.parametrize("first,second", [(COMFORT, MODE), (MODE, COMFORT)])
+def test_stopped_led_uses_bounded_continuity_until_new_status(stream, first, second):
+    display, feed = stream
+    feed(first + STATUS_1A100080 + VALVES_25 + STOPPED, 0)
+    feed(second, 4)
+    feed(VALVES_65, 4.2)
+    assert display.green_led(4.2) is False
+    assert display.green_led_basis(4.2) == "inferred_continuity"
+    assert display.green_led_expires_at == 7
+    feed(STATUS_1A100080, 6.8)
+    assert display.green_led_basis(6.8) == "display_reference"
+    for i, valve in enumerate((VALVES_65, VALVES_45, VALVES_25)):
+        at = 7 + 5 * i
+        feed(second + STOPPED + valve + STATUS_1A100080, at)
+        assert display.green_led(at) is False
+        assert display.green_led_basis(at) == "display_reference"
+
+
+def test_mode_handoff_cannot_extend_a_receipt_or_reuse_a_mode(stream):
+    display, feed = stream
+    feed(b"".join(COMFORT_STOPPED), 0)
+    feed(MODE, 7)
+    feed(MODE + VALVES_65 + STOPPED, 7.9)
+    assert display.green_led_expires_at == 8
+    assert display.green_led(8.001) is None
+    feed(b"".join(COMFORT_STOPPED), 10)
+    feed(MODE, 11)
+    assert display.green_led(11) is False
+    feed(COMFORT, 11.1)
+    assert display.green_led(11.1) is None
+    feed(STATUS_1A100080, 12)
+    feed(MODE, 13)
+    feed(VALVES_65 + MODE, 15.9)
+    assert display.green_led(16.001) is None
+
+
+@pytest.mark.parametrize("interrupt", [RPM, VALVES, STATUS_1A930080, ECO_SUMMER])
+def test_mode_handoff_ends_on_contradiction(stream, interrupt):
+    display, feed = stream
+    feed(b"".join(COMFORT_STOPPED), 0)
+    feed(MODE, 1)
+    assert display.green_led(1) is False
+    feed(interrupt, 1.1)
+    assert display.green_led(1.1) is None
+
+
+def test_valve_sequence_needs_new_status_to_become_a_reference(stream):
+    display, feed = stream
+    feed(b"".join(COMFORT_STOPPED), 0)
+    feed(MODE + VALVES_65, 1)
+    assert display.green_led_basis(1) == "inferred_continuity"
+    feed(VALVES_45, 1.5)
+    assert display.green_led(1.5) is None
+    feed(STATUS_1A100080, 2)
+    assert display.green_led_basis(2) == "display_reference"
+
+
+def test_stopped_intensive_does_not_inherit_the_longer_comfort_window(stream):
+    display, feed = stream
+    feed(b"".join(COMFORT_STOPPED), 0)
+    feed(b"".join(COMFORT_STOPPED), 5)
+    intensive = COMFORT + STATUS_22100080 + VALVES_25 + STOPPED
+    feed(intensive, 10)
+    assert display.green_led(18.001) is None
+    feed(intensive, 15)
+    display.expire(23.001)
+    assert display.green_led(23.326) is False
+    assert display.green_led_basis(23.326) == "inferred_continuity"
+    assert display.green_led(24.001) is None
+    feed(STATUS_1A100080, 23.4)
+    assert display.green_led(23.4) is None
+
+
+def test_stable_off_has_a_fixed_deadline_during_partial_refresh(stream):
+    display, feed = stream
+    feed(b"".join(COMFORT_STOPPED), 0)
+    feed(b"".join(COMFORT_STOPPED), 5)
+    assert display.green_led_expires_at == 13
+    assert display.green_led_basis(13) == "display_reference"
+    assert display.expire(13.01)
+    assert display.green_led_basis(13.01) == "inferred_continuity"
+    assert display.green_led_expires_at == 18
+    feed(STATUS_1A100080, 15)
+    feed(COMFORT + VALVES_25, 17)
+    assert display.green_led(18) is False
+    assert display.green_led_expires_at == 18
+    assert display.green_led(18.001) is None
+    feed(COMFORT, 19)
+    assert display.green_led(19) is None
+    feed(STOPPED, 20)
+    assert display.green_led_basis(20) == "display_reference"
+    assert display.green_led(23.01) is None
+
+
+@pytest.mark.parametrize("interrupt", [RPM, VALVES, STATUS_1A930080, MODE, None])
+def test_stable_off_cannot_survive_a_change_or_reconnect(stream, interrupt):
+    display, feed = stream
+    feed(b"".join(COMFORT_STOPPED), 0)
+    feed(b"".join(COMFORT_STOPPED), 5)
+    assert display.green_led(14) is False
+    if interrupt is None:
+        display.reset()
+    else:
+        feed(interrupt, 14)
+    assert display.green_led(14) is None
+    assert display.green_led_basis(14) is None
 
 
 def test_morning_valve_transition_and_long_fresh_phase_keep_the_led_on(stream):
@@ -704,6 +864,19 @@ async def test_ha_receiver_publishes_the_references_and_invalidates_on_disconnec
         assert state.attributes["state_basis"] == "inferred_continuity"
         assert state.attributes["assumed_state"] is True
         assert runtime.bde_display.green_led_expires_at == start + at + 47
+        await receive_at(
+            at + 44, COMFORT + STATUS_22100080 + VALVES_25 + STOPPED, "off"
+        )
+        await receive_at(at + 45, b"".join(COMFORT_STOPPED), "off")
+        await receive_at(at + 50, b"".join(COMFORT_STOPPED), "off")
+        clock.now = start + at + 58.1
+        await asyncio.sleep(0)
+        await hass.async_block_till_done()
+        state = hass.states.get(registered.entity_id)
+        assert state.state == "off"
+        assert state.attributes["state_basis"] == "inferred_continuity"
+        assert state.attributes["assumed_state"] is True
+        assert runtime.bde_display.green_led_expires_at == start + at + 63
         reader.feed_eof()
         await hass.async_block_till_done()
         assert not runtime.connected

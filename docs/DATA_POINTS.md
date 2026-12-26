@@ -733,10 +733,11 @@ not identify the panel or establish the meaning of the LED.
 | Eco Winter | `0x8200131A` (since 0.16.14) | Lit |
 | Comfort | `0x8000131A` | Lit |
 
-The P2 reference also reports **Off** in Comfort with the complete words
-`1a100080 / 25000000` and exactly 0 rpm. The mode, both words and speed
-must all be fresh within eight seconds. See the
-[standstill reference](BDE_DISPLAY_EVIDENCE.md#upper-green-led-off-in-comfort-at-compressor-standstill).
+The P2 reference also reports **Off** for eight exact combinations in
+Comfort and Eco Winter with exactly 0 rpm. The mode, both words and speed
+must all be fresh within eight seconds. Repeated, unchanged Comfort
+observations and a short handoff between those two modes can support
+an explicitly inferred Off. See the [complete table and time limits](BDE_DISPLAY_EVIDENCE.md#additional-stopped-p2-references).
 
 **From 0.16.31:** Comfort with `1a130090 / 27000000` or
 `1a130090 / a7000000` and fresh positive compressor speed reports LED On
@@ -847,7 +848,7 @@ The entity exposes `state_basis=display_reference` for the observed
 contexts and `state_basis=inferred_continuity` with Home Assistant's
 `assumed_state=true` for the continuity cases. Missing, invalid, expired
 or unassigned data, an explicit Off context, a mode change or disconnect
-breaks continuity. Starting or reconnecting directly in a Bit-28 context
+breaks On continuity. Starting or reconnecting directly in a Bit-28 context
 cannot infer On. Fresh positive RPM alone cannot restore a lost anchor.
 Unavailable states expose `state_basis=unavailable`, without an assumed On.
 

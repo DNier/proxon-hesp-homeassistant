@@ -3,6 +3,26 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.18.1 – Obere grüne BDE-LED bei stehendem Verdichter
+
+Diese **Vorabversion** ergänzt sieben belegte Aus-Zustände für die obere
+grüne LED am P2-Bedienteil. Damit erkennt Home Assistant die ausgeschaltete
+LED auch während der Intensivlüftung in Komfort und bei den beobachteten
+Wechseln zwischen Komfort und Eco Winter.
+
+- Bei kurzen Verzögerungen kann die Integration ein bestätigtes „Aus“
+  für begrenzte Zeit fortführen. Das Attribut `state_basis` kennzeichnet
+  diesen Zustand als `inferred_continuity`.
+- Bei Verbindungsverlust bleibt die LED nicht verfügbar. Die Korrektur
+  gilt für neue Daten. Bisherige Verlaufseinträge bleiben erhalten.
+- Die experimentelle BDE-Bedienung aus 0.18.0 bleibt unverändert. Für die
+  LED genügt die Option **BDE-Anzeige für P2-Referenzgerät**.
+
+Bitte vor dem erforderlichen Neustart benötigte Mitschnitte herunterladen.
+Aufnahmen im Arbeitsspeicher gehen beim Neustart verloren.
+
+[Beobachtete LED-Zustände und Zeitgrenzen](https://github.com/DNier/proxon-hesp-homeassistant/blob/v0.18.1/docs/BDE_DISPLAY_EVIDENCE.md#additional-stopped-p2-references)
+
 ## 0.18.0 – Experimentelle Bedienung des P2-Bedienteils
 
 Diese **Vorabversion** richtet sich an Nutzer des P2-Referenzgeräts mit

@@ -29,13 +29,13 @@ Für den normalen Betrieb empfehlen wir die
 Wer die experimentelle [P2-Bedienung](#bedienteil-der-p2) testen möchte,
 wählt in HACS ausdrücklich die in den
 [GitHub-Releases](https://github.com/DNier/proxon-hesp-homeassistant/releases)
-als **Pre-release** gekennzeichnete Vorabversion von 0.18.0.
+als **Pre-release** gekennzeichnete Vorabversion von 0.18.1.
 Vor dem Versionswechsel [Mitschnitte sichern](#updates-und-bestehende-installationen)
 und die passenden [Versionshinweise](../RELEASE_NOTES.md) lesen.
 
 ## Voraussetzungen und Kompatibilität
 
-**Home Assistant ab 2026.12.0** für 0.17.x und die Vorabversion von 0.18.0.
+**Home Assistant ab 2026.12.0** für 0.17.x und die Vorabversion von 0.18.1.
 
 Für das HESP-Profil:
 

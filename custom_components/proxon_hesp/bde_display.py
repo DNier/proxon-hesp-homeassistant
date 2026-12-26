@@ -16,6 +16,7 @@ MAX_SOURCE_AGE = 6.0
 MAX_LED_SOURCE_AGE = 8.0
 MAX_COMFORT_LED_SOURCE_AGE = 12.0
 MAX_COMFORT_LED_VALVE_PULSE = 11.0
+MAX_STOPPED_LED_MODE_HANDOFF = 3.0
 # Bounded tolerance for observed Eco Winter poll intervals above six seconds.
 MAX_WINTER_SOURCE_AGE = 7.0
 MAX_COMPLETE_FAN_SOURCE_AGE = 7.0
@@ -60,8 +61,23 @@ UPPER_GREEN_LED_CONTEXTS = {
     ("eco_winter", "1a130082"): True,
     ("comfort", "1a130080"): True,
 }
-# This complete optical reference requires a stopped compressor.
-COMFORT_STOPPED_GREEN_LED_CONTEXT = ("comfort", "1a100080", "25000000")
+# Only these complete P2 references were observed dark at exactly zero rpm.
+# Separate limits for the observed 12.366 s and 8.326 s refresh intervals.
+STOPPED_LED_SOURCE_LIMITS = {
+    ("comfort", "1a100080", "25000000"): 13.0,
+    ("comfort", "22100080", "25000000"): 9.0,
+}
+STOPPED_GREEN_LED_CONTEXTS = frozenset(
+    {
+        *STOPPED_LED_SOURCE_LIMITS,
+        ("comfort", "1a100080", "65000000"),
+        ("comfort", "1a100080", "45000000"),
+        ("eco_winter", "1a100080", "25000000"),
+        ("eco_winter", "12100080", "25000000"),
+        ("eco_winter", "1a100080", "65000000"),
+        ("eco_winter", "1a100080", "45000000"),
+    }
+)
 # These additional optical references include valves and positive compressor
 # speed. Keep their complete contexts instead of generalizing a status bit.
 CONTEXT_GREEN_LED_CONTEXTS = frozenset(
@@ -193,6 +209,7 @@ class BdeDisplay:
         self._green_led: tuple[bool, float, float] | None = None
         self._green_led_basis: str | None = None
         self._green_led_reference_expiry: float | None = None
+        self._stopped_led_since: float | None = None
         self._comfort_green_led_context: tuple[str, str, str] | None = None
         self._comfort_green_led_pulse_expiry: float | None = None
         self._led_on_continuity = False
@@ -227,6 +244,7 @@ class BdeDisplay:
         self._green_led = None
         self._green_led_basis = None
         self._green_led_reference_expiry = None
+        self._stopped_led_since = None
         self._comfort_green_led_context = None
         self._comfort_green_led_pulse_expiry = None
         self._led_on_continuity = False
@@ -768,6 +786,17 @@ class BdeDisplay:
         )
         old_reference = self.green_led_basis(now) == "display_reference"
         old_pulse_expiry = self._comfort_green_led_pulse_expiry
+        old_off = self._green_led if self.green_led(now) is False else None
+        off_since = self._stopped_led_since
+        if (
+            old_off is None
+            or previous is None
+            or reading is None
+            or previous[0].value != reading.value
+        ):
+            off_since = None
+        old_deadline = self.green_led_expires_at
+        self._stopped_led_since = None
         self._green_led_reference_expiry = None
         self._comfort_green_led_context = None
         self._comfort_green_led_pulse_expiry = None
@@ -785,6 +814,10 @@ class BdeDisplay:
         self._green_led_basis = None
         if not self._led_status_current:
             self._led_on_continuity = False
+            if old_off is not None and old_deadline is not None and reading is not None:
+                self._hold_stopped_led_on_mode_change(
+                    key, previous, old_reference, old_deadline, now
+                )
             return
         mode = self._sources.get("operating_mode")
         status = self._sources.get("raw_0208")
@@ -816,10 +849,7 @@ class BdeDisplay:
             complete_context = (*context, valves[0].value)
             if positive_rpm and complete_context in CONTEXT_GREEN_LED_CONTEXTS:
                 state = True
-            elif (
-                rpm[0].value == 0
-                and complete_context == COMFORT_STOPPED_GREEN_LED_CONTEXT
-            ):
+            elif rpm[0].value == 0 and complete_context in STOPPED_GREEN_LED_CONTEXTS:
                 state = False
             if state is not None:
                 latest = max(latest, rpm[1], valves[1])
@@ -846,6 +876,69 @@ class BdeDisplay:
             self._continue_comfort_green_led(
                 old_context, old_reference, old_pulse_expiry, now
             )
+
+            if reading is not None and valves is not None and rpm is not None:
+                limit = STOPPED_LED_SOURCE_LIMITS.get((*context, valves[0].value))
+                if limit and type(rpm[0].value) in (int, float) and rpm[0].value == 0:
+                    self._continue_stopped_led(off_since, old_off, limit)
+
+    def _continue_stopped_led(
+        self,
+        since: float | None,
+        old_off: tuple[bool, float, float] | None,
+        limit: float,
+    ) -> None:
+        """Extend only an unchanged Comfort reference seen for two full cycles."""
+        if self._green_led is not None:
+            _, latest, deadline = self._green_led
+            self._stopped_led_since = latest if since is None else since
+            oldest = min(stamp for _, stamp in self._sources.values())
+            if since is not None and oldest > since:
+                self._green_led_reference_expiry = deadline
+                self._green_led = False, latest, oldest + limit
+        elif since is not None and old_off is not None:
+            # Partial refreshes must never slide the last complete deadline.
+            self._stopped_led_since = since
+            self._green_led = old_off
+            self._green_led_basis = "inferred_continuity"
+
+    def _hold_stopped_led_on_mode_change(
+        self,
+        key: str,
+        previous: tuple[Reading, float] | None,
+        old_reference: bool,
+        deadline: float,
+        now: float,
+    ) -> None:
+        """Bridge just the staggered receipts of the observed level-3 handoff."""
+        if len(self._sources) != len(SOURCE_KEYS):
+            return
+        mode = self._sources["operating_mode"][0].value
+        valves = self._sources["raw_006c"][0].value
+        rpm = self._sources["compressor_rpm"][0].value
+        if (
+            self._sources["raw_0208"][0].value != "1a100080"
+            or type(rpm) not in (int, float)
+            or rpm != 0
+            or valves not in ("25000000", "65000000")
+        ):
+            return
+        if (
+            key == "operating_mode"
+            and previous is not None
+            and previous[0].value != mode
+        ):
+            if (
+                not old_reference
+                or {previous[0].value, mode} != {"comfort", "eco_winter"}
+                or valves != "25000000"
+            ):
+                return
+            deadline = min(deadline, now + MAX_STOPPED_LED_MODE_HANDOFF)
+        elif old_reference:
+            return
+        self._green_led = False, now, deadline
+        self._green_led_basis = "inferred_continuity"
 
     def _continue_comfort_green_led(
         self,
@@ -1037,6 +1130,7 @@ class BdeDisplay:
             self._green_led_reference_expiry = None
             self._green_led_basis = "inferred_continuity"
         if led_expired:
+            self._stopped_led_since = None
             self._green_led = None
             self._green_led_basis = None
             self._comfort_green_led_context = None

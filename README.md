@@ -28,7 +28,7 @@ Zimmermann. [Luftstromschema in der PROXON-Bedienungsanleitung (PDF, Seite 2)](h
 
 ## Voraussetzungen
 
-- **Home Assistant ab 2026.12.0** für 0.17.x und die Vorabversion von 0.18.0.
+- **Home Assistant ab 2026.12.0** für 0.17.x und die Vorabversion von 0.18.1.
 - **HESP-Referenz: PROXON P2** mit LT-ZIM V1.6, PTC 4× V1.2 und BDE Comfort.
   Für die **FWT 2-L** ist ein begrenzter lesender Umfang durch
   Community-Vergleiche belegt. Vergleiche deine Ausstattung mit der
@@ -104,7 +104,7 @@ verstellt weder Uhrzeit noch Datum.
 ## Installation und Updates
 
 Für die experimentelle P2-Bedienung in HACS gezielt die als
-**Pre-release** gekennzeichnete Vorabversion von 0.18.0 aus den
+**Pre-release** gekennzeichnete Vorabversion von 0.18.1 aus den
 [GitHub-Releases](https://github.com/DNier/proxon-hesp-homeassistant/releases)
 wählen. Die folgende Standardinstallation nutzt die stabile Version.
 
