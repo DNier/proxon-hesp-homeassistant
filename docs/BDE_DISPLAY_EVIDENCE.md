@@ -360,10 +360,45 @@ dark in Comfort. The passive capture covers the entire minute on the main
 page and shows an unchanged status word `1a100080`, valve word `25000000`
 and reported compressor speed of exactly 0 rpm. The display shows fan level 3.
 
-The LED reference requires Comfort, both complete words and a fresh
-zero-speed reading. A status receipt after a mode change is required.
-All four sources expire individually after eight seconds. Other standstill
-contexts need their own optical evidence.
+### Additional stopped P2 references
+
+The owner observed a continuously dark upper LED on 26 December 2026.
+Retained P2 receive windows independently establish the accompanying mode,
+status, valve word and zero compressor speed. They cover parts of the
+observation interval. The LED itself is an optical observation.
+
+| Mode | 0208 payload | Observed 006C payloads at 0 rpm |
+| --- | --- | --- |
+| Comfort | `1a100080` | `25000000`, `65000000`, `45000000` |
+| Comfort | `22100080` | `25000000` |
+| Eco Winter | `1a100080` | `25000000`, `65000000`, `45000000` |
+| Eco Winter | `12100080` | `25000000` |
+
+Each reference requires all four sources within eight seconds and a status
+received in the current mode. The table includes intensive ventilation and
+two fixed Eco levels. Changes in fan feedback can lag other signals by a
+cycle. Only the LED uses this table. Zero rpm alone cannot establish Off.
+
+Two narrowly bounded cases report `inferred_continuity` with `assumed_state`.
+
+* In Comfort with `25000000` and zero speed, each of the four sources must
+  have refreshed unchanged since the initial complete observation. For
+  `1a100080` the maximum age is then 13 seconds, covering unchanged word
+  intervals up to 12.366 seconds observed in December. For `22100080`
+  the limit is nine seconds, covering an 8.326-second interval during
+  intensive ventilation. Both limits include the first eight seconds
+  and run from the oldest source of the last complete fresh reference.
+  Partial updates during the extension cannot postpone the deadline.
+* Three round trips between Comfort and Eco Winter began each switch with
+  `1a100080 / 25000000` and zero speed. Until the next status, only a
+  direct Off reference from that exact pair may continue, for at most
+  three seconds and never beyond the original eight-second deadline.
+  Only `25000000` and the first valve transition to `65000000` qualify
+  while waiting. A second mode switch cannot restart this interval.
+
+A conflicting or rejected receipt ends the hold. Disconnect, reset and
+profile changes discard the observation. No continuation is initialized
+from missing data. Recorder history is left intact.
 
 ## Upper green LED and empty operating field in Comfort
 

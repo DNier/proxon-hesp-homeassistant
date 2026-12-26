@@ -36,13 +36,13 @@ control panel connected.
 
 ## Install
 
-For experimental P2 controls, explicitly select the 0.18.0 build marked
+For experimental P2 controls, explicitly select the 0.18.1 build marked
 **Pre-release** in [GitHub Releases](https://github.com/DNier/proxon-hesp-homeassistant/releases)
 when installing through HACS. The standard installation below uses the stable version.
 
 [Home Assistant Marketplace guide](https://www.home-assistant.io/integrations/marketplace/)
 
-Versions 0.17.x and the 0.18.0 pre-release require **Home Assistant 2026.12.0
+Versions 0.17.x and the 0.18.1 pre-release require **Home Assistant 2026.12.0
 or later**. The HESP reference
 installation is a **PROXON P2** with LT-ZIM V1.6, PTC 4× V1.2 and BDE Comfort.
 The community-tested **FWT 2-L** has verified read-only coverage for a subset of values. Compare your
