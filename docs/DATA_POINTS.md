@@ -2,7 +2,9 @@
 
 Developer documentation · English. [Deutsche Nutzerdokumentation](../README.md#dokumentation).
 
-This table describes the integration's data-point mappings.
+This table describes received data. The [four experimental P2 controls](CONTROL_EVIDENCE.md#experimental-p2-panel-controls)
+address the panel separately. Their [operating limits](BDE_CONTROLS_UI.md#when-each-entity-is-available)
+are narrower than the decoder's receive ranges.
 See [entity migration](#readable-telemetry-and-entity-migration-0150) for
 legacy sensor replacements.
 The following counts describe earlier releases at the time of their additions,
@@ -38,10 +40,10 @@ little-endian order unless stated otherwise.
 | Compressor running | Derived from validated compressor speed | Boolean | On above 0 rpm, off at 0; same freshness as speed. Does not identify heating, cooling, defrost or PTC activity |
 | Bypass switching state | 0160 / C / 1 | Boolean, 00 or 01 | Reported switching state; not measured flap position |
 | Intensive ventilation active | 01F8 / P / 4 | Bit 6 of uint32 | Activation, automatic end and manual-level-4 counterexample checked; other bits ignored |
-| BDE intensive ventilation readback | 019A / `124000` / 1 | Boolean, 00 or 01 | [Reference P2 in Comfort](BDE_READBACKS.md#p2-intensive-ventilation-readback). Diagnostic snapshot only. No polling, control or fallback for 01F8 |
+| BDE intensive ventilation readback | 019A / `124000` / 1 | Boolean, 00 or 01 | [Reference P2 in Comfort](BDE_READBACKS.md#p2-intensive-ventilation-readback). The diagnostic snapshot triggers no query and never substitutes for 01F8. An explicit boost change checks its own direct reply |
 | BDE last reported controller level | 0192 / `124000` / 2 | uint16, 2–4 observed | [P2 diagnostic snapshot](BDE_READBACKS.md#p2-fan-level-readbacks). Matched the last 0208 level even after fan commands changed |
 | BDE requested level | 019D / `124000` / 2 | uint16, 2–4 observed | P2 diagnostic snapshot. Matched 00E1 during boost transitions |
-| BDE stored Eco level | 0196 / `124000` / 2 | uint16, 2 and 3 observed | P2 diagnostic snapshot. Followed Eco Winter selection and stayed at 3 during Comfort boost. Auto encoding unknown |
+| BDE stored Eco level | 0196 / `124000` / 2 | uint16, 2 and 3 observed | Followed Eco Winter selection and stayed at 3 during Comfort boost. Mode and Eco changes check a separate direct reply. Auto encoding unknown |
 | Controller fan level | 0208 / C / 4 | Allowlisted uint32 words | Exact status words and P2-only fresh contexts; disabled by default |
 | Current supply/extract fan control | 00D7 / C / 8 plus fresh same-direction 00D2/00D3 stages | Matched configured stage / % | Raw control divided by 100 must match a fresh stage; each channel independent; no voltage, airflow or fan-level inference; disabled by default |
 | Configured fan stages | 00D2, 00D3 / C / 16 each | Four float32 / % each | Supply/extract stage 1–4; community app corroboration, finite 0–100; disabled by default |
@@ -616,8 +618,11 @@ header/data-point/length identities already observed on the PTC-to-controller
 connection. Opening measurement and switching-state pages exposed no additional
 identities in that recording. This does not establish electrical equivalence,
 a universal BDE baud rate or compatibility with other board revisions.
-A one-shot fan-level message at this tap had no observable effect. At the
-original PTC-to-controller tap, a one-shot calendar correction was confirmed by
+An earlier one-shot fan-level message at this tap had no observable effect.
+The [later P2 trials](CONTROL_EVIDENCE.md#experimental-p2-panel-controls)
+used a separate panel setting (`0196`) for the fixed Eco level.
+
+At the original PTC-to-controller tap, a one-shot calendar correction was confirmed by
 the controller responses and the BDE display. The optional [device-time
 feature](CLOCK_SYNC.md) uses this confirmed calendar path. Support for a general
 control interface or persistence after power loss has not been established.

@@ -17,6 +17,7 @@ from homeassistant.helpers import selector
 
 from .capture import DURATION, MAX_DURATION, MIN_DURATION, validate_duration
 from .const import (
+    BDE_CONTROL_OPTIONS,
     CONF_CAPTURE_DURATION,
     CONF_EVENT_CAPTURE,
     CONF_OUTDOOR_TEMPERATURE_SENSOR,
@@ -33,6 +34,12 @@ from .const import (
 from .hesp.transport import NoSupportedData, probe
 from .room_flow import RoomSubentryFlow
 from .t300_options import T300OptionsFlow, t300_acquiring
+
+_CONFIGURE_BDE = "configure_bde_controls"
+
+
+def _without_bde_controls(options):
+    return {k: v for k, v in options.items() if k not in BDE_CONTROL_OPTIONS.values()}
 
 
 class ProxonConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -152,8 +159,11 @@ class ProxonConfigFlow(ConfigFlow, domain=DOMAIN):
                     if entry:
                         # The listener can start a reload while saving the entry.
                         state = entry.state
+                        options = entry.options
+                        if profile == PROFILE and not same_endpoint:
+                            options = _without_bde_controls(options)
                         result = self.async_update_and_abort(
-                            entry, data_updates=data, title=title
+                            entry, data_updates=data, title=title, options=options
                         )
                         if state not in (
                             ConfigEntryState.LOADED,
@@ -177,11 +187,16 @@ class ProxonConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class ProxonOptionsFlow(OptionsFlow):
-    """Configure recording and display options on the existing connection."""
+    """Configure recording, display and P2 controls on the existing connection."""
 
     async def async_step_init(self, user_input=None) -> ConfigFlowResult:
         from .outdoor_monitor import resolve_reference, valid_reference
 
+        if not hasattr(self, "_original"):
+            self._original = dict(self.config_entry.options)
+            self._endpoint = dict(self.config_entry.data)
+        elif self._changed():
+            return self.async_abort(reason="options_changed")
         errors = {}
         reference = CONF_OUTDOOR_TEMPERATURE_SENSOR
         registry = er.async_get(self.hass)
@@ -201,24 +216,29 @@ class ProxonOptionsFlow(OptionsFlow):
                 if source:
                     registered = registry.async_get(source)
                     options[reference] = registered.id if registered else source
-                else:
+                elif (
+                    reference in user_input
+                    or user_input.get(_CONFIGURE_BDE) is not True
+                ):
                     options.pop(reference, None)
-                return self.async_create_entry(
-                    data={
-                        **options,
-                        CONF_CAPTURE_DURATION: duration,
-                        CONF_EVENT_CAPTURE: user_input.get(
-                            CONF_EVENT_CAPTURE,
-                            self.config_entry.options.get(CONF_EVENT_CAPTURE, False),
-                        ),
-                        CONF_P2_REFERENCE_DISPLAY: user_input.get(
-                            CONF_P2_REFERENCE_DISPLAY,
-                            self.config_entry.options.get(
-                                CONF_P2_REFERENCE_DISPLAY, False
-                            ),
-                        ),
-                    }
+                options[CONF_CAPTURE_DURATION] = duration
+                for field in (CONF_EVENT_CAPTURE, CONF_P2_REFERENCE_DISPLAY):
+                    options[field] = user_input.get(field, options.get(field, False))
+                selected = (
+                    self._endpoint.get(CONF_PROFILE) == PROFILE
+                    and options[CONF_P2_REFERENCE_DISPLAY] is True
                 )
+                if (
+                    not selected
+                    or self._original.get(CONF_P2_REFERENCE_DISPLAY) is not True
+                ):
+                    options = _without_bde_controls(options)
+                if user_input.get(_CONFIGURE_BDE) is not True:
+                    return self.async_create_entry(data=options)
+                if selected:
+                    self._pending_options = options
+                    return await self.async_step_bde_controls()
+                errors[CONF_P2_REFERENCE_DISPLAY] = "bde_reference_required"
         return self.async_show_form(
             step_id="init",
             data_schema=self.add_suggested_values_to_schema(
@@ -242,6 +262,7 @@ class ProxonOptionsFlow(OptionsFlow):
                                 CONF_P2_REFERENCE_DISPLAY, False
                             ),
                         ): bool,
+                        vol.Optional(_CONFIGURE_BDE): bool,
                         vol.Optional(reference): selector.EntitySelector(
                             selector.EntitySelectorConfig(
                                 filter=selector.EntityFilterSelectorConfig(
@@ -262,4 +283,32 @@ class ProxonOptionsFlow(OptionsFlow):
                 {reference: previous} if previous else {},
             ),
             errors=errors,
+        )
+
+    def _changed(self):
+        return (
+            self.config_entry.options != self._original
+            or self.config_entry.data != self._endpoint
+        )
+
+    async def async_step_bde_controls(self, user_input=None) -> ConfigFlowResult:
+        """Grant each capability explicitly without changing the active connection."""
+        if self._changed():
+            return self.async_abort(reason="options_changed")
+        options = self._pending_options
+        fields = BDE_CONTROL_OPTIONS.values()
+        if user_input is not None:
+            options = _without_bde_controls(options)
+            for field in fields:
+                if user_input.get(field) is True:
+                    options[field] = True
+            return self.async_create_entry(data=options)
+        return self.async_show_form(
+            step_id="bde_controls",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(key, default=options.get(key) is True): bool
+                    for key in fields
+                }
+            ),
         )

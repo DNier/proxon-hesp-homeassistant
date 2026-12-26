@@ -36,9 +36,14 @@ control panel connected.
 
 ## Install
 
+For experimental P2 controls, explicitly select the 0.18.0 build marked
+**Pre-release** in [GitHub Releases](https://github.com/DNier/proxon-hesp-homeassistant/releases)
+when installing through HACS. The standard installation below uses the stable version.
+
 [Home Assistant Marketplace guide](https://www.home-assistant.io/integrations/marketplace/)
 
-Version 0.17.0 requires **Home Assistant 2026.12.0 or later**. The HESP reference
+Versions 0.17.x and the 0.18.0 pre-release require **Home Assistant 2026.12.0
+or later**. The HESP reference
 installation is a **PROXON P2** with LT-ZIM V1.6, PTC 4× V1.2 and BDE Comfort.
 The community-tested **FWT 2-L** has verified read-only coverage for a subset of values. Compare your
 boards, panel and bus segment with the [compatibility guide](docs/COMPATIBILITY.md).
@@ -77,6 +82,13 @@ For the HESP profile:
 - With **P2 reference BDE display** enabled, diagnostics show recent
   [panel replies](docs/BDE_READBACKS.md) for the reported level, requested
   level, stored Eco level and intensive ventilation. No polling is added.
+- [Experimental P2 controls](docs/BDE_CONTROLS_UI.md) have four independent
+  permissions. Switch between **Comfort and Eco winter**, select **fixed
+  level 2 or 3** in Eco winter, or use Comfort to adjust the central **target
+  to 20.5 or 21.0 °C** and switch **intensive ventilation** with a preset
+  duration of 30 minutes. All four are off by default and require a stopped
+  compressor. Granting access starts no queries. The Home Assistant control
+  path has been tested offline only.
 - Optionally compare T3 with an independent outdoor temperature sensor selected
   in the HESP options. Enable **Fresh air deviation** on the device. Only
   fresh readings with a running supply fan count towards the comparison.

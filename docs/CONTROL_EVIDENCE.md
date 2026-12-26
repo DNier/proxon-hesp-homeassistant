@@ -5,21 +5,48 @@
 Developer documentation · English. [Deutsche Nutzerdokumentation](../README.md#dokumentation).
 
 This reference describes received SET traffic and evidence for write adoption.
-The integration limits its write feature to [device time alignment](CLOCK_SYNC.md).
+The [optional P2 controls](BDE_CONTROLS_UI.md) use the panel route and their
+own confirmation rules. [Device time alignment](CLOCK_SYNC.md) and T300
+options remain separate.
 Captured SET traffic alone cannot establish ownership of a setting.
+
+## Experimental P2 panel controls
+
+The 0.18.0 pre-release separates four optional panel settings from the
+regular traffic below. The reference P2 trials used a separate field
+client with the BDE connected. The Home Assistant path has been exercised
+offline only. Its permissions default to off. Saving them adds no polling.
+
+| Panel setting | Allowed change | Regular report |
+| --- | --- | --- |
+| `0191` | Comfort ↔ Eco winter | `118000/020A` |
+| `0196` | Eco winter fixed level 2 ↔ 3 | `118000/00E1` |
+| `0194` | Comfort room target 20.5 ↔ 21.0 °C | `118000/0227` |
+| `019A` | Comfort intensive ventilation off ↔ on, preset 30 minutes | `118000/01F8` bit 6 and `118000/00E1` |
+
+Each explicit change requires a matching operating state, a qualified
+communication window and a direct panel check. The receiver checks the
+acknowledgement, direct readback and subsequent cyclic values separately.
+The controller level may lag the request during a boost transition.
+The [full conditions](BDE_CONTROLS_UI.md#when-each-entity-is-available) and
+[confirmation rules](BDE_CONTROLS_UI.md#command-and-confirmation) apply.
+No fan calibration, schedule, heating permission or cooling permission is
+set. The diagnostic points `0192` and `019D` remain receive-only.
 
 ## Observed messages
 
 Identities include all three header bytes. Counts below refer to 30 deduplicated
-historical capture windows, not independent devices. They exclude the later
-controlled calendar and fan-level experiments.
+historical capture windows. They exclude later calendar, fan-level and direct
+panel experiments. The table describes observed traffic and earlier
+tests on these routes. The experimental controls above address the BDE
+separately.
 
 | Identity / DP / payload bytes | Observed interpretation | Evidence | External control status |
 | --- | --- | --- | --- |
 | 118000 / 032E / 4 | Packed local calendar | BDE edits, controller readback and a successful external correction | Confirmed on one installation: BDE display and 65 seconds of continued telemetry; calendar resets after full power interruption on the reference generation |
 | 118000 / 00E1 / 2 | Requested fan level | 954 SETs; levels 1–4 | At the original tap in Auto, a one-shot level-2 request briefly changed the controller status and fan rpm before level 1 returned; no persistent control. Earlier BDE-tap attempt had no observable effect |
 | 118000 / 0227 / 4 | Target room temperature, float32 | 942 SETs; observed values 18, 21, 21.5, 24, 26 and 30 °C | Earlier 22→22.5 °C test received an ACK, then 22 °C again after about 1.3 s; BDE remained at 22 °C |
-| 118000 / 020A / 2 | Operating mode | 939 SETs; Eco Summer, Comfort and Stove values observed | Persistent external control remains unverified |
+| 118000 / 020A / 2 | Operating mode | 939 SETs; Eco Summer, Comfort and Stove values observed | Persistent control via this cyclic message remains unverified |
 | 118000 / 01F8 / 4 | Composite panel flags | 944 SETs; bit 6 is associated with intensive ventilation | Whole-word writing is not justified; other observed bits remain independent/unresolved |
 | 118000 / 0226 / 4 | Measured room temperature | 940 SETs; telemetry from the panel | Not a user setting; do not inject simulated measurements |
 | 118000 / 0229 / 4 | Unclassified float-shaped value | 942 SETs, constant payload in the reviewed corpus | Excluded: meaning unresolved |
@@ -53,8 +80,9 @@ The author reports confused responses when both masters transmitted and mutes
 the daemon before reconnecting the BDE. This limits the earlier
 [repeated-write report](https://github.com/markusmauch/proxon-hesp/blob/0c5151342299084db0f57836f5bbd140822e7e33/docs/dp-referenz.md#L105):
 it does not demonstrate coordinated access or persistent setting adoption with
-the BDE connected. A reverse path to the BDE was not investigated. Neither
-repeated competing writes nor replacement of the BDE is implemented here.
+the BDE connected. That report did not investigate a reverse path to the BDE.
+The integration leaves the panel connected and never competes by repeating
+a setting periodically.
 
 The published [163-entry controller catalog](https://gist.github.com/markusmauch/74b21f6afc79f6bcaea27adcd51bdf61)
 uses interpreted access labels such as `W-User` and `W-Inst`. These labels alone
@@ -100,7 +128,7 @@ remains open. Compare the evidence in [data points](DATA_POINTS.md#passive-bde-c
 Classify observed effects separately as ACK only, temporary response, sustained
 controller adoption or adoption confirmed at the display. Reliable control
 requires adoption and recovery evidence across the supported scope. The
-published integration exposes the confirmed calendar path only.
+original calendar evidence covers device time alignment only.
 
 ## Passive disconnection experiment and manufacturer scope
 
@@ -166,8 +194,8 @@ The author also reports unassignable replies and implausible measurements
 when both masters were active, and will not publish a writing master. These
 sources describe one installation's observations. Coordinated writes with
 an attached BDE, startup, complete panel-function replacement and recovery
-across the integration's supported hardware remain unverified. No additional
-sender or runtime control is introduced.
+across the integration's supported hardware remain unverified. The P2 panel
+controls rely on separate observations with the BDE connected.
 
 <a name="offline-review-of-recorded-operating-sequences-3-october-2026"></a>
 
@@ -219,7 +247,7 @@ They also do not support a pure mode encoding of `0191`.
 `0229` and `022A` remain constant in this log and supply no new secondary-zone
 measurement reference. `0232` is absent, including QUERYs. Its separate November
 readback `01` does not resolve its meaning or justify heat-demand telemetry.
-No additional runtime mapping or control is introduced.
+This recording provides no further basis for a control mapping.
 
 ## Mode-dependent fan selection: reference UI clarification
 

@@ -12,6 +12,12 @@ Sie ändert weder direkt die Betriebsart noch sendet sie einen Luftstufenbefehl.
 Die korrigierte Uhrzeit kann jedoch dazu führen, dass das bestehende Zeitprogramm
 eine andere Luftstufe auswählt.
 
+Der Zeitabgleich hat eine eigene Freigabe und ist unabhängig von der
+[experimentellen P2-Bedienung](GETTING_STARTED.md#bedienteil-der-p2).
+Ein laufender Zeitabgleich sperrt eine gleichzeitige Bedienung über die
+vier P2-Entitäten. Während einer solchen Bedienung ist der Zeitabgleich
+ebenfalls gesperrt.
+
 ## Datum und Uhrzeit anzeigen
 
 Auf der Geräteseite lassen sich die Diagnoseentitäten **Gerätedatum** und

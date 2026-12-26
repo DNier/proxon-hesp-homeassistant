@@ -1,0 +1,269 @@
+"""HA receiver lifetime and panel operations, on a memory writer only."""
+
+import asyncio
+import hashlib
+import struct
+import time
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.exceptions import HomeAssistantError
+
+from custom_components.proxon_hesp import bde_session, const
+from custom_components.proxon_hesp.coordinator import ProxonRuntime
+from custom_components.proxon_hesp.hesp import bde_window
+from custom_components.proxon_hesp.hesp.checksum import checksum
+from custom_components.proxon_hesp.hesp.decoder import Reading
+
+
+def wire(data):
+    body = bytes.fromhex(data)
+    return body + checksum(body).to_bytes(2, "little")
+
+
+@pytest.fixture
+def panel(monkeypatch):
+    runtime = ProxonRuntime(None, "panel.test", 4196, p2_reference_display=True)
+    entry = SimpleNamespace(
+        state=ConfigEntryState.LOADED,
+        runtime_data=runtime,
+        data={
+            "host": runtime.host,
+            "port": runtime.port,
+            const.CONF_PROFILE: const.PROFILE,
+        },
+        options={
+            const.CONF_P2_REFERENCE_DISPLAY: True,
+            const.BDE_CONTROL_OPTIONS["target"]: True,
+        },
+    )
+    runtime._bde_session.entry = entry
+    runtime.configure_bde_controls(frozenset({"target"}))
+    runtime.connected = True
+    writer = Mock()
+    writer.is_closing.return_value = False
+    writer.transport.get_write_buffer_size.return_value = 0
+    sock = object()
+    writer.get_extra_info.return_value = sock
+    monkeypatch.setattr(bde_session, "select", Mock(return_value=([], [sock], [])))
+    runtime._set_writer(writer)
+    for k, v in {
+        "operating_mode": "comfort",
+        "intensive_ventilation": False,
+        "fan_level": 3,
+        "compressor_rpm": 0.0,
+        "raw_006c": "25000000",
+        "room_temperature": 21.3,
+        "target_temperature": 21.0,
+    }.items():
+        runtime.values[k] = (Reading(k, v), time.monotonic())
+
+    # A complete synthetic P2-shaped cycle. Use a distinct fingerprint but
+    # run the real parser, timing, direct reply, confirmation and runtime code.
+    cycle = [wire(f"224000{i:02x}3000000200") for i in range(98)]
+    for i, body in {
+        0: "224000d90200000800000000",
+        1: "108000df020000041c00",
+        34: "2240001c0500000800000000",
+        53: "11800027020000080000a841",
+        59: "1180000a020000040300",
+        66: "22400008020000081a100080",
+        67: "118000f80100000800000000",
+        69: "118000e1000000040300",
+        76: "224000d700000010" + struct.pack("<ff", 5200, 5200).hex(),
+        97: "108000d9020000040100",
+    }.items():
+        cycle[i] = wire(body)
+    ident = b"".join(f[:-2] if f[0] == 16 else f[:8] for f in cycle)
+    monkeypatch.setattr(bde_window, "_SIGNATURE", hashlib.sha256(ident).hexdigest())
+    clock = SimpleNamespace(now=100.0)
+    monkeypatch.setattr(
+        bde_session, "time", SimpleNamespace(monotonic=lambda: clock.now)
+    )
+
+    def feed(at, data):
+        clock.now = at
+        runtime._capture_data(data)
+
+    def simulate(end=8, *, before=None, after=None, missing=False):
+        for i in range(end * 98 + 2):
+            turn, index = divmod(i, 98)
+            at = 100 + (i // 2 * 100 + i % 2 * 80) / 1000
+            if (turn, index) == (5, 0) and before:
+                before()
+            if (turn, index) == (6, 0) and after:
+                after()
+            if turn == 5:
+                cycle[53] = wire("11800027020000080000a441")
+            feed(at, cycle[index])
+            if (
+                index == 0
+                and turn in (4, 5, 6)
+                and runtime._bde_session.pending
+                and not runtime._bde_session.pending.done()
+            ):
+                direct = {
+                    4: "12400094010000080000a841",
+                    5: "13c0009401000000",
+                    6: "12400094010000080000a441",
+                }
+                if not (missing and turn == 6):
+                    feed(at + 0.021, wire(direct[turn]))
+
+    return runtime, writer, entry, simulate
+
+
+async def begin(rt):
+    task = asyncio.create_task(rt.async_bde_control("target", 20.5))
+    await asyncio.sleep(0)
+    return task
+
+
+async def test_real_runtime_confirms_only_after_readback(panel):
+    rt, writer, _, simulate = panel
+    task = await begin(rt)
+    simulate()
+    await task
+    sent = [args.args[0].hex() for args in writer.write.call_args_list]
+    assert sent == [
+        "10400094010000040100cf60",
+        "31400094010000080000a441522f",
+        "10400094010000040100cf60",
+    ]
+    assert rt.application_bytes_sent == 38
+    assert rt._bde_session.diagnostics()["settings_confirmed"] == 1
+    assert rt._bde_session.pending is None
+    assert rt.get("target_temperature").value == 21.0  # No optimistic update.
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "closed",
+        "revoked",
+        "endpoint",
+        "profile",
+        "queue",
+        "options",
+        "cancel",
+        "unload",
+        "clock",
+    ],
+)
+async def test_inflight_revocation_before_setting(panel, reason):
+    rt, writer, entry, simulate = panel
+    task = await begin(rt)
+
+    def change():
+        if reason == "closed":
+            rt._set_writer(None)
+        if reason == "revoked":
+            rt.configure_bde_controls(frozenset())
+        if reason == "endpoint":
+            entry.data["host"] = "changed.test"
+        if reason == "profile":
+            rt.configure_p2_reference_display(False)
+        if reason == "queue":
+            writer.transport.get_write_buffer_size.return_value = 10
+        if reason == "options":
+            entry.options[const.BDE_CONTROL_OPTIONS["target"]] = False
+        if reason == "cancel":
+            task.cancel()
+        if reason == "unload":
+            entry.state = ConfigEntryState.UNLOAD_IN_PROGRESS
+        if reason == "clock":
+            rt._clock_pending = asyncio.get_running_loop().create_future()
+
+    simulate(before=change)
+    with pytest.raises(
+        asyncio.CancelledError if reason == "cancel" else HomeAssistantError
+    ):
+        await task
+    assert writer.write.call_count == 1 and writer.write.call_args.args[0][0] == 16
+    assert rt._bde_session.status == "aborted"
+    assert rt._bde_session.pending is None
+
+
+@pytest.mark.parametrize("reason", ["missing", "disconnect", "io"])
+async def test_uncertain_result_never_retries(panel, reason):
+    rt, writer, _, simulate = panel
+    task = await begin(rt)
+    if reason == "io":
+        writer.write.side_effect = [None, ConnectionError()]
+    simulate(
+        after=(lambda: rt._set_writer(None)) if reason == "disconnect" else None,
+        missing=reason == "missing",
+    )
+    with pytest.raises(HomeAssistantError) as error:
+        await task
+    assert error.value.translation_key == "bde_control_unconfirmed"
+    assert sum(c.args[0][0] == 0x31 for c in writer.write.call_args_list) == 1
+    assert rt._bde_session.status == "unconfirmed"
+    assert rt._bde_session.confirmed == 0
+
+
+async def test_no_background_actions_clock_races_or_duplicate_commands(panel):
+    rt, writer, _, simulate = panel
+    simulate()
+    await rt.async_bde_control("target", 21.0)
+    for key, value in (("mode", "eco_winter"), ("target", 22.0), ("019D", 3)):
+        with pytest.raises(HomeAssistantError):
+            await rt.async_bde_control(key, value)
+    task = await begin(rt)
+    with pytest.raises(HomeAssistantError) as error:
+        await rt.async_bde_control("target", 21.0)
+    assert error.value.translation_key == "bde_control_busy"
+    with pytest.raises(HomeAssistantError):
+        await rt.sync_clock()
+    with pytest.raises(HomeAssistantError):
+        await rt.async_bde_control("target", 20.5)
+    await rt.stop()
+    with pytest.raises(HomeAssistantError):
+        await task
+    writer.write.assert_not_called()
+
+
+async def test_silence_expires_and_cleans_up(panel, monkeypatch):
+    rt, writer, _, _ = panel
+    monkeypatch.setattr(bde_session, "TIMEOUT", 0)
+    with pytest.raises(HomeAssistantError):
+        await rt.async_bde_control("target", 20.5)
+    assert rt._bde_session.pending is None
+    writer.write.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "reason", ["unread", "socket", "deferred", "room", "valve", "stale"]
+)
+async def test_no_delayed_or_out_of_context_settings(panel, reason):
+    rt, writer, _, simulate = panel
+    task = await begin(rt)
+
+    def change():
+        if reason == "unread":
+            bde_session.select.return_value = ([1], [1], [])
+        if reason == "socket":
+            writer.get_extra_info.return_value = None
+        if reason == "deferred":
+            writer.transport.get_write_buffer_size.side_effect = [0, 5]
+        if reason == "room":
+            rt.values["room_temperature"] = (
+                Reading("room_temperature", 19.0),
+                time.monotonic(),
+            )
+        if reason == "valve":
+            rt.values["raw_006c"] = (Reading("raw_006c", "a7000000"), time.monotonic())
+        if reason == "stale":
+            rt.values.pop("raw_006c")
+
+    simulate(before=change)
+    with pytest.raises(HomeAssistantError):
+        await task
+    if reason == "deferred":
+        writer.transport.abort.assert_called_once()
+        assert rt._bde_session.status == "unconfirmed"
+    else:
+        assert writer.write.call_count == 1 and writer.write.call_args.args[0][0] == 16
+        assert rt._bde_session.status == "aborted"

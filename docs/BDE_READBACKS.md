@@ -1,8 +1,11 @@
 # P2 panel readbacks
 
 The P2 decoder observes direct responses to a BDE Comfort panel query.
-These are occasional replies. The integration does not request these
-values. A received reply cannot establish which device sent the query.
+These are occasional replies. Passive diagnostics never initiate queries.
+A separately authorized [panel action](BDE_CONTROLS_UI.md) can read `0196`
+for a mode or Eco level change, or `019A` for intensive ventilation. It
+never queries or writes `0192` or `019D`. The diagnostic snapshot alone
+cannot establish the sender of a query or confirm a change.
 A matching point number on another route, for example a controller
 temperature or room module value, is a different observation.
 
@@ -33,8 +36,10 @@ In Home Assistant the existing binary sensor continues to follow bit 6 of
 `01F8`. The [diagnostic observation](DIAGNOSTICS.md#intensivlüftung-am-bedienteil)
 uses only an exact one-byte reply. A passive receiver may see the reply
 without seeing its query. It cannot attribute the reply to its own request.
-No polling, switch, timer change or panel SET was added. The reference
-observation covers these stable Comfort states only.
+The optional switch requires a preset duration of 30 minutes and has
+its own confirmation path. A separate test client made the direct queries
+in these field observations. The Home Assistant control path has been
+tested offline only.
 
 ## P2 fan level readbacks
 

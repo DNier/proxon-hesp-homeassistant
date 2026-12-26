@@ -28,7 +28,7 @@ Zimmermann. [Luftstromschema in der PROXON-Bedienungsanleitung (PDF, Seite 2)](h
 
 ## Voraussetzungen
 
-- **Home Assistant ab 2026.12.0** für Version 0.17.x.
+- **Home Assistant ab 2026.12.0** für 0.17.x und die Vorabversion von 0.18.0.
 - **HESP-Referenz: PROXON P2** mit LT-ZIM V1.6, PTC 4× V1.2 und BDE Comfort.
   Für die **FWT 2-L** ist ein begrenzter lesender Umfang durch
   Community-Vergleiche belegt. Vergleiche deine Ausstattung mit der
@@ -55,7 +55,15 @@ Für das HESP-Profil:
   Zustände der Regler-Luftstufe frei.
 - Bei aktivierter P2-Referenzoption zeigt der [Diagnoseexport](docs/DIAGNOSTICS.md#luftstufen-am-bedienteil)
   empfangene BDE-Antworten zu Reglerstufe, Anforderung, gespeicherter
-  Eco-Stufe und Intensivlüftung. Die Integration fragt diese Werte nicht ab.
+  Eco-Stufe und Intensivlüftung. Die Diagnose selbst sendet keine Abfragen.
+- Die experimentelle [P2-Bedienung](docs/GETTING_STARTED.md#bedienteil-der-p2)
+  bietet vier einzeln freizugebende Funktionen. Du kannst zwischen **Komfort
+  und Eco Winter** wählen, in Eco Winter die **feste Stufe 2 oder 3** setzen
+  und in Komfort den **Sollwert 20,5 oder 21,0 °C** wählen oder die
+  **Intensivlüftung** mit voreingestellten 30 Minuten schalten.
+  Alle vier Funktionen sind standardmäßig aus und erfordern einen stehenden
+  Verdichter. Die Freigabe allein startet keine Abfrage. Die Bedienung aus
+  Home Assistant wurde bislang offline geprüft.
 - [Frischluftabweichung](docs/GETTING_STARTED.md#frischluftabweichung)
   vergleicht T3 bei laufendem Zuluftlüfter mit einem wählbaren Außenfühler.
 - Optionale **Rückwärmzahl (Schätzung)** für das P2-Referenzgerät. Der Wert
@@ -94,6 +102,11 @@ verstellt weder Uhrzeit noch Datum.
 [Umfang und Einrichtung](docs/T300.md)
 
 ## Installation und Updates
+
+Für die experimentelle P2-Bedienung in HACS gezielt die als
+**Pre-release** gekennzeichnete Vorabversion von 0.18.0 aus den
+[GitHub-Releases](https://github.com/DNier/proxon-hesp-homeassistant/releases)
+wählen. Die folgende Standardinstallation nutzt die stabile Version.
 
 [Marketplace-Anleitung von Home Assistant](https://www.home-assistant.io/integrations/marketplace/)
 

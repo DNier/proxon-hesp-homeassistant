@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Set up PROXON HESP",
-        "description": "HESP only receives. The explicitly selected T300 profile reads known Modbus registers. Configure the T300 gateway for transparent RTU over TCP, 19200 baud, 8E1 first. Do not run other clients on the same gateway. Use a new entry to change device type.",
+        "description": "HESP setup is receive-only. P2 controls are disabled by default. Changing the HESP gateway address or port clears the P2 control permissions. The explicitly selected T300 profile reads known Modbus registers. Configure the T300 gateway for transparent RTU over TCP, 19200 baud, 8E1 first. Do not run other clients on the same gateway. Use a new entry to change device type.",
         "data": {
           "host": "Host",
           "port": "Port",
@@ -17,7 +17,7 @@
       },
       "reconfigure": {
         "title": "Set up PROXON HESP",
-        "description": "HESP only receives. The explicitly selected T300 profile reads known Modbus registers. Configure the T300 gateway for transparent RTU over TCP, 19200 baud, 8E1 first. Do not run other clients on the same gateway. Use a new entry to change device type.",
+        "description": "HESP setup is receive-only. P2 controls are disabled by default. Changing the HESP gateway address or port clears the P2 control permissions. The explicitly selected T300 profile reads known Modbus registers. Configure the T300 gateway for transparent RTU over TCP, 19200 baud, 8E1 first. Do not run other clients on the same gateway. Use a new entry to change device type.",
         "data": {
           "host": "Host",
           "port": "Port",
@@ -387,6 +387,9 @@
       },
       "t300_pv_priority_configured": {
         "name": "PV priority (D05)"
+      },
+      "bde_control_boost": {
+        "name": "BDE intensive ventilation"
       }
     },
     "binary_sensor": {
@@ -475,11 +478,30 @@
       },
       "t300_display_standby": {
         "name": "Display standby (D03)"
+      },
+      "bde_control_target": {
+        "name": "BDE Comfort target temperature"
       }
     },
     "datetime": {
       "t300_device_datetime": {
         "name": "Device date and time"
+      }
+    },
+    "select": {
+      "bde_control_mode": {
+        "name": "BDE operating mode",
+        "state": {
+          "comfort": "Comfort",
+          "eco_winter": "Eco winter"
+        }
+      },
+      "bde_control_eco_level": {
+        "name": "BDE Eco winter fan level",
+        "state": {
+          "2": "Level 2",
+          "3": "Level 3"
+        }
       }
     }
   },
@@ -492,13 +514,15 @@
           "capture_duration": "Capture duration (seconds)",
           "event_capture_enabled": "Automatic event capture",
           "p2_reference_display": "P2 reference BDE display",
-          "outdoor_temperature_sensor": "Outdoor reference sensor for T3"
+          "outdoor_temperature_sensor": "Outdoor reference sensor for T3",
+          "configure_bde_controls": "Configure BDE controls"
         },
         "data_description": {
           "capture_duration": "30–600 seconds; default: 120.",
           "event_capture_enabled": "Buffers up to 180 seconds before and after a compressor start/stop or a change of experimental status bit 28 (0x0208). Automatically keeps the four latest recordings, replacing older ones. Memory only; restart discards them.",
           "p2_reference_display": "Enable for PROXON P2 with LT-ZIM V1.6 and BDE Comfort. Sets the device model to PROXON P2 (HESP) and enables the upper green LED interpretation, the verified Comfort cooling label and one Eco Winter fan-level context.",
-          "outdoor_temperature_sensor": "Choose an independent outdoor sensor in °C or °F, preferably in shade. Enable the “Fresh air deviation” diagnostic on the device. Clear this field to stop comparing."
+          "outdoor_temperature_sensor": "Choose an independent outdoor sensor in °C or °F, preferably in shade. Enable the “Fresh air deviation” diagnostic on the device. Clear this field to stop comparing.",
+          "configure_bde_controls": "Open the individual P2 permissions in the next step. Leave unchecked to keep them unchanged. Deselecting the P2 display clears all control permissions."
         }
       },
       "t300": {
@@ -578,6 +602,22 @@
         "data": {
           "confirm": "Remove saved D04 and D06 permissions"
         }
+      },
+      "bde_controls": {
+        "title": "P2 · BDE controls (experimental)",
+        "description": "Only for a P2 with LT-ZIM V1.6 and BDE Comfort. Each permission allows actual commands via its entity, including from automations. Saving sends nothing. Clear a checkbox to revoke that permission. Controls require the compressor to be stopped. Except for target adjustments, the target must be 21.0 °C. End intensive ventilation on the BDE if the switch is unavailable.",
+        "data": {
+          "bde_control_mode": "Change operating mode (Comfort ↔ Eco winter)",
+          "bde_control_eco_level": "Change fixed fan level (Eco winter, 2 or 3)",
+          "bde_control_target": "Change central target temperature (Comfort, 20.5 or 21.0 °C)",
+          "bde_control_boost": "Switch intensive ventilation (Comfort, 30 minutes)"
+        },
+        "data_description": {
+          "bde_control_mode": "Requires requested level 3 and intensive ventilation off. Restore level 3 before returning from Eco winter.",
+          "bde_control_eco_level": "Shows the requested Eco winter level. The controller may temporarily use another level.",
+          "bde_control_boost": "The BDE duration must already be 30 minutes. The command leaves the duration unchanged.",
+          "bde_control_target": "Requires a measured room temperature from 20.5 to 22 °C."
+        }
       }
     },
     "error": {
@@ -589,7 +629,8 @@
       "t300_clock_permission_required": "Enable the minute check or select the read-only profile.",
       "invalid_outdoor_temperature_sensor": "Select an independent, enabled temperature sensor in °C or °F.",
       "confirmation_required": "Confirm this choice to continue.",
-      "select_permission": "Select an individual permission."
+      "select_permission": "Select an individual permission.",
+      "bde_reference_required": "Select the P2 reference display to configure controls."
     },
     "abort": {
       "options_changed": "The entry changed. Reopen options to review the latest settings."
@@ -954,6 +995,21 @@
     },
     "t300_invalid_clock_display": {
       "message": "Enter the current T300 display in 24-hour format with a year of 2000 or later. The local time must be unambiguous in {zone}."
+    },
+    "bde_control_unavailable": {
+      "message": "Check the control permission and the current P2 values. This setting is unavailable."
+    },
+    "bde_control_invalid": {
+      "message": "This value is outside the permitted BDE settings."
+    },
+    "bde_control_busy": {
+      "message": "Panel controls are in use or disabled. No additional command was started."
+    },
+    "bde_control_aborted": {
+      "message": "No suitable window or matching panel state. No setting was sent."
+    },
+    "bde_control_unconfirmed": {
+      "message": "The change may have taken effect. Check the BDE before trying another action."
     }
   },
   "selector": {
