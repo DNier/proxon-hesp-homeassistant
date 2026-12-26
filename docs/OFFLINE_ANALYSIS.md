@@ -35,6 +35,12 @@ Inventory retains unknown identities within supported frame shapes. Replay uses
 the production decoder and therefore reports only implemented readings. A frame
 present in inventory but absent from replay is not necessarily corrupt.
 
+Replay also lists [P2 panel observations](BDE_READBACKS.md) under
+`readings`. The counters `bde_boost_replies` and `bde_fan_replies` are
+separate from `accepted`. The first and last values alone cannot establish
+the order of two replies during a transition. Compare the original frames
+between consecutive controller reports.
+
 ### Comparing time windows
 
 Omit the second filename to compare two windows within one recording:

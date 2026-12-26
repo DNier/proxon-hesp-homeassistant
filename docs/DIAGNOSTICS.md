@@ -30,6 +30,54 @@ Werte sind `idle`, `waiting`, `confirmed`, `already_current` und
 `unconfirmed`. `clock_sync_target` enthält die zuletzt angeforderte lokale
 Kalenderzeit. [Gerätezeit abgleichen](CLOCK_SYNC.md)
 
+## Intensivlüftung am Bedienteil
+
+Bei aktivierter Option **BDE-Anzeige für P2-Referenzgerät** zeigt der
+Diagnoseexport unter `bde_boost_readback` die zuletzt empfangene direkte
+Antwort des Bedienteils. `active` steht für Ein oder Aus zum Zeitpunkt der
+Antwort. `age_seconds` gibt das Alter in ganzen Sekunden an. Der Nachweis
+gilt für die [P2 im Komfortbetrieb](BDE_READBACKS.md#p2-intensive-ventilation-readback).
+
+Home Assistant fragt diesen Wert nicht ab. Im normalen Betrieb ist daher
+`null` zu erwarten. Auch nach 30 Sekunden, bei einem unbekannten Antwortwert,
+nach einem Verbindungsabbruch oder beim Wechsel der Geräteauswahl entfällt
+die Beobachtung. `null` bedeutet, dass keine aktuelle Antwort vorliegt.
+Die Entität **Intensivlüftung aktiv** folgt weiter dem regelmäßig gemeldeten
+Bit 6 von `01F8`.
+
+`statistics.bde_boost_replies` zählt gültige Antworten mit der Kennung
+`124000`, Datenpunkt `019A` und genau einem Byte `00` oder `01`. Der Zähler
+läuft unabhängig von der Geräteauswahl. Diese Antworten zählen separat
+von `accepted` und verlängern die Empfangsfrist der übrigen Daten nicht.
+
+## Luftstufen am Bedienteil
+
+Bei aktivierter Option **BDE-Anzeige für P2-Referenzgerät** enthält der
+Diagnoseexport drei getrennte Momentaufnahmen. `level` ist die Stufe zum
+Zeitpunkt der Antwort, `age_seconds` ihr Alter in ganzen Sekunden.
+
+| Feld | Bedeutung auf der geprüften P2 | Belegte Stufen |
+|---|---|---|
+| `bde_controller_fan_level_readback` (`0192`) | Zuletzt vom Regler gemeldete Stufe | 2, 3, 4 |
+| `bde_requested_fan_level_readback` (`019D`) | Angeforderte Stufe einschließlich Intensivlüftung | 2, 3, 4 |
+| `bde_eco_fan_level_readback` (`0196`) | Gespeicherte Feststufe für Eco Winter | 2, 3 |
+
+Beim Einschalten der Intensivlüftung kann `019D` bereits 4 zeigen, während
+`0192` noch 3 meldet. Bei stabiler Intensivlüftung zeigten beide 4 und die
+gespeicherte Eco-Stufe blieb 3. Die drei Antworten können aus verschiedenen
+Zeitpunkten stammen. [Messungen und Grenzen](BDE_READBACKS.md#p2-fan-level-readbacks)
+
+Die Integration fragt das Bedienteil nicht ab. Ohne passende Antwort steht
+im jeweiligen Feld `null`. Dasselbe gilt ab 30 Sekunden, nach einem
+Verbindungsabbruch und bei einem Wechsel der Geräteauswahl. Ein unbekannter
+Stufenwert in einer gültigen Antwort verwirft nur die betroffene Beobachtung.
+`statistics.bde_fan_replies` zählt die gültigen Stufenantworten unabhängig
+von der Geräteauswahl und getrennt von `accepted`.
+
+Die laufenden Luftstufen in Home Assistant nutzen weiter die regelmäßigen
+Meldungen `00E1` und `0208` sowie die bisherigen Prüfungen. Die Momentaufnahmen
+ersetzen keine fehlenden Werte und verlängern keine Empfangsfrist.
+
 ## Manuelle Aufnahme
 
 1. Auf der Geräteseite **Aufnahme starten** wählen.

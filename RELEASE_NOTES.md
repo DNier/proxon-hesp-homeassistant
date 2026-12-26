@@ -3,6 +3,22 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.17.6 – Luftstufen und Intensivlüftung am P2-Bedienteil
+
+Mit **BDE-Anzeige für P2-Referenzgerät** unterscheidet der Diagnoseexport
+jetzt vier direkte Antworten des Bedienteils.
+
+- **Reglerstufe** (0192) zeigt die zuletzt gemeldete Stufe der Steuerung.
+- **Anforderung** (019D) enthält auch die vorübergehende Intensivlüftung.
+- **Eco-Feststufe** (0196) zeigt die gespeicherte Auswahl für Eco Winter.
+- **Intensivlüftung** (019A) gibt den Schaltzustand am Bedienteil wieder.
+
+Die Integration wertet nur empfangene Antworten aus. Ohne frische Antwort
+bleibt das jeweilige Feld leer. Jede Beobachtung verfällt nach 30 Sekunden.
+Die bestehenden Entitäten und die reguläre Datenerfassung bleiben unverändert.
+
+[Hinweise zum Diagnoseexport](https://github.com/DNier/proxon-hesp-homeassistant/blob/v0.17.6/docs/DIAGNOSTICS.md#luftstufen-am-bedienteil)
+
 ## 0.17.5 – Frischluftvergleich, T300-Diagnose und übersichtlichere Profile
 
 - **Frischluftabweichung** vergleicht T3 bei laufendem Zuluftlüfter mit

@@ -53,6 +53,9 @@ Für das HESP-Profil:
   P2-Referenzgerät** gibt für die geprüfte P2-Anlage die Auswertung der oberen
   grünen LED, weitere Heizkonstellationen, einen Kühlzustand und weitere
   Zustände der Regler-Luftstufe frei.
+- Bei aktivierter P2-Referenzoption zeigt der [Diagnoseexport](docs/DIAGNOSTICS.md#luftstufen-am-bedienteil)
+  empfangene BDE-Antworten zu Reglerstufe, Anforderung, gespeicherter
+  Eco-Stufe und Intensivlüftung. Die Integration fragt diese Werte nicht ab.
 - [Frischluftabweichung](docs/GETTING_STARTED.md#frischluftabweichung)
   vergleicht T3 bei laufendem Zuluftlüfter mit einem wählbaren Außenfühler.
 - Optionale **Rückwärmzahl (Schätzung)** für das P2-Referenzgerät. Der Wert

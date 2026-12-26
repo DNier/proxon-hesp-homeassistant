@@ -19,7 +19,7 @@ from .const import FAN_CURVE_TOLERANCE, PROFILE, STALE_SECONDS
 from .event_capture import EventCapture
 from .heat_recovery import HeatRecoveryEstimate
 from .hesp.calendar import calendar_frame, calendar_payload
-from .hesp.decoder import Decoder, Reading, Statistics
+from .hesp.decoder import BDE_BOOST_KEY, BDE_FAN_LEVELS, Decoder, Reading, Statistics
 from .hesp.transport import NoSupportedData, open_receiver, receive
 
 _LOGGER = logging.getLogger(__name__)
@@ -498,6 +498,7 @@ class ProxonRuntime:
         }
 
     def diagnostics(self) -> dict:
+        now = time.monotonic()
         counters = {
             name: value + getattr(self.previous_stats, name)
             for name, value in asdict(self.decoder.stats).items()
@@ -525,6 +526,13 @@ class ProxonRuntime:
             "last_error": self.last_error,
             "reconnects": self.reconnects,
             "statistics": counters,
+            BDE_BOOST_KEY: (
+                self.bde_display.boost_readback(now) if self.connected else None
+            ),
+            **{
+                key: self.bde_display.fan_readback(key, now) if self.connected else None
+                for key in BDE_FAN_LEVELS
+            },
             "fresh_keys": sorted(key for key in self.values if self.get(key)),
             "fan_control": {
                 direction: self.fan_control(direction)
