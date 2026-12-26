@@ -1,0 +1,46 @@
+"""Explicit P2 mode and fixed Eco Winter stage selections."""
+
+from homeassistant.components.select import SelectEntity
+
+from .bde_controls import BdeControl, setup_bde_controls
+from .const import CONF_PROFILE, PROFILE
+
+
+async def async_setup_entry(hass, entry, async_add_entities):
+    if entry.data.get(CONF_PROFILE) == PROFILE:
+        setup_bde_controls(
+            entry, async_add_entities, {"mode": BdeMode, "eco_level": BdeEcoLevel}
+        )
+
+
+class BdeMode(BdeControl, SelectEntity):
+    """Only the two validated operating modes."""
+
+    _attr_options = ["comfort", "eco_winter"]
+    _attr_icon = "mdi:tune-variant"
+
+    @property
+    def current_option(self):
+        return self._current_value()
+
+    async def async_select_option(self, option: str) -> None:
+        if type(option) is not str or option not in self.options:
+            raise self._invalid_value()
+        await self._async_command(option)
+
+
+class BdeEcoLevel(BdeControl, SelectEntity):
+    """The requested Eco Winter stage, never the controller override."""
+
+    _attr_options = ["2", "3"]
+    _attr_icon = "mdi:fan"
+
+    @property
+    def current_option(self):
+        value = self._current_value()
+        return str(value) if value is not None else None
+
+    async def async_select_option(self, option: str) -> None:
+        if type(option) is not str or option not in self.options:
+            raise self._invalid_value()
+        await self._async_command(int(option))

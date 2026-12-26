@@ -3,6 +3,37 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.18.0 – Experimentelle Bedienung des P2-Bedienteils
+
+Diese **Vorabversion** richtet sich an Nutzer des P2-Referenzgeräts mit
+LT-ZIM V1.6 und BDE Comfort. Die vier neuen Bedienelemente sind nach dem
+Update deaktiviert und lassen sich einzeln freigeben. Vor einem Neustart
+benötigte Mitschnitte herunterladen. Aufnahmen im Arbeitsspeicher gehen
+beim Neustart verloren.
+
+- **Betriebsart** zwischen Komfort und Eco Winter bei Stufe 3 wechseln.
+- **Eco Winter** auf die feste Luftstufe 2 oder 3 stellen.
+- **Raumsolltemperatur** in Komfort zwischen 20,5 und 21,0 °C wechseln.
+- **Intensivlüftung** in Komfort ein- und ausschalten, wenn am Bedienteil
+  bereits 30 Minuten eingestellt sind.
+
+Unter **Konfigurieren → BDE-Bedienung konfigurieren** die gewünschten
+Funktionen freigeben. Die BDE-Anzeige für das P2-Referenzgerät muss aktiv
+sein. Bei laufendem Verdichter bleiben die Funktionen gesperrt. Pro Bus
+nur einen zusätzlichen steuernden Zugang verwenden.
+
+Jede Bedienung prüft die Ausgangswerte und wartet auf ein geeignetes
+Zeitfenster. Sie dauert höchstens 90 Sekunden. Die Integration sendet
+höchstens einen Schaltbefehl und prüft anschließend die direkte Antwort
+und die laufenden Reglerdaten. Bei fehlender Bestätigung kann die Änderung
+bereits wirksam sein. **Vor einer weiteren Bedienung am BDE nachsehen.**
+Es gibt keine automatische Wiederholung.
+
+Die Zeitfenster wurden an vorhandenen Mitschnitten geprüft. Das Verhalten
+des gesamten Bedienablaufs aus Home Assistant an der Anlage ist noch offen.
+
+[Bedienelemente und Voraussetzungen](https://github.com/DNier/proxon-hesp-homeassistant/blob/v0.18.0/docs/BDE_CONTROLS_UI.md)
+
 ## 0.17.6 – Luftstufen und Intensivlüftung am P2-Bedienteil
 
 Mit **BDE-Anzeige für P2-Referenzgerät** unterscheidet der Diagnoseexport

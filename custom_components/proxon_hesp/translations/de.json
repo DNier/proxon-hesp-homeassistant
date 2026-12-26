@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "PROXON HESP einrichten",
-        "description": "HESP empfängt ausschließlich. Das ausdrücklich gewählte T300-Profil liest bekannte Modbus-Register. T300-Gateway vorab auf transparentes RTU über TCP, 19200 Baud, 8E1 einstellen. Keine anderen Clients am gleichen Gateway betreiben. Ein Gerätetypwechsel braucht einen neuen Eintrag.",
+        "description": "Die HESP-Einrichtung empfängt nur. Die P2-Bedienung ist standardmäßig gesperrt. Ein Wechsel der HESP-Gateway-Adresse oder des Ports löscht die P2-Bedienfreigaben. Das ausdrücklich gewählte T300-Profil liest bekannte Modbus-Register. T300-Gateway vorab auf transparentes RTU über TCP, 19200 Baud, 8E1 einstellen. Keine anderen Clients am gleichen Gateway betreiben. Ein Gerätetypwechsel braucht einen neuen Eintrag.",
         "data": {
           "host": "Host",
           "port": "Port",
@@ -17,7 +17,7 @@
       },
       "reconfigure": {
         "title": "PROXON HESP einrichten",
-        "description": "HESP empfängt ausschließlich. Das ausdrücklich gewählte T300-Profil liest bekannte Modbus-Register. T300-Gateway vorab auf transparentes RTU über TCP, 19200 Baud, 8E1 einstellen. Keine anderen Clients am gleichen Gateway betreiben. Ein Gerätetypwechsel braucht einen neuen Eintrag.",
+        "description": "Die HESP-Einrichtung empfängt nur. Die P2-Bedienung ist standardmäßig gesperrt. Ein Wechsel der HESP-Gateway-Adresse oder des Ports löscht die P2-Bedienfreigaben. Das ausdrücklich gewählte T300-Profil liest bekannte Modbus-Register. T300-Gateway vorab auf transparentes RTU über TCP, 19200 Baud, 8E1 einstellen. Keine anderen Clients am gleichen Gateway betreiben. Ein Gerätetypwechsel braucht einen neuen Eintrag.",
         "data": {
           "host": "Host",
           "port": "Port",
@@ -387,6 +387,9 @@
       },
       "t300_pv_priority_configured": {
         "name": "PV-Vorrang (D05)"
+      },
+      "bde_control_boost": {
+        "name": "BDE-Intensivlüftung"
       }
     },
     "binary_sensor": {
@@ -475,11 +478,30 @@
       },
       "t300_display_standby": {
         "name": "Display-Standby (D03)"
+      },
+      "bde_control_target": {
+        "name": "BDE-Solltemperatur in Komfort"
       }
     },
     "datetime": {
       "t300_device_datetime": {
         "name": "Gerätedatum und Uhrzeit"
+      }
+    },
+    "select": {
+      "bde_control_mode": {
+        "name": "BDE-Betriebsart",
+        "state": {
+          "comfort": "Komfort",
+          "eco_winter": "Eco Winter"
+        }
+      },
+      "bde_control_eco_level": {
+        "name": "BDE-Luftstufe in Eco Winter",
+        "state": {
+          "2": "Stufe 2",
+          "3": "Stufe 3"
+        }
       }
     }
   },
@@ -492,13 +514,15 @@
           "capture_duration": "Aufnahmedauer (Sekunden)",
           "event_capture_enabled": "Automatische Ereignisaufnahme",
           "p2_reference_display": "BDE-Anzeige für P2-Referenzgerät",
-          "outdoor_temperature_sensor": "Externer Außenfühler für T3"
+          "outdoor_temperature_sensor": "Externer Außenfühler für T3",
+          "configure_bde_controls": "BDE-Bedienung konfigurieren"
         },
         "data_description": {
           "capture_duration": "30–600 Sekunden; Standard: 120.",
           "event_capture_enabled": "Puffert bis zu 180 Sekunden vor und nach einem Verdichterstart/-stopp oder einem Wechsel des experimentellen Statusbits 28 (0x0208). Behält automatisch die vier neuesten Aufnahmen; ältere werden ersetzt. Nur im Arbeitsspeicher; Neustart verwirft sie.",
           "p2_reference_display": "Für PROXON P2 mit LT-ZIM V1.6 und BDE Comfort aktivieren. Setzt das Gerätemodell auf PROXON P2 (HESP) und gibt die Auswertung der oberen grünen LED, den belegten Kühlbetrieb in Komfort und eine Luftstufen-Zuordnung in Eco Winter frei.",
-          "outdoor_temperature_sensor": "Unabhängigen, möglichst schattigen Außenfühler in °C oder °F wählen. Für den Vergleich die Diagnose „Frischluftabweichung“ am Gerät aktivieren. Leeren beendet den Vergleich."
+          "outdoor_temperature_sensor": "Unabhängigen, möglichst schattigen Außenfühler in °C oder °F wählen. Für den Vergleich die Diagnose „Frischluftabweichung“ am Gerät aktivieren. Leeren beendet den Vergleich.",
+          "configure_bde_controls": "Öffnet die einzelnen Freigaben für die P2 im nächsten Schritt. Ohne Auswahl bleiben sie unverändert. Das Abwählen der P2-Anzeige löscht alle Bedienfreigaben."
         }
       },
       "t300": {
@@ -578,6 +602,22 @@
         "data": {
           "confirm": "Gespeicherte Freigaben für D04 und D06 entfernen"
         }
+      },
+      "bde_controls": {
+        "title": "P2 · BDE-Bedienung (experimentell)",
+        "description": "Nur für P2 mit LT-ZIM V1.6 und BDE Comfort. Jede Auswahl erlaubt echte Befehle über die jeweilige Entität, auch aus Automationen. Das Speichern sendet nichts. Häkchen entfernen, um die jeweilige Freigabe zu widerrufen. Bedienung nur bei Verdichterstillstand. Außer für die Solltemperatur muss das Soll bei 21,0 °C liegen. Bei gesperrtem Schalter die Intensivlüftung am BDE beenden.",
+        "data": {
+          "bde_control_mode": "Betriebsart ändern (Komfort ↔ Eco Winter)",
+          "bde_control_eco_level": "Feste Luftstufe ändern (Eco Winter, 2 oder 3)",
+          "bde_control_target": "Zentrale Solltemperatur ändern (Komfort, 20,5 oder 21,0 °C)",
+          "bde_control_boost": "Intensivlüftung schalten (Komfort, 30 Minuten)"
+        },
+        "data_description": {
+          "bde_control_mode": "Nur bei angeforderter Stufe 3 und ausgeschalteter Intensivlüftung. Vor der Rückkehr aus Eco Winter zuerst wieder Stufe 3 wählen.",
+          "bde_control_eco_level": "Zeigt die angeforderte Stufe in Eco Winter. Der Regler kann zeitweise eine andere Stufe verwenden.",
+          "bde_control_boost": "Am BDE müssen bereits 30 Minuten eingestellt sein. Die Dauer bleibt unverändert.",
+          "bde_control_target": "Nur bei einer gemessenen Raumtemperatur von 20,5 bis 22 °C."
+        }
       }
     },
     "error": {
@@ -589,7 +629,8 @@
       "t300_clock_permission_required": "Aktiviere die Minutenprüfung oder wähle das reine Leseprofil.",
       "invalid_outdoor_temperature_sensor": "Wähle einen unabhängigen, aktivierten Temperatursensor in °C oder °F.",
       "confirmation_required": "Bitte die Auswahl ausdrücklich bestätigen.",
-      "select_permission": "Wähle eine Einzelfreigabe aus."
+      "select_permission": "Wähle eine Einzelfreigabe aus.",
+      "bde_reference_required": "Für die Bedienung zuerst die P2-Anzeige auswählen."
     },
     "abort": {
       "options_changed": "Der Eintrag hat sich inzwischen geändert. Öffne die Optionen erneut."
@@ -954,6 +995,21 @@
     },
     "t300_invalid_clock_display": {
       "message": "Gib die aktuelle T300-Anzeige ab dem Jahr 2000 im 24-Stunden-Format ein. Die Uhrzeit muss in {zone} eindeutig sein."
+    },
+    "bde_control_unavailable": {
+      "message": "Prüfe die Bedienfreigabe und die aktuellen Werte deiner P2. Diese Einstellung ist momentan gesperrt."
+    },
+    "bde_control_invalid": {
+      "message": "Dieser Wert ist für die BDE-Bedienung nicht freigegeben."
+    },
+    "bde_control_busy": {
+      "message": "Die BDE-Bedienung ist belegt oder gesperrt. Es wurde kein weiterer Befehl gestartet."
+    },
+    "bde_control_aborted": {
+      "message": "Zeitfenster oder Gerätezustand passten nicht. Es wurde kein Stellbefehl gesendet."
+    },
+    "bde_control_unconfirmed": {
+      "message": "Die Änderung ist unbestätigt und kann bereits wirksam sein. Bitte zuerst die Anzeige am BDE prüfen."
     }
   },
   "selector": {

@@ -7,7 +7,9 @@ und ein transparentes RS485-zu-TCP-Gateway. Die Integration nutzt eine bestehend
 Verbindung für Messwerte und Aufnahmen. Die Anlagensteuerung und vorhandene
 Thermostate bleiben für den Betrieb zuständig.
 
-Das HESP-Profil sendet nur zur optionalen Korrektur der Gerätezeit. Dafür gibt es
+Das HESP-Profil empfängt standardmäßig passiv. Die experimentelle
+[BDE-Bedienung](#bedienteil-der-p2) erfordert separate Freigaben.
+Für die optionale Korrektur der Gerätezeit gibt es
 die Schaltfläche **Gerätezeit abgleichen** und den standardmäßig ausgeschalteten
 Schalter **Sommer-/Winterzeit automatisch abgleichen**. Beim Einschalten kann
 der Schalter die frisch empfangene Gerätezeit sofort korrigieren. Einrichtung,
@@ -22,13 +24,18 @@ vorübergehend auch am Gerät nicht bedienbar. Vor der Einrichtung die
 
 ## Versionsstand
 
-Installiere die [aktuelle stabile Version](https://github.com/DNier/proxon-hesp-homeassistant/releases/latest).
-Die [Versionshinweise](../RELEASE_NOTES.md) beschreiben Änderungen und
-Migrationsschritte je Version.
+Für den normalen Betrieb empfehlen wir die
+[aktuelle stabile Version](https://github.com/DNier/proxon-hesp-homeassistant/releases/latest).
+Wer die experimentelle [P2-Bedienung](#bedienteil-der-p2) testen möchte,
+wählt in HACS ausdrücklich die in den
+[GitHub-Releases](https://github.com/DNier/proxon-hesp-homeassistant/releases)
+als **Pre-release** gekennzeichnete Vorabversion von 0.18.0.
+Vor dem Versionswechsel [Mitschnitte sichern](#updates-und-bestehende-installationen)
+und die passenden [Versionshinweise](../RELEASE_NOTES.md) lesen.
 
 ## Voraussetzungen und Kompatibilität
 
-**Home Assistant ab 2026.12.0** für Version 0.17.x.
+**Home Assistant ab 2026.12.0** für 0.17.x und die Vorabversion von 0.18.0.
 
 Für das HESP-Profil:
 
@@ -70,6 +77,7 @@ Die folgende Übersicht beschreibt das HESP-Profil. Der
 | Bypass, Intensivlüftung, Filterrestlaufzeit und Betriebsstunden | Lesende Zustände und Zähler |
 | Verdichter-Stellgröße, Lüfteransteuerung, Leistungsgrenzen und Wärmepumpen-Schwellen | Optionale Diagnose. Die Schwellen zeigen die von der Steuerung gemeldeten Einstellungen. |
 | BDE-Betriebsanzeige sowie MV-Heizen/Kühlen und MV-Abtau | Optionale Anzeige ausgewählter, belegter BDE-Zustände |
+| [Bedienteil der P2](#bedienteil-der-p2) | Vier experimentelle Einzelfreigaben für die Bedienung, standardmäßig alle aus |
 | Rückwärmzahl (Schätzung) | Optionaler Prozentwert aus drei Lufttemperaturen am P2-Referenzgerät |
 | Manuelle und automatische Mitschnitte | Passive, zeitlich und im Speicher begrenzte [Aufnahmen](DIAGNOSTICS.md) |
 | Gerätezeit | Optionale Anzeige und [manueller oder automatischer Abgleich](CLOCK_SYNC.md) |
@@ -134,6 +142,51 @@ am Bedienteil.
 Bei manueller Installation den Ordner `custom_components/proxon_hesp`
 aus dem Release in den Ordner `custom_components` der HA-Konfiguration kopieren.
 Danach Home Assistant neu starten und die Integration wie oben hinzufügen.
+
+## Bedienteil der P2
+
+**Experimentell und standardmäßig aus.** Die bisherigen Schaltversuche an
+einer P2 mit LT-ZIM V1.6 und BDE Comfort liefen mit einem separaten
+Testprogramm. Die Bedienung aus Home Assistant wurde bislang offline geprüft.
+Das BDE muss angeschlossen und für dich erreichbar bleiben.
+
+1. Unter **Einstellungen → Geräte & Dienste → PROXON HESP** den HESP-Eintrag
+   konfigurieren. Die T300 hat eigene Einstellungen.
+2. **BDE-Anzeige für P2-Referenzgerät** und **BDE-Bedienung konfigurieren**
+   wählen. Die Anzeige allein gibt keine Bedienfunktion frei.
+3. Nur die benötigten Funktionen auswählen. Prüfe vorher deine Automationen.
+   Auch sie können über freigegebene Entitäten eine Änderung auslösen.
+4. Speichern. Die Verbindung und die Aufnahmen bleiben bestehen. Das Speichern
+   startet keine Abfragen und sendet keine Stellbefehle.
+
+| Funktion | Auswahl | Voraussetzung |
+| --- | --- | --- |
+| Betriebsart | Komfort ↔ Eco Winter | Stufe 3 angefordert, Eco-Feststufe 3 gespeichert |
+| Luftstufe | 2 ↔ 3 | Eco Winter mit fester Stufe 2 oder 3 |
+| Zentraler Sollwert | 20,5 ↔ 21,0 °C | Komfort, Stufe 3 angefordert, gemessene Raumtemperatur 20,5 bis 22 °C |
+| Intensivlüftung | Ein ↔ Aus | Komfort, am BDE bereits 30 Minuten eingestellt, angeforderte Stufe 3 bei Aus oder 4 bei Ein |
+
+Alle vier Funktionen erfordern eine aktuelle Meldung von **0 U/min am
+Verdichter** und den belegten Status für Abtau- und Umschaltventil (beide Aus). Für alle Funktionen außer der
+Sollwertänderung gilt ein Sollwert von 21,0 °C. Vor einem Modus-, Stufen-
+oder Sollwertwechsel muss die Intensivlüftung aus sein. Von Eco Winter mit
+Stufe 2 zuerst auf 3 zurückstellen, dann auf Komfort. Die Integration sendet
+keine Vorgaben für Heiz- oder Kühlfreigabe, Lüfterkennlinien, Zeitprogramme
+oder Intensivdauer.
+
+Eine Änderung kann bis zu 90 Sekunden dauern. Erst beim Aufruf liest die
+Integration gezielt am Bedienteil. Für den Stellbefehl und die anschließende
+Rücklesung braucht sie passende Zeitfenster und eindeutige Rückmeldungen.
+Die Anzeige folgt weiter den regelmäßigen Meldungen. Bei fehlender Bestätigung
+zuerst **am BDE nachsehen**. Eine Änderung kann bereits wirksam sein. Es gibt
+keine automatische Wiederholung oder Rückstellung. Falls der Schalter während
+der Intensivlüftung unverfügbar wird, bei Bedarf direkt am BDE ausschalten.
+[Ergebnis im Diagnoseexport](DIAGNOSTICS.md#ergebnis-einer-bde-bedienung) ·
+[Technische Grenzen und Nachweise](BDE_CONTROLS_UI.md)
+
+Zum Widerrufen die jeweilige Freigabe abwählen. Die Entität behält ihre
+Kennung und wird unverfügbar. Wer die P2-Anzeige abwählt oder Gateway-Adresse
+oder Port ändert, entfernt damit alle vier Freigaben.
 
 ## Optionale Diagnosen für Frischluft und Warmwasser
 

@@ -54,3 +54,11 @@ DEFROST_VALVE_WORDS = frozenset(
     }
 )
 CONF_OUTDOOR_TEMPERATURE_SENSOR = "outdoor_temperature_sensor"
+
+# These explicit grants are independent of passive BDE display decoding.
+BDE_CONTROL_OPTIONS = {
+    "mode": "bde_control_mode",
+    "eco_level": "bde_control_eco_level",
+    "target": "bde_control_target",
+    "boost": "bde_control_boost",
+}

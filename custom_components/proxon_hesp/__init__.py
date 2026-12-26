@@ -1,4 +1,4 @@
-"""Local PROXON HESP reception and optional device time correction."""
+"""Local PROXON reception, optional P2 controls and device time correction."""
 
 from pathlib import Path
 from types import MappingProxyType
@@ -14,6 +14,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
+from .bde_controls import bde_permissions
 from .capture import DURATION, validate_duration
 from .const import (
     CONF_CAPTURE_DURATION,
@@ -33,14 +34,26 @@ from .telemetry_migration import async_retire_raw_sensors
 
 type ProxonConfigEntry = ConfigEntry[ProxonRuntime]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
-PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.BUTTON, Platform.SWITCH]
+PLATFORMS = [
+    Platform.SENSOR,
+    Platform.BINARY_SENSOR,
+    Platform.BUTTON,
+    Platform.SWITCH,
+    Platform.SELECT,
+    Platform.NUMBER,
+]
 CARD_MODULES = ("proxon-airflow-card.js", "proxon-t300-card.js")
 
 
 def _sync_main_device(hass: HomeAssistant, entry: ProxonConfigEntry) -> None:
     """Apply the hardware selection to the runtime and its registry device."""
     p2_selected = entry.options.get(CONF_P2_REFERENCE_DISPLAY) is True
-    entry.runtime_data.configure_p2_reference_display(p2_selected)
+    runtime = entry.runtime_data
+    runtime.configure_p2_reference_display(p2_selected)
+    permissions = bde_permissions(entry)
+    if permissions != runtime.bde_permissions:
+        runtime.configure_bde_controls(permissions)
+        runtime._notify()
     dr.async_get(hass).async_get_or_create(
         config_entry_id=entry.entry_id,
         identifiers={(DOMAIN, entry.unique_id)},
@@ -129,6 +142,7 @@ async def async_update_entry(hass: HomeAssistant, entry: ProxonConfigEntry) -> N
             return
         endpoint = entry.data[CONF_HOST], entry.data[CONF_PORT]
         if (runtime.host, runtime.port) != endpoint:
+            runtime.configure_bde_controls(frozenset())
             # Keep other entry updates behind this reload until the runtime changes.
             await hass.config_entries.async_reload(entry.entry_id)
             return

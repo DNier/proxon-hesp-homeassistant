@@ -1,6 +1,11 @@
 name: Publish release
 on:
   workflow_dispatch:
+    inputs:
+      experimental:
+        description: Publish as an experimental pre-release and keep the latest stable version
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -29,13 +34,18 @@ jobs:
           python tools/check_t300_native.py
       - name: Publish matching version
         env:
+          EXPERIMENTAL: ${{ inputs.experimental }}
           GH_TOKEN: ${{ github.token }}
         run: |
           VERSION=$(python -c 'import json; print(json.load(open("custom_components/proxon_hesp/manifest.json"))["version"])')
           python -m tools.release_notes --version "$VERSION" --output "$RUNNER_TEMP/release-notes.md"
-          if [[ "$VERSION" =~ (a|b|rc|dev)[0-9]+ ]]; then
+          TITLE="PROXON HESP $VERSION"
+          if [[ "$EXPERIMENTAL" == "true" ]]; then
+            TITLE+=" (experimentell)"
+            RELEASE_FLAGS=(--prerelease --latest=false)
+          elif [[ "$VERSION" =~ (a|b|rc|dev)[0-9]+ ]]; then
             RELEASE_FLAGS=(--prerelease --latest=false)
           else
             RELEASE_FLAGS=(--latest)
           fi
-          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "PROXON HESP $VERSION" --notes-file "$RUNNER_TEMP/release-notes.md" "${RELEASE_FLAGS[@]}"
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "$TITLE" --notes-file "$RUNNER_TEMP/release-notes.md" "${RELEASE_FLAGS[@]}"

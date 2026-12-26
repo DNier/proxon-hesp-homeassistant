@@ -14,6 +14,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 
 from .bde_display import BdeDisplay
+from .bde_session import BdeSession
 from .capture import DURATION, Capture
 from .const import FAN_CURVE_TOLERANCE, PROFILE, STALE_SECONDS
 from .event_capture import EventCapture
@@ -86,8 +87,22 @@ class ProxonRuntime:
         self._clock_pending: asyncio.Future | None = None
         self._clock_expected: set[int] = set()
         self._clock_last_attempt: float | None = None
+        self._bde_session = BdeSession(self, p2_reference_display)
+
+    @property
+    def bde_permissions(self) -> frozenset[str]:
+        return self._bde_session.permissions
+
+    def configure_bde_controls(self, permissions: frozenset[str]) -> None:
+        self._bde_session.configure(permissions)
+
+    async def async_bde_control(
+        self, key: str, value: str | int | bool | float
+    ) -> None:
+        await self._bde_session.execute(key, value)
 
     async def start(self, entry) -> None:
+        self._bde_session.entry = entry
         self.task = entry.async_create_background_task(
             self.hass, self._run(), "proxon_hesp_receiver"
         )
@@ -100,6 +115,8 @@ class ProxonRuntime:
             raise
 
     async def stop(self) -> None:
+        self._bde_session.configure(frozenset())
+        self._bde_session.entry = None
         self.event_capture.clear()
         self.capture.clear()
         if self.timer:
@@ -252,6 +269,9 @@ class ProxonRuntime:
     def configure_p2_reference_display(self, enabled: bool) -> None:
         """Apply the confirmed BDE selection without replacing the receiver."""
         enabled = enabled and self.profile == PROFILE
+        self._bde_session.reference = enabled
+        if not enabled:
+            self._bde_session.configure(frozenset())
         if self.bde_display.configure_p2_reference(enabled):
             self.heat_recovery.enabled = enabled
             self.heat_recovery.reset()
@@ -261,6 +281,8 @@ class ProxonRuntime:
 
     @callback
     def _set_writer(self, writer) -> None:
+        if self.writer is not writer:
+            self._bde_session.abort()
         self.writer = writer
         if writer is None and self._clock_pending is not None:
             if not self._clock_pending.done():
@@ -268,6 +290,8 @@ class ProxonRuntime:
 
     async def sync_clock(self) -> None:
         """One explicit write on the existing connection, never retry on failure."""
+        if self._bde_session.pending is not None:
+            raise HomeAssistantError("A P2 panel action is in progress")
         if self._clock_pending is not None:
             raise HomeAssistantError("A device time update is already in progress")
         writer = self.writer
@@ -338,6 +362,7 @@ class ProxonRuntime:
 
     @callback
     def _capture_data(self, data: bytes) -> None:
+        self._bde_session.feed(data)
         self.capture.feed(data)
         self.event_capture.feed(data)
 
@@ -538,6 +563,7 @@ class ProxonRuntime:
                 direction: self.fan_control(direction)
                 for direction in ("supply", "extract")
             },
+            "bde_controls": self._bde_session.diagnostics(),
             "application_bytes_sent": self.application_bytes_sent,
             "clock_bytes_attempted": self.clock_bytes_attempted,
             "clock_bytes_confirmed": self.clock_bytes_confirmed,

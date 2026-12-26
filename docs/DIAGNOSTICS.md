@@ -24,11 +24,34 @@ frisch empfangen wird. [Lüfterstellwerte](DATA_POINTS.md#fan-control-values-and
 
 `application_bytes_sent` zählt die seit dem Laden der Integration zur
 Übertragung übergebenen Bytes. Eine erforderliche Kalenderkorrektur per
-Schaltfläche oder Sommer-/Winterzeit-Schalter erhöht den Zähler. Für die
+Schaltfläche oder Sommer-/Winterzeit-Schalter erhöht den Zähler. Auch die
+Lese- und Stellbefehle einer freigegebenen BDE-Aktion zählen dazu. Für die
 Bestätigung der Kalenderkorrektur ist `clock_sync_status` maßgeblich. Mögliche
 Werte sind `idle`, `waiting`, `confirmed`, `already_current` und
 `unconfirmed`. `clock_sync_target` enthält die zuletzt angeforderte lokale
 Kalenderzeit. [Gerätezeit abgleichen](CLOCK_SYNC.md)
+
+## Ergebnis einer BDE-Bedienung
+
+Der HESP-Export zeigt unter `bde_controls` die erteilten Freigaben
+(`enabled`) und die zuletzt gestartete [P2-Bedienung](GETTING_STARTED.md#bedienteil-der-p2)
+(`last_setting`). Die Schlüssel heißen `mode` (Betriebsart), `eco_level`
+(Eco-Feststufe), `target` (zentraler Sollwert) und `boost` (Intensivlüftung).
+Der Export selbst sendet keine Abfragen.
+
+| `status` | Bedeutung |
+| --- | --- |
+| `idle` | Seit dem Laden wurde keine Aktion gestartet. |
+| `pending` | Die Aktion läuft. |
+| `aborted` | Abbruch vor dem Stellversuch. Gezielte Leseanfragen können bereits erfolgt sein. |
+| `unconfirmed` | Der Stellversuch blieb ohne vollständige Bestätigung. Die Änderung kann wirksam sein. Vor einer weiteren Bedienung am BDE prüfen. |
+| `confirmed` | Quittung, direkte Rücklesung und regelmäßige Meldungen passen zusammen. |
+
+`settings_attempted` zählt Stellversuche, `settings_confirmed` die vollständig
+bestätigten Änderungen. `bytes_sent` enthält auch die gezielten Leseanfragen
+einer Bedienung. Die Zähler gelten für die laufende Instanz. Ein bereits
+passender Wert startet keine neue Aktion und lässt den bisherigen Status
+stehen. Bei einem Abbruch gibt es keine automatische Wiederholung.
 
 ## Intensivlüftung am Bedienteil
 
@@ -38,10 +61,11 @@ Antwort des Bedienteils. `active` steht für Ein oder Aus zum Zeitpunkt der
 Antwort. `age_seconds` gibt das Alter in ganzen Sekunden an. Der Nachweis
 gilt für die [P2 im Komfortbetrieb](BDE_READBACKS.md#p2-intensive-ventilation-readback).
 
-Home Assistant fragt diesen Wert nicht ab. Im normalen Betrieb ist daher
-`null` zu erwarten. Auch nach 30 Sekunden, bei einem unbekannten Antwortwert,
-nach einem Verbindungsabbruch oder beim Wechsel der Geräteauswahl entfällt
-die Beobachtung. `null` bedeutet, dass keine aktuelle Antwort vorliegt.
+Die Diagnose fragt diesen Wert nicht ab. Die gesondert freigegebene
+Bedienung der Intensivlüftung kann direkte Antworten auf `019A` auslösen.
+Ohne solche Antworten ist `null` zu erwarten. Auch nach 30 Sekunden, bei
+einem unbekannten Antwortwert, nach einem Verbindungsabbruch oder beim
+Wechsel der Geräteauswahl entfällt die Beobachtung. `null` bedeutet, dass keine aktuelle Antwort vorliegt.
 Die Entität **Intensivlüftung aktiv** folgt weiter dem regelmäßig gemeldeten
 Bit 6 von `01F8`.
 
@@ -67,8 +91,10 @@ Beim Einschalten der Intensivlüftung kann `019D` bereits 4 zeigen, während
 gespeicherte Eco-Stufe blieb 3. Die drei Antworten können aus verschiedenen
 Zeitpunkten stammen. [Messungen und Grenzen](BDE_READBACKS.md#p2-fan-level-readbacks)
 
-Die Integration fragt das Bedienteil nicht ab. Ohne passende Antwort steht
-im jeweiligen Feld `null`. Dasselbe gilt ab 30 Sekunden, nach einem
+Die Diagnose fragt das Bedienteil nicht ab. Die gesondert freigegebene
+Bedienung von Betriebsart oder Eco-Stufe kann Antworten auf `0196` auslösen.
+`0192` und `019D` bleiben ausschließlich Empfangswerte. Ohne passende Antwort
+steht im jeweiligen Feld `null`. Dasselbe gilt ab 30 Sekunden, nach einem
 Verbindungsabbruch und bei einem Wechsel der Geräteauswahl. Ein unbekannter
 Stufenwert in einer gültigen Antwort verwirft nur die betroffene Beobachtung.
 `statistics.bde_fan_replies` zählt die gültigen Stufenantworten unabhängig

@@ -1,4 +1,4 @@
-"""Expose HESP clock sync or the switches in the selected T300 profile."""
+"""Expose HESP clock sync, P2 boost or the selected T300 switches."""
 
 import logging
 from datetime import date, datetime, timedelta
@@ -9,7 +9,8 @@ from homeassistant.helpers.entity import DeviceInfo, EntityCategory
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.util import dt as dt_util
 
-from .const import CONF_AUTO_CLOCK_SYNC, CONF_PROFILE, DOMAIN, PROFILE_T300
+from .bde_controls import BdeControl, setup_bde_controls
+from .const import CONF_AUTO_CLOCK_SYNC, CONF_PROFILE, DOMAIN, PROFILE, PROFILE_T300
 
 _LOGGER = logging.getLogger(__name__)
 _CHECK_HOUR = 4
@@ -24,6 +25,24 @@ async def async_setup_entry(hass, entry, async_add_entities):
         await async_setup_t300_switches(hass, entry, async_add_entities)
         return
     async_add_entities([AutomaticClockSyncSwitch(entry)])
+    if entry.data.get(CONF_PROFILE) == PROFILE:
+        setup_bde_controls(entry, async_add_entities, {"boost": BdeBoost})
+
+
+class BdeBoost(BdeControl, SwitchEntity):
+    """Comfort boost with the duration already set on the BDE."""
+
+    _attr_icon = "mdi:fan-plus"
+
+    @property
+    def is_on(self):
+        return self._current_value()
+
+    async def async_turn_on(self, **kwargs):
+        await self._async_command(True)
+
+    async def async_turn_off(self, **kwargs):
+        await self._async_command(False)
 
 
 class AutomaticClockSyncSwitch(SwitchEntity):
