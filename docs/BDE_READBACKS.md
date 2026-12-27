@@ -3,11 +3,58 @@
 The P2 decoder observes direct responses to a BDE Comfort panel query.
 These are occasional replies. Passive diagnostics never initiate queries.
 A separately authorized [panel action](BDE_CONTROLS_UI.md) can read `0196`
-for a mode or Eco level change, or `019A` for intensive ventilation. It
+for an Eco level change, or `019A` for intensive ventilation. It
 never queries or writes `0192` or `019D`. The diagnostic snapshot alone
 cannot establish the sender of a query or confirm a change.
 A matching point number on another route, for example a controller
 temperature or room module value, is a different observation.
+
+All seven direct readings age from delivery to Home Assistant. Processing a
+backlog cannot extend their 30-second lifetime. A reply split across reads
+or delivered without a unique timestamp clears only that point in the
+diagnostic snapshot. A complete reply following the fragment in the same
+read can still qualify. Valid replies still count in the decoder statistics.
+See the [HA delivery tests](../tests/test_bde_boost_delivery.py).
+
+Before an action, HA checks direct mode (`0191`), target (`0194`),
+boost (`019A`), demand (`019D`) and controller level (`0192`) against
+their own regular reports. For example, a newer Comfort reply blocks an
+apparent Eco winter result even if the user requested the displayed mode.
+A split or ambiguous direct reply cannot confirm a setting. A separately
+timed, later valid periodic report for that setting settles the discrepancy.
+Expiry of the diagnostic field alone cannot authorize an action.
+This [preflight check](../tests/test_bde_preflight_feedback.py) never
+changes a regular sensor or grants permission to send.
+
+During reservation and before a script consumes a completed action,
+an ambiguous reply for a required setting also invalidates that step.
+This applies even when the payload matches. Later clear feedback can
+qualify a new request only. The previous journal entry stays intact.
+See the [follow-up tests](../tests/test_bde_followup_feedback.py) and
+[native HA check](../tools/check_p2_native.py).
+
+Periodic input age includes time spent waiting for HA to process the
+bytes. Fragmented packets keep the age of their first contributing
+bytes. For a merged batch the oldest receipt limits cache lifetime,
+without qualifying a direct response or a transmission slot.
+See the [delivery tests](../tests/test_bde_sample_age.py).
+
+## Operating mode
+
+The direct panel reply `124000/0191/2` carries a little-endian uint16.
+Only 2 (Eco winter) and 3 (Comfort) were observed on this route. The
+diagnostic field `bde_mode_readback` contains `mode` and `age_seconds`
+for less than 30 seconds. An unsupported value, disconnect or deselection
+of the reference P2 clears the observation. Regular `118000/020A/2` reports
+remain the source of the operating mode for all five modes.
+
+Across 313 overlapping HA exports there were 17 distinct receipt times
+for this reply. All ten Comfort replies and all seven Eco winter replies
+agreed with the regular report on each side. The same point number on
+`118007` is a separate raw observation. Neither it nor a successful mode
+readback establishes whether stored PTC and active cooling permissions
+survive the transition. See the [offline comparison and next checks](P2_CONTROL_QUALIFICATION.md#betriebsart-und-zentrale-freigaben)
+in German.
 
 ## P2 intensive ventilation readback
 
@@ -40,6 +87,37 @@ The optional switch requires a preset duration of 30 minutes and has
 its own confirmation path. A separate test client made the direct queries
 in these field observations. The Home Assistant control path has been
 tested offline only.
+
+## Preset and central target
+
+On the reference P2, direct replies on route `124000` must match the
+point, payload length and checksum. The decoder accepts only the following
+values seen in the archived streams.
+
+| Point | Payload | Distinct receipt times | Diagnostic field |
+|---|---|---|---|
+| `0195` | One byte, 30 minutes | 10 | `bde_boost_duration_readback.minutes` |
+| `0194` | Little-endian float32, 20.5 or 21.0 °C | 6 | `bde_target_readback.temperature_c` |
+
+Overlapping exports include repeated observations. Details of the
+[offline comparison](P2_CONTROL_QUALIFICATION.md#dauer-und-restzeit) are in German.
+The four-byte controller response on `224000/0195` has a different identity.
+Neither panel observation qualifies the regular receiver, refreshes the
+other value, changes the control limits or initiates a request. Each expires
+independently after 30 seconds. A rejected payload clears its own observation.
+
+The optional remaining time is an estimate based on the first regular ON
+report during a confirmed HA start with a verified preset. A panel-only start
+has no such confirmation. A missing rotation or inconsistent observations
+discard the estimate. The integration never turns off the fan on a timer.
+The central target continues to use the periodic `0227` value.
+
+Each of the six distinct `0194` replies in Comfort agreed with the two
+surrounding `0227` readings. The [comparison by mode](P2_CONTROL_QUALIFICATION.md#sollwerte-nach-betriebsart)
+also includes older recordings with other periodic setpoints. Those values
+do not establish writable limits or steps. Run
+`python -m tools.audit_bde_modes --include-targets <export> …` locally
+to include temperature levels. The default report omits them.
 
 ## P2 fan level readbacks
 
@@ -86,3 +164,27 @@ No mapping for Auto, level 1, heating or cooling permission follows from
 these observations. Other controller overrides and P2 variants need their
 own evidence. The [ioBroker panel reader](https://github.com/mkneppe/ioBroker.proxon-hesp/blob/65ae6d697dd66aadff3074dbbc6146c8fcc2b467/src/main.ts#L1576-L1579)
 provided the lead for `0196`.
+
+### Stored choice and request comparison in the development build
+
+The [offline audit](../tools/audit_bde_eco.py) of 313 overlapping HA exports
+counts 19 distinct receipt times for `0196`. This wider sample overlaps the
+streams above. Four replies were 2, fifteen were 3. In Eco winter, all ten
+replies matched the preceding request. In Comfort, one of the nine replies
+showed stored level 3 while both the request and the controller showed 4
+with intensive ventilation active.
+
+The optional stored-choice sensor and the selector's `stored_level` require a fresh
+`0196` during the current Eco winter period. Responses from Comfort remain
+visible in diagnostics only. The Eco selector itself reflects demand.
+A request of 1 can also occur under a weekly
+program. A request of 4 can occur with intensive ventilation off. Neither
+identifies the saved menu choice. There is no inferred Auto option.
+
+The optional comparison sensor requires the mode, request and last reported
+level to be less than six seconds old at the receiver. A delayed return
+to Eco winter with unchanged demand cannot restore a previous choice.
+The [Eco delivery tests](../tests/test_bde_eco_delivery.py) cover both a
+Comfort and a summer interval. The comparison excludes estimates, held values
+and unknown status words. A different level is informational. Neither
+sensor requests a read, grants control or changes a fan setting.

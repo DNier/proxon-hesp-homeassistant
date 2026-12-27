@@ -97,8 +97,8 @@ async def test_d04_on_block_plan(hass, monkeypatch, tmp_path, f17, delayed, fail
             "unit_id": 20,
         },
         options={
-            c.CONF_T300_READ_STRATEGY: c.T300_READ_ESPHOME_REFERENCE,
-            c.CONF_T300_LEGIONELLA_CONTROL: False,
+            c.CONF_T300_READ_STRATEGY: c.T300_READ_ESPHOME_D04,
+            c.CONF_T300_LEGIONELLA_CONTROL: True,
             c.CONF_T300_CLOCK_MINUTE_QUALIFICATION: True,
         },
     )
@@ -106,19 +106,14 @@ async def test_d04_on_block_plan(hass, monkeypatch, tmp_path, f17, delayed, fail
     try:
         flow = hass.config_entries.options
         form = await flow.async_init(entry.entry_id)
-        selection = {c.CONF_T300_READ_STRATEGY: c.T300_READ_ESPHOME_D04}
-        await flow.async_configure(
-            form["flow_id"], {c.CONF_T300_READ_STRATEGY: "individual"}
-        )
-        permission = await flow.async_configure(form["flow_id"], selection)
-        assert permission["step_id"] == "t300_d04"
-        refused = await flow.async_configure(form["flow_id"], {})
-        assert refused["errors"] == {"base": "t300_d04_permission_required"}
-        assert not calls and not opened
+        original = dict(entry.options)
+        details = await flow.async_configure(form["flow_id"], {})
+        assert details["step_id"] == "t300_read"
         result = await flow.async_configure(
-            form["flow_id"], {c.CONF_T300_LEGIONELLA_CONTROL: True}
+            form["flow_id"], {c.CONF_T300_CONTROL_SETTINGS: ["legionella_config"]}
         )
-        assert result["type"] == "create_entry" and not calls
+        assert result["type"] == "create_entry" and not calls and not opened
+        assert entry.options == original
         if failure and failure[0] != 6:
             assert not await hass.config_entries.async_setup(entry.entry_id)
             await hass.async_block_till_done()

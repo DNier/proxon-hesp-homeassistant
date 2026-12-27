@@ -17,13 +17,15 @@ regular traffic below. The reference P2 trials used a separate field
 client with the BDE connected. The Home Assistant path has been exercised
 offline only. Its permissions default to off. Saving them adds no polling.
 
-| Panel setting | Allowed change | Regular report |
+| Panel setting | Change tested using the separate client | Regular report |
 | --- | --- | --- |
 | `0191` | Comfort ↔ Eco winter | `118000/020A` |
 | `0196` | Eco winter fixed level 2 ↔ 3 | `118000/00E1` |
 | `0194` | Comfort room target 20.5 ↔ 21.0 °C | `118000/0227` |
 | `019A` | Comfort intensive ventilation off ↔ on, preset 30 minutes | `118000/01F8` bit 6 and `118000/00E1` |
 
+In the development build [mode changes](BDE_READBACKS.md#operating-mode)
+are blocked before any direct query until both stored permissions are verified.
 Each explicit change requires a matching operating state, a qualified
 communication window and a direct panel check. The receiver checks the
 acknowledgement, direct readback and subsequent cyclic values separately.
@@ -287,7 +289,8 @@ change near one stop also occurs after intensive ventilation has already ended;
 production replay identifies it as device time. Several independently visible
 countdown values would be needed to distinguish a timer payload from ordinary
 time and temperature changes. Unlabelled steady-state captures do not resolve
-these gaps.
+these gaps. The separate [direct panel observations](BDE_READBACKS.md#preset-and-central-target)
+cover a single preset of 30 minutes. A direct countdown remains unidentified.
 
 The separate [P1 sequence report](https://github.com/Mannheim68199/proxon-hesp-esp32/blob/eed1173fae88a4bbdd43c1bc7adbcb78f695d3a3/DP-Sequenz.md#L55)
 describes 48 points repeating in approximately 4.8 seconds after restart, based

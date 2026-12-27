@@ -49,14 +49,14 @@ def entry(hass, tmp_path):
 
 async def test_combined_requires_exact_policy_and_explicit_selection(hass, entry):
     capabilities = frozenset(SETTINGS)
-    for allowed in (
-        capabilities - {"operation_enabled"},
-        capabilities | {"clock_minute_qualification"},
-    ):
-        with pytest.raises(ControlSetupError, match="invalid_t300_control_policy"):
-            await async_prepare_control_owner(
-                hass, entry, WritePolicy(True, allowed, MENU_B_0038)
-            )
+    with pytest.raises(ControlSetupError, match="invalid_t300_control_policy"):
+        await async_prepare_control_owner(
+            hass,
+            entry,
+            WritePolicy(True, capabilities - {"operation_enabled"}, MENU_B_0038),
+        )
+    with pytest.raises(ValueError, match="invalid_t300_write_policy"):
+        WritePolicy(True, capabilities | {"clock_minute_qualification"}, MENU_B_0038)
     for strategy in (c.T300_READ_STANDARD, c.T300_READ_ESPHOME_REFERENCE):
         hass.config_entries.async_update_entry(
             entry, options={c.CONF_T300_READ_STRATEGY: strategy}
@@ -126,7 +126,8 @@ async def peer(hass, entry, monkeypatch):
         state.calls.clear()
         yield state
     finally:
-        await hass.config_entries.async_unload(entry.entry_id)
+        if hass.config_entries.async_get_entry(entry.entry_id) is not None:
+            await hass.config_entries.async_unload(entry.entry_id)
         assert not opened
 
 

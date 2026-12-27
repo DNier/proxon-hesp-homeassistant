@@ -118,6 +118,13 @@ POINTS = {
 
 BDE_BOOST_DP = 0x019A
 BDE_BOOST_KEY = "bde_boost_readback"
+BDE_DURATION_KEY = "bde_boost_duration_readback"
+BDE_MODE_KEY = "bde_mode_readback"
+BDE_TARGET_KEY = "bde_target_readback"
+# Only settings observed on this route. Regular 020A supports more modes.
+BDE_BOOST_MINUTES = 30
+BDE_MODES = {code: MODES[code] for code in (2, 3)}
+BDE_TARGETS = (20.5, 21.0)
 # Direct BDE replies only. Admit the observed levels per point, including
 # boost on request and feedback but never on the stored Eco selection.
 BDE_FAN_POINTS = {
@@ -136,9 +143,31 @@ _POINTS_BY_IDENTITY = {
     # Panel response 1 → 1. The same DP on other routes has no such meaning.
     b"\x12\x40\x00": {
         BDE_BOOST_DP: (BDE_BOOST_KEY, 1),
+        0x0195: (BDE_DURATION_KEY, 1),
+        0x0194: (BDE_TARGET_KEY, 4),
+        0x0191: (BDE_MODE_KEY, 2),
         **{dp: (key, 2) for dp, key in BDE_FAN_POINTS.items()},
     },
 }
+
+
+_REPLY_PREFIXES = tuple(
+    {
+        (route + dp.to_bytes(4, "little"))[:size]
+        for route, fields in _POINTS_BY_IDENTITY.items()
+        for dp in fields
+        for size in range(1, 8)
+    }
+)
+
+
+def intensive_flag(payload: bytes) -> bool | None:
+    """Read the 01F8 request bit. The all-ones word has no verified meaning."""
+    if len(payload) != 4 or payload == b"\xff" * 4:
+        return None
+    # BDE request bit verified at 30/120 min and against manual level 4.
+    # Other bits (including observed 0x0800) are independent.
+    return bool(payload[0] & 0x40)
 
 
 def decode_bde_boost(payload: bytes) -> bool | None:
@@ -165,7 +194,10 @@ class Statistics:
     value_rejected: int = 0
     discarded_bytes: int = 0
     bde_boost_replies: int = 0
+    bde_duration_replies: int = 0
+    bde_target_replies: int = 0
     bde_fan_replies: int = 0
+    bde_mode_replies: int = 0
 
 
 class Decoder:
@@ -178,11 +210,22 @@ class Decoder:
     def __init__(
         self,
         on_validated_frame: Callable[[str, list[Reading]], None] | None = None,
+        *,
+        on_validated_packet: Callable[[bytes], None] | None = None,
     ) -> None:
         self._on_validated_frame = on_validated_frame
+        self._on_validated_packet = on_validated_packet
         self.buffer = bytearray()
         self.stats = Statistics()
         self.last_calendar_valid = False
+
+    @property
+    def incomplete_reading(self) -> bool:
+        """A supported reply may straddle two reads, even behind discarded bytes."""
+        if len(self.buffer) >= 8:
+            # feed() only retains a full header if its payload is incomplete.
+            return True
+        return self.buffer.endswith(_REPLY_PREFIXES)
 
     def feed(self, data: bytes) -> list[Reading]:
         self.stats.bytes_received += len(data)
@@ -209,6 +252,8 @@ class Decoder:
             elif calculated != int.from_bytes(frame[-2:], "little"):
                 self.stats.checksum_rejected += 1
             else:
+                if self._on_validated_packet is not None:
+                    self._on_validated_packet(frame)
                 decoded = self._readings(key, frame[8:-2])
                 if key == "uptime":
                     self.last_calendar_valid = any(
@@ -223,6 +268,12 @@ class Decoder:
                     # setup, refresh regular telemetry or defer a reconnect.
                     if key == BDE_BOOST_KEY:
                         self.stats.bde_boost_replies += 1
+                    elif key == BDE_DURATION_KEY:
+                        self.stats.bde_duration_replies += 1
+                    elif key == BDE_TARGET_KEY:
+                        self.stats.bde_target_replies += 1
+                    elif key == BDE_MODE_KEY:
+                        self.stats.bde_mode_replies += 1
                     else:
                         self.stats.bde_fan_replies += 1
                 else:
@@ -295,6 +346,10 @@ class Decoder:
                 if v != -1 and -500 <= v <= 1500
             ]
         value = cls._value(key, payload)
+        if key == "intensive_ventilation":
+            # Keep raw evidence even when no request state can be inferred.
+            raw = Reading("raw_118000_01f8", payload.hex())
+            return [raw] if value is None else [Reading(key, value), raw]
         if value is None:
             return []
         readings = [Reading(key, value)]
@@ -313,8 +368,6 @@ class Decoder:
                 )
                 if limit <= 100
             )
-        if key == "intensive_ventilation":
-            readings.append(Reading("raw_118000_01f8", payload.hex()))
         if key == "raw_0120":
             command = int.from_bytes(payload, "little")
             if command <= 100:
@@ -339,6 +392,17 @@ class Decoder:
     def _value(key: str, payload: bytes) -> float | int | str | bool | None:
         if key == BDE_BOOST_KEY:
             return decode_bde_boost(payload)
+        if key == BDE_DURATION_KEY:
+            return BDE_BOOST_MINUTES if payload == bytes([BDE_BOOST_MINUTES]) else None
+        if key == BDE_MODE_KEY:
+            if len(payload) != 2:
+                return None
+            return BDE_MODES.get(int.from_bytes(payload, "little"))
+        if key == BDE_TARGET_KEY:
+            if len(payload) != 4:
+                return None
+            (target,) = struct.unpack("<f", payload)
+            return target if target in BDE_TARGETS else None
         if key in BDE_FAN_LEVELS:
             if len(payload) != 2:
                 return None
@@ -350,9 +414,7 @@ class Decoder:
             # Reported BDE switching state; not a measured flap position.
             return bool(payload[0]) if payload[0] in (0, 1) else None
         if key == "intensive_ventilation":
-            # BDE request bit: verified at 30/120 min and against manual level 4.
-            # Other bits (including observed 0x0800) are independent.
-            return bool(int.from_bytes(payload, "little") & 0x40)
+            return intensive_flag(payload)
         if key.startswith("raw_"):
             return payload.hex()
         if key in ("filter_days", "uptime") or key.startswith("counter_"):

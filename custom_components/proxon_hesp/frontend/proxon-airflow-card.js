@@ -290,6 +290,7 @@
         display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
         margin: 6px 0 -10px; gap: 2px;
       }
+      .switch-states:has(+ .filter-notice:not([hidden])) { margin-bottom: 0; }
       .switch-state {
         position: relative; display: flex; align-items: center; justify-content: center;
         gap: 7px; padding: 4px 6px; min-width: 0; min-height: 44px;
@@ -648,7 +649,10 @@
           aspect-ratio: 1080 / 447;
         }
         :is(${PORTS}) { min-width: 91px; }
-        :is(${PORTS}) .reading { min-height: 50px; padding: 6px; }
+        /* Leave space between the two touch targets even with a two-line status. */
+        :is(${PORTS}) .reading { min-height: 50px; padding: 3px 5px; gap: 2px; }
+        .readout--outside, .readout--extract { translate: 0 calc(-50% - 5px); }
+        .readout--exhaust, .readout--supply { translate: 0 calc(-50% + 5px); }
         .metric-name { font-size: .68rem; }
         .metric-value { font-size: .95rem; }
         :is(${PORTS}) .metric-value { font-size: 1.13rem; }
@@ -937,21 +941,29 @@
   function resolveBindings(registry, { deviceId, overrides }) {
     const devices = new Map();
     for (const entity of Object.values(registry ?? {})) {
-      if (entity.platform !== DOMAIN || !entity.device_id) continue;
+      if (entity?.platform !== DOMAIN || !entity.device_id || typeof entity.entity_id !== "string") continue;
       const role = ROLES.get(entity.translation_key);
       if (!role) continue;
       const domain = BINARY_KEYS.has(role) ? "binary_sensor" : "sensor";
-      if (entity.disabled_by && SWITCH_STATES.some(({ key }) => key === role)) continue;
+      if (entity.disabled_by) continue;
       if (!entity.entity_id.startsWith(`${domain}.`)) continue;
       if (!devices.has(entity.device_id)) devices.set(entity.device_id, {});
-      devices.get(entity.device_id)[role] = entity.entity_id;
+      const fields = devices.get(entity.device_id);
+      // During a registry transition the old and new entity may coexist.
+      // Insertion order cannot identify the current source.
+      fields[role] = Object.hasOwn(fields, role) ? null : entity.entity_id;
     }
     for (const [id, entities] of devices) {
-      if (!GATEWAY_ROLES.some((key) => entities[key])) devices.delete(id);
+      if (!GATEWAY_ROLES.some((key) => Object.hasOwn(entities, key))) devices.delete(id);
     }
-    const detected = devices.get(deviceId ?? (devices.size === 1 ? devices.keys().next().value : undefined));
+    const selected = deviceId ?? (devices.size === 1 ? devices.keys().next().value : undefined);
+    const detected = devices.get(selected);
     return {
+      selected,
       detected,
+      // Duplicate diagnostics are not equivalent to disabled diagnostics.
+      ambiguousGateway: ["connection", "last_update"].some(key =>
+        detected?.[key] === null && !Object.hasOwn(overrides, key)),
       entities: { ...detected, ...overrides },
       missingDevice: !detected && !Object.keys(overrides).length
         ? !deviceId && devices.size > 1 ? "Bitte PROXON-Zentralgerät auswählen" : "Kein PROXON-Zentralgerät gefunden"
@@ -959,50 +971,96 @@
     };
   }
 
-  function receiverState(states, bindings, now, maximumAge) {
+  function receiverState(states, bindings, now, { maximumAge, showSwitchStates }, gateway) {
     const { entities, detected, missingDevice } = bindings;
     if (missingDevice) return { status: missingDevice };
-    if (entities.connection) {
-      const connection = states[entities.connection]?.state;
-      if (connection === "off") return { status: "Verbindung getrennt" };
-      if (connection !== "on") return { status: "Verbindung unbekannt" };
-    }
-    if (!entities.last_update && detected) {
-      // PROXON's enabled measurement entities already expire per data point.
-      const available = FIELDS.some(({ key }) => {
-        const state = states[entities[key]];
-        return key === "bypass_status"
-          ? state?.state === "on" || state?.state === "off"
-          : numericState(state) !== null;
-      });
-      return available ? { status: "Messwerte verfügbar", fresh: true } : { status: "Keine Daten" };
-    }
-    const receipt = states[entities.last_update]?.state;
-    const received = /^\d{4}-\d{2}-\d{2}T.+(?:Z|[+-]\d{2}:\d{2})$/.test(receipt ?? "")
+    const receipt = stateOf(states[entities.last_update]);
+    const received = /^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)$/.test(receipt ?? "")
       ? Date.parse(receipt)
       : NaN;
-    if (!Number.isFinite(received) || received > now) return { status: "Empfangszeit fehlt" };
+    const valid = Number.isFinite(received) && received <= now;
+    if (entities.connection) {
+      const connection = stateOf(states[entities.connection]);
+      if (connection === "off") {
+        if (valid && !(received <= gateway.lastSeen)) gateway.lastSeen = received;
+        gateway.disconnected = true;
+        return { status: "Verbindung getrennt" };
+      }
+      if (connection !== "on") return { status: "Verbindung unbekannt" };
+    }
+    if (bindings.ambiguousGateway) return { status: "Verbindung unbekannt" };
+    if (!entities.last_update && detected) {
+      // PROXON's enabled measurement entities already expire per data point.
+      gateway.disconnected = false;
+      gateway.lastSeen = undefined;
+      const available = FIELDS.some(({ key, rawKey }) => {
+        const source = states[entities[key]];
+        if (key === "bypass_status") return ["on", "off"].includes(stateOf(source));
+        return measurement(key, source) !== null
+          || (rawKey && measurement(rawKey, states[entities[rawKey]]) !== null);
+      }) || measurement("filter_days", states[entities.filter_days]) === 0
+        || (showSwitchStates && SWITCH_STATES.some(({ key }) => ["on", "off"].includes(stateOf(states[entities[key]]))));
+      return available ? { status: "Messwerte verfügbar", fresh: true } : { status: "Keine Daten" };
+    }
+    if (!valid) return { status: "Empfangszeit fehlt" };
+    // Connection is TCP only. On reconnect the diagnostic timestamp can
+    // still describe the previous session until a new message arrives.
+    if (gateway.disconnected && gateway.lastSeen !== undefined && received <= gateway.lastSeen) {
+      return { status: "Daten veraltet" };
+    }
+    gateway.lastSeen = received;
+    gateway.disconnected = false;
     const expires = received + maximumAge;
     if (expires <= now) return { status: "Daten veraltet" };
     return { status: "Empfang aktiv", fresh: true, expires };
   }
 
-  function numericState(entity) {
+  function stateOf(entity) {
+    // A registry placeholder can carry a previous value while HA reloads.
     const value = entity?.state;
-    if (typeof value !== "string" || !value.trim()) return null;
+    return !entity?.attributes?.restored && typeof value === "string" ? value : undefined;
+  }
+
+  function numericState(entity) {
+    const value = stateOf(entity);
+    // Number() alone accepts whitespace and hexadecimal or binary literals.
+    if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value ?? "")) return null;
     const number = Number(value);
     return Number.isFinite(number) ? number : null;
   }
 
-  function celsiusState(entity) {
-    const value = numericState(entity);
+  function celsiusState(entity, value = numericState(entity)) {
     if (value === null) return null;
+    let celsius;
     switch (entity.attributes?.unit_of_measurement ?? "°C") {
-      case "°C": return value;
-      case "°F": return (value - 32) * 5 / 9;
-      case "K": return value - 273.15;
+      case "°C": celsius = value; break;
+      case "°F": celsius = (value - 32) * 5 / 9; break;
+      case "K": celsius = value - 273.15; break;
       default: return null;
     }
+    return celsius >= -50 && celsius <= 150 ? celsius : null;
+  }
+
+  function measurement(key, entity) {
+    // Match the receive sanity checks, including explicit YAML assignments.
+    const value = numericState(entity);
+    if (value === null) return null;
+    const unit = entity.attributes?.unit_of_measurement;
+    if (unit != null && typeof unit !== "string") return null;
+    if (key.endsWith("_rpm")) {
+      return (!unit || /^(rpm|U\/min|1\/min|min⁻¹)$/i.test(unit))
+        && value >= 0 && value <= 10000 ? value : null;
+    }
+    if (key.endsWith("_percent")) return (!unit || unit === "%") && value >= 0 && value <= 100 ? value : null;
+    if (key.endsWith("_raw")) return !unit && value >= 0 && value <= 10000 ? value : null;
+    if (key === "filter_days") {
+      return (!unit || ["d", "h", "min", "s", "ms", "μs", "w", "m", "y"].includes(unit))
+        && value >= 0 ? value : null;
+    }
+    if (key === "controller_fan_level") {
+      return !unit && Number.isInteger(value) && value >= 1 && value <= 4 ? value : null;
+    }
+    return celsiusState(entity, value) === null ? null : value;
   }
 
   function temperatureTone(temperature, reference) {
@@ -1041,6 +1099,9 @@
   class ProxonAirflowCard extends HTMLElement {
     constructor() {
       super();
+      this.origins = new WeakMap();
+      this.session = 0;
+      this.gateways = new Map();
       this.attachShadow({ mode: "open" }).innerHTML = TEMPLATE;
       this.heading = this.shadowRoot.querySelector("h2");
       this.receiver = this.shadowRoot.querySelector(".receiver");
@@ -1120,7 +1181,7 @@
 
     openDetails(key) {
       const entityId = this.fields.get(key)?.entityId ?? this.bindings?.entities[key];
-      if (!this.ha?.states[entityId]) return;
+      if (!this.reports?.[entityId]) return;
       this.dispatchEvent(new CustomEvent("hass-more-info", {
         detail: { entityId },
         bubbles: true,
@@ -1163,6 +1224,7 @@
     }
 
     set hass(hass) {
+      hass ??= { connected: false, language: this.ha?.language, themes: this.ha?.themes };
       this.ha = hass;
       setIfChanged(this.diagram.dataset, "theme", hass.themes?.darkMode === true ? "dark" : "light");
       if (this.language !== hass.language) {
@@ -1214,19 +1276,49 @@
       return { columns: 12, rows: "auto" };
     }
 
+    // HA can reuse the previous state objects when reconnecting or replacing
+    // registry entries. New reports may legitimately have unchanged timestamps.
+    currentReports(online) {
+      const reports = Object.create(null);
+      if (!online) this.session++;
+      for (const [key, id] of Object.entries(this.bindings.entities)) {
+        const obj = id && this.ha.states?.[id];
+        if (!obj || typeof obj !== "object") continue;
+        const origin = [this.session, this.bindings.selected, key, id].join("/");
+        if (!online) this.origins.set(obj, null);
+        else if (!this.origins.has(obj)) this.origins.set(obj, origin);
+        if (this.origins.get(obj) === origin) reports[id] = obj;
+      }
+      return reports;
+    }
+
     render() {
       if (!this.config || !this.ha || !this.isConnected) return;
-      const { states, entities: registry } = this.ha;
+      const registry = this.ha.entities;
+      const now = Date.now();
       if (!this.bindings || this.registry !== registry) {
         this.registry = registry;
         this.bindings = resolveBindings(registry, this.config);
+        // A rename or an explicit selection of the same diagnostic does not
+        // change the gateway. Keep a pending reconnect across editor previews.
+        const { selected, detected } = this.bindings;
+        const sources = ["connection", "last_update"].map(key =>
+          this.config.overrides[key] === detected?.[key] ? undefined : this.config.overrides[key]);
+        const source = [selected, ...sources].join("/");
+        for (const [id, gateway] of this.gateways) {
+          if (id !== source && !(gateway.lastSeen > now - PROXON_MAX_AGE_SECONDS * SECOND)) {
+            this.gateways.delete(id);
+          }
+        }
+        if (!this.gateways.has(source)) this.gateways.set(source, {});
+        this.gateway = this.gateways.get(source);
       }
-      const now = Date.now();
       // The companion app can retain the last HA snapshot while disconnected.
       const offline = this.ha.connected === false || this.ha.connection?.connected === false;
+      this.reports = this.currentReports(!offline);
       const receiver = offline ? { status: "HA getrennt" }
-        : receiverState(states, this.bindings, now, this.config.maximumAge);
-      this.renderReadings(offline ? {} : states, this.bindings.entities, receiver, receiver.fresh === true);
+        : receiverState(this.reports, this.bindings, now, this.config, this.gateway);
+      this.renderReadings(this.reports, this.bindings.entities, receiver, receiver.fresh === true);
       clearTimeout(this.timer);
       this.timer = receiver.expires === undefined ? undefined : setTimeout(() => this.render(), receiver.expires - now);
     }
@@ -1238,7 +1330,7 @@
         if (button.hidden) continue;
         visible = true;
         const source = states[entities[key]];
-        const state = fresh ? source?.state : undefined;
+        const state = fresh ? stateOf(source) : undefined;
         const known = state === "on" || state === "off";
         const inferred = known && key === "bde_green_led" && source.attributes?.state_basis === "inferred_continuity";
         const label = known ? this.text(state === "on" ? "Ein" : "Aus") : "–";
@@ -1261,8 +1353,8 @@
       // HA's last_updated can stay unchanged even as a stable value is received.
       setIfChanged(this.receiver.dataset, "state", fresh ? "fresh" : "unknown");
       setIfChanged(this.diagram.dataset, "receipt", fresh ? "fresh" : "unavailable");
-      const stage = fresh ? numericState(states[entities.controller_fan_level]) : null;
-      if (Number.isInteger(stage) && stage >= 1 && stage <= 4) {
+      const stage = fresh ? measurement("controller_fan_level", states[entities.controller_fan_level]) : null;
+      if (stage !== null) {
         setIfChanged(this.diagram.dataset, "fanStage", String(stage));
       } else if (this.diagram.dataset.fanStage !== undefined) {
         delete this.diagram.dataset.fanStage;
@@ -1275,17 +1367,17 @@
       };
       setIfChanged(this.diagram.dataset, "supplyTone", outletTones.supply_temperature);
       setIfChanged(this.diagram.dataset, "exhaustTone", outletTones.exhaust_temperature);
-      const compressorRunning = fresh && numericState(states[entities.compressor_rpm]) > 0;
+      const compressorRunning = fresh && measurement("compressor_rpm", states[entities.compressor_rpm]) > 0;
       const coilTones = {};
       for (const { key, position, inlet, fan } of COILS) {
         // Compare with the local inlet air. Mode selection and valve indications describe different signals.
-        const tone = compressorRunning && numericState(states[entities[fan]]) > 0
+        const tone = compressorRunning && measurement(fan, states[entities[fan]]) > 0
           ? temperatureTone(celsiusState(states[entities[key]]), celsiusState(states[entities[inlet]]))
           : "unknown";
         coilTones[key] = tone;
         setIfChanged(this.diagram.dataset, `${position}Tone`, tone);
       }
-      const remainingDays = fresh ? numericState(states[entities.filter_days]) : null;
+      const remainingDays = fresh ? measurement("filter_days", states[entities.filter_days]) : null;
       const filterDue = remainingDays === 0;
       setIfChanged(this.diagram.dataset, "filterState", filterDue ? "due" : "neutral");
       setIfChanged(this.filterNotice, "hidden", !filterDue);
@@ -1298,18 +1390,17 @@
         const isPercent = key.endsWith("_percent");
         const isDrive = key.endsWith("_rpm");
         if (optionalControl) setIfChanged(optionalControl, "hidden", !entityId && !rawEntityId);
-        const reading = fresh && !isBypass ? numericState(source) : null;
-        const known = reading !== null && (!isDrive || reading >= 0)
-          && (!isPercent || (reading >= 0 && reading <= 100));
-        const rawReading = fresh && rawEntityId ? numericState(states[rawEntityId]) : null;
-        const rawKnown = rawReading !== null && rawReading >= 0 && rawReading <= 10000;
+        const reading = fresh && !isBypass ? measurement(key, source) : null;
+        const known = reading !== null;
+        const rawReading = fresh && rawEntityId ? measurement(rawKey, states[rawEntityId]) : null;
+        const rawKnown = rawReading !== null;
         const showRaw = rawEntityId && (!entityId || (!known && rawKnown));
         field.entityId = showRaw ? rawEntityId : entityId;
         if (rawKey) {
           setStyle(button.style, "--fan-control", known ? `${reading}%` : "");
         }
         if (detailName) setIfChanged(detailName, "textContent", this.text(showRaw ? "Stellwert (Rohwert)" : name));
-        const bypassKnown = isBypass && fresh && (source?.state === "on" || source?.state === "off");
+        const bypassKnown = isBypass && fresh && ["on", "off"].includes(stateOf(source));
         const state = !(known || (showRaw && rawKnown)) ? "unknown" : isDrive && reading > 0 ? "running" : "stopped";
         setIfChanged(button, "disabled", !states[field.entityId]);
         setIfChanged(button.dataset, "state", bypassKnown ? source.state : state);

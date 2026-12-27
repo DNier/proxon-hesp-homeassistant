@@ -23,6 +23,7 @@ from custom_components.proxon_hesp.const import (
     CONF_PROFILE,
     CONF_T300_CLOCK_MINUTE_QUALIFICATION,
     CONF_T300_CONTROL_GUARD_CREATED,
+    CONF_T300_CONTROL_SETTINGS,
     CONF_T300_LEGIONELLA_CONTROL,
     CONF_T300_READ_STRATEGY,
     CONF_T300_REFERENCE_RECOVERY,
@@ -92,7 +93,10 @@ async def reference_state(hass, monkeypatch):
     class ReferencePort:
         cleanup_failed = callback_failed = False
 
-        def __init__(self, config, *, reference_read_only=False):
+        def __init__(
+            self, config, *, reference_read_only=False, counter_snapshot_allowed=False
+        ):
+            assert counter_snapshot_allowed is True
             assert reference_read_only is True
             self.config = config
             self.reference_read_only = True
@@ -206,12 +210,24 @@ async def test_disabled_options_select_reference_without_probe_reload_or_activat
             form["flow_id"], {CONF_T300_READ_STRATEGY: T300_READ_ESPHOME_REFERENCE}
         )
         assert result["step_id"] == "t300_read"
-        result = await hass.config_entries.options.async_configure(form["flow_id"], {})
+        field = next(
+            k for k in result["data_schema"].schema if k == CONF_T300_CONTROL_SETTINGS
+        )
+        assert field.description["suggested_value"] == []
+        review = await hass.config_entries.options.async_configure(form["flow_id"], {})
+        assert review["step_id"] == "t300_controls"
+        assert entry.options == original
+        result = await hass.config_entries.options.async_configure(
+            form["flow_id"], {"confirm": True}
+        )
         await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert entry.options == {
         **original,
+        CONF_T300_LEGIONELLA_CONTROL: False,
+        CONF_T300_CLOCK_MINUTE_QUALIFICATION: False,
         CONF_T300_READ_STRATEGY: T300_READ_ESPHOME_REFERENCE,
+        CONF_T300_CONTROL_SETTINGS: [],
     }
     assert before == (
         entry.entry_id,
@@ -262,7 +278,7 @@ async def test_reference_setup_ignores_saved_write_optins_and_owns_only_reader(
     reference_state.prepare.assert_not_called()
     reference_state.load_guard.assert_awaited_once_with(hass, entry)
     entities = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
-    assert len(entities) == 23
+    assert len(entities) == 25
     (gap,) = (
         e for e in entities if e.translation_key == "t300_settings_changed_after_gap"
     )
@@ -757,6 +773,8 @@ async def test_strategy_roundtrip_keeps_entities_device_and_user_metadata(
             f"{entry.unique_id}_pv_priority_configured",
             f"{entry.unique_id}_legionella_configured",
             f"{entry.unique_id}_settings_changed_after_gap",
+            f"{entry.unique_id}_clock_observed_local",
+            f"{entry.unique_id}_clock_difference_at_check",
         }
         hass.config_entries.async_update_entry(
             entry,
@@ -858,13 +876,20 @@ async def test_retry_option_does_not_clear_saved_stop_or_enable_entry(
         options={CONF_T300_REFERENCE_STOPPED: True}, disabled=True
     )
     form = await hass.config_entries.options.async_init(entry.entry_id)
-    read = await hass.config_entries.options.async_configure(form["flow_id"], {})
-    assert read["step_id"] == "t300_read"
-    result = await hass.config_entries.options.async_configure(
-        form["flow_id"], {CONF_T300_REFERENCE_RECOVERY: True}
+    saved = dict(entry.options)
+    result = await hass.config_entries.options.async_configure(form["flow_id"], {})
+    assert result["errors"] == {"base": "t300_reference_stopped"}
+    mixed = await hass.config_entries.options.async_configure(
+        form["flow_id"],
+        {CONF_T300_READ_STRATEGY: T300_READ_STANDARD, CONF_T300_REFERENCE_RESET: True},
     )
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert entry.options[CONF_T300_REFERENCE_RECOVERY] is True
+    assert mixed["errors"] == {"base": "t300_reference_reset_requires_disabled"}
+    for hidden in (CONF_T300_REFERENCE_RECOVERY, CONF_T300_CONTROL_SETTINGS):
+        with pytest.raises(InvalidData):
+            await hass.config_entries.options.async_configure(
+                form["flow_id"], {hidden: True}
+            )
+    assert entry.options == saved
     assert entry.options[CONF_T300_REFERENCE_STOPPED] is True
     assert entry.disabled_by is ConfigEntryDisabler.USER
     reference_state.strict.assert_not_called()

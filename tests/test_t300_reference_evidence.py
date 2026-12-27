@@ -54,6 +54,13 @@ def record(recorder, function=3, address=0, count=4, *, words=None, error=None):
 
 async def journal(hass, tmp_path, *, failed=False, control_strategy=None):
     hass.config.config_dir = str(tmp_path)
+    # Recreate archived H201 metadata only in the offline test file.
+    # Current runtime must reject this old profile as a writer.
+    legacy = control_strategy == T300_READ_ESPHOME_CLOCK
+    if legacy:
+        with pytest.raises(ValueError, match="invalid_reference_control_mode"):
+            T300EvidenceRecorder(control_strategy=control_strategy)
+        control_strategy = T300_READ_ESPHOME_D04
     acquisition = T300Acquisition(
         hass,
         reference_read_only=control_strategy is None,
@@ -73,7 +80,13 @@ async def journal(hass, tmp_path, *, failed=False, control_strategy=None):
                 break
     finally:
         await acquisition.stop("reference_read_failure" if failed else "manual")
-    return acquisition, tmp_path / "proxon_hesp" / status["journal_file"]
+    path = tmp_path / "proxon_hesp" / status["journal_file"]
+    if legacy:
+        rows = [json.loads(line) for line in path.read_text().splitlines()]
+        for row in (rows[0], rows[-1]):
+            row.update(read_strategy=T300_READ_ESPHOME_CLOCK, control_mode="h201")
+        write_rows(path, rows)
+    return acquisition, path
 
 
 def write_rows(path, rows):

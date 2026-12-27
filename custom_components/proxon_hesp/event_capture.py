@@ -6,7 +6,7 @@ from collections import deque
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 
-from .capture import MAX_LABEL_LENGTH, Capture, validate_observation_text
+from .capture import MAX_LABEL_LENGTH, Capture, copy_chunks, validate_observation_text
 from .const import STALE_SECONDS
 
 PRE_SECONDS = 180
@@ -25,6 +25,26 @@ MAX_CLOCK_SKEW_SECONDS = 1.0
 MAX_CAPTURES = 4
 MAX_EVENTS = 32
 EVENT_STATUSES = ("disabled", "waiting", "recording", "ready")
+
+
+def _fresh_edge(
+    previous: tuple[bool, float] | None, current: tuple[bool, float], now: float
+) -> bool:
+    """Require two fresh samples in receipt order, even within a single read."""
+    return (
+        previous is not None
+        and previous[0] != current[0]
+        and now - STALE_SECONDS < previous[1] <= current[1] <= now
+    )
+
+
+def _copy_window(window: dict) -> dict:
+    # Up to three archived windows contain 49,152 flat chunk rows. Use the
+    # same independent copies as a live capture, keeping metadata recursive.
+    return {
+        key: copy_chunks(value) if key == "chunks" else deepcopy(value)
+        for key, value in window.items()
+    }
 
 
 class EventCapture:
@@ -119,13 +139,12 @@ class EventCapture:
             return None
         start, _, first_utc, _ = recent[0]
         previous, previous_utc = start, first_utc
+        zero_offset = timedelta(0)
         for stamp, _, received, _ in recent:
             if (
                 not isinstance(received, datetime)
                 or received.tzinfo is None
-                or received.utcoffset() != timedelta(0)
-                or not isinstance(first_utc, datetime)
-                or first_utc.tzinfo is None
+                or received.utcoffset() != zero_offset
                 or stamp < previous
                 or received < previous_utc
                 or received > exported
@@ -172,26 +191,22 @@ class EventCapture:
             "clock_skew_tolerance_seconds": MAX_CLOCK_SKEW_SECONDS,
         }
 
-    def observe_rpm(self, rpm):
+    def observe_rpm(self, rpm, *, since=None):
         """Called only for checksum-, identity- and range-validated readings."""
         if not self.enabled:
             return
         now = time.monotonic()
         running = rpm > 0
         previous = self.baseline
-        self.baseline = (running, now)
+        self.baseline = (running, now if since is None else since)
         # Initial data, reconnects and stale gaps establish a new baseline.
-        if (
-            previous is None
-            or now - previous[1] >= STALE_SECONDS
-            or previous[0] == running
-        ):
+        if not _fresh_edge(previous, self.baseline, now):
             return
         self._record_event(
             now, "compressor_started" if running else "compressor_stopped", rpm=rpm
         )
 
-    def observe_status(self, raw):
+    def observe_status(self, raw, *, since=None):
         """Observe bit 28 of a validated 0208 response, without assigning meaning."""
         if not self.enabled:
             return
@@ -199,12 +214,8 @@ class EventCapture:
         word = int.from_bytes(bytes.fromhex(raw), "little")
         active = bool(word & (1 << 28))
         previous = self.status_baseline
-        self.status_baseline = (active, now)
-        if (
-            previous is None
-            or now - previous[1] >= STALE_SECONDS
-            or previous[0] == active
-        ):
+        self.status_baseline = (active, now if since is None else since)
+        if not _fresh_edge(previous, self.status_baseline, now):
             return
         self._record_event(now, "status_0208_bit_28_changed", active=active, raw=raw)
 
@@ -231,7 +242,7 @@ class EventCapture:
             "joined_existing_capture": joined,
         }
 
-    def observe_raw_bit(self, key, raw):
+    def observe_raw_bit(self, key, raw, *, since=None):
         """Record exact decoder-validated bit edges, without a PTC interpretation."""
         if not self.enabled or key not in RAW_BIT_TRIGGERS:
             return
@@ -239,12 +250,9 @@ class EventCapture:
         bit = RAW_BIT_TRIGGERS[key]
         active = bool(int.from_bytes(bytes.fromhex(raw), "little") & (1 << bit))
         previous = self.raw_bit_baselines.get(key)
-        self.raw_bit_baselines[key] = (active, now)
-        if (
-            previous is None
-            or now - previous[1] >= STALE_SECONDS
-            or previous[0] == active
-        ):
+        current = (active, now if since is None else since)
+        self.raw_bit_baselines[key] = current
+        if not _fresh_edge(previous, current, now):
             return
         self._record_event(
             now,
@@ -350,5 +358,7 @@ class EventCapture:
     def export(self):
         return {
             **self._export_current(),
-            "previous_captures": deepcopy(self.previous_captures),
+            "previous_captures": [
+                _copy_window(item) for item in self.previous_captures
+            ],
         }

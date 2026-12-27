@@ -44,6 +44,11 @@ def validate_observation_text(value: str, limit: int) -> str:
     return value.strip()
 
 
+def copy_chunks(chunks: list[dict]) -> list[dict]:
+    """Detach every row. The stored chunk fields are an integer and a hex string."""
+    return [chunk.copy() for chunk in chunks]
+
+
 class Capture:
     def __init__(
         self, duration: int = DURATION, on_change: Callable[[], None] | None = None
@@ -54,6 +59,9 @@ class Capture:
         self._reset()
 
     def _reset(self):
+        # A local backup review must not survive replacement, even if the
+        # system clock repeats. This token is never serialized or exported.
+        self.window_token = object()
         if self.timer is not None:
             self.timer.cancel()
             self.timer = None
@@ -165,6 +173,6 @@ class Capture:
         return {
             "format_version": 3,
             **self.summary(),
-            "chunks": [dict(chunk) for chunk in self.chunks],
+            "chunks": copy_chunks(self.chunks),
             "observations": [dict(marker) for marker in self.observations],
         }

@@ -17,6 +17,10 @@ from custom_components.proxon_hesp.const import (
 from custom_components.proxon_hesp.const import (
     CONF_T300_LEGIONELLA_CONTROL as D04,
 )
+from custom_components.proxon_hesp.const import (
+    CONF_T300_READ_STRATEGY,
+    T300_READ_ESPHOME_TARGET,
+)
 from custom_components.proxon_hesp.t300_commands import WritePolicy
 from custom_components.proxon_hesp.t300_write_guard import WriteGuardError
 from custom_components.proxon_hesp.t300_write_plan import WriteRange
@@ -398,7 +402,7 @@ async def test_optional_target_requires_a_separately_sourced_bounded_range(conte
         await prepare(context, policy)
     hass, entry, _, _ = context
     hass.config_entries.async_update_entry(
-        entry, options={module.CONF_T300_READ_STRATEGY: module.T300_READ_ESPHOME_TARGET}
+        entry, options={CONF_T300_READ_STRATEGY: T300_READ_ESPHOME_TARGET}
     )
     owner = await prepare(context, policy)
     assert owner.policy == policy

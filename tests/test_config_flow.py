@@ -123,6 +123,19 @@ async def test_loaded_reconfigure_switches_receiver_only_for_a_new_endpoint(
                 },
                 data=changes,
             )
+            if change_endpoint:
+                assert result["errors"] == {"base": "p2_capture_active"}
+                probe.assert_not_awaited()
+                runtime.capture.feed(frames["0xe1"])
+                runtime.capture.stop()
+                result = await hass.config_entries.flow.async_configure(
+                    result["flow_id"], changes
+                )
+                assert result["step_id"] == "p2_capture_backup"
+                probe.assert_not_awaited()
+                result = await hass.config_entries.flow.async_configure(
+                    result["flow_id"], {"saved": True}
+                )
             hass.config_entries.async_update_entry(
                 entry, options={CONF_CAPTURE_DURATION: 60}
             )
@@ -135,6 +148,8 @@ async def test_loaded_reconfigure_switches_receiver_only_for_a_new_endpoint(
         if change_endpoint:
             assert connections == [("gateway.test", 4196), ("new-gateway.test", 4296)]
             assert entry.runtime_data is not runtime
+            assert entry.runtime_data.capture.reason == "idle"
+            assert not entry.runtime_data.capture.chunks
             probe.assert_awaited_once()
         else:
             assert connections == [("gateway.test", 4196)]

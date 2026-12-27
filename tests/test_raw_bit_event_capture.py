@@ -414,7 +414,9 @@ async def test_ha_receive_validates_exact_sources_fragmentation_reconnect_and_no
         options={CONF_EVENT_CAPTURE: True},
     )
     entry.add_to_hass(hass)
-    with patch("asyncio.open_connection", side_effect=connect) as connector:
+    with patch(
+        "custom_components.proxon_hesp.hesp.transport.open_stream", side_effect=connect
+    ) as connector:
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
         runtime = entry.runtime_data

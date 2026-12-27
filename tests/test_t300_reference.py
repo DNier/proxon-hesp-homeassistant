@@ -403,11 +403,11 @@ async def test_candidate_service_and_all_control_methods_refuse_before_io(
             return_response=True,
         )
     assert not owner.acquisition.recording
+    assert not hasattr(owner, "async_qualify_clock_minute")
     actions = [
         owner.async_set_legionella(True),
         owner.async_set_target_temperature(50),
         owner.async_set_device_datetime(None),
-        owner.async_qualify_clock_minute(expected_words=[], target_minute=1),
         owner.async_reconcile_clock_minute(expected_words=[], operation_id="synthetic"),
     ]
     for action in actions:

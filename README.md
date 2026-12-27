@@ -7,6 +7,10 @@ weiter wie gewohnt.
 
 Das Projekt wird unabhängig von Zimmermann entwickelt. [English overview](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/README.en.md)
 
+**Versionsstand.** Diese Übersicht beschreibt die Vorabversion **0.19.0**.
+Die [Versionshinweise](RELEASE_NOTES.md) zeigen, welche Funktionen
+deine installierte Version enthält.
+
 Ab Version 0.17.0 kann eine separat angeschlossene **PROXON T300** mit
 Softwarekennung `0038` als eigenes Gerät eingerichtet werden. Das ausdrücklich
 gewählte T300-Profil liest Modbus-Register im 30-Sekunden-Intervall.
@@ -28,17 +32,19 @@ Zimmermann. [Luftstromschema in der PROXON-Bedienungsanleitung (PDF, Seite 2)](h
 
 ## Voraussetzungen
 
-- **Home Assistant ab 2026.12.0** für 0.17.x und die Vorabversion von 0.18.1.
+- **Home Assistant ab 2026.12.0**.
 - **HESP-Referenz: PROXON P2** mit LT-ZIM V1.6, PTC 4× V1.2 und BDE Comfort.
   Für die **FWT 2-L** ist ein begrenzter lesender Umfang durch
-  Community-Vergleiche belegt. Vergleiche deine Ausstattung mit der
+  Community-Vergleiche belegt. Für die **FWT 2-R** liegt bislang nur eine
+  Offline-Auswertung vor. Vergleiche deine Ausstattung mit der
   [Kompatibilitätsübersicht](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/docs/COMPATIBILITY.md).
 - **HESP: transparentes RS485-zu-TCP-Gateway** am unterstützten Busabschnitt,
   eingestellt auf **19200 Baud, 8N1**. Das Bedienteil (BDE) bleibt angeschlossen.
   HESP wird direkt übertragen und benötigt kein Modbus-Modul, MQTT oder Cloud-Konto.
 - **T300: eigener RS485-Anschluss und eigenes Gateway**, eingestellt auf
   **19200 Baud, 8E1**, im transparenten RTU-über-TCP-Betrieb. Die bestätigte
-  Modbus-Adresse angeben; der Standardwert ist **20**.
+  Modbus-Adresse angeben. Der Standardwert ist **20**. Keinen weiteren
+  Modbus-Master parallel betreiben.
 
 ## Was die Integration bietet
 
@@ -54,16 +60,30 @@ Für das HESP-Profil:
   grünen LED, weitere Heizkonstellationen, einen Kühlzustand und weitere
   Zustände der Regler-Luftstufe frei.
 - Bei aktivierter P2-Referenzoption zeigt der [Diagnoseexport](docs/DIAGNOSTICS.md#luftstufen-am-bedienteil)
-  empfangene BDE-Antworten zu Reglerstufe, Anforderung, gespeicherter
-  Eco-Stufe und Intensivlüftung. Die Diagnose selbst sendet keine Abfragen.
+  empfangene BDE-Antworten zu Betriebsart, zentralem Sollwert, Reglerstufe,
+  Anforderung, gespeicherter Eco-Stufe, Intensivlüftung und ihrer Vorwahl.
+  Die Diagnose selbst sendet keine Abfragen.
+- Der optionale [Zeitstatus der Intensivlüftung](docs/DIAGNOSTICS.md#zeitstatus-und-sollwert)
+  zeigt die zuletzt gelesene Vorwahl und die beim Start bestätigte Dauer
+  getrennt. Eine Schätzung erfordert einen bestätigten HA-Start und
+  durchgehenden Empfang.
+- Im Entwicklungsstand gibt es für die P2 zwei optionale Sensoren zur
+  [Eco-Auswahl und zum Luftstufenvergleich](docs/GETTING_STARTED.md#luftstufen-vergleichen).
+  Sie zeigen die bestätigte Feststufe und Abweichungen zwischen Anforderung
+  und Regler. Der Vergleich löst keine Nachregelung aus.
 - Die experimentelle [P2-Bedienung](docs/GETTING_STARTED.md#bedienteil-der-p2)
-  bietet vier einzeln freizugebende Funktionen. Du kannst zwischen **Komfort
-  und Eco Winter** wählen, in Eco Winter die **feste Stufe 2 oder 3** setzen
+  behält vier einzelne Berechtigungen. Den
+  [Wechsel der Betriebsart](docs/DIAGNOSTICS.md#betriebsart-und-freigaben)
+  sperrt HA auch für Automationen. Ob die Freigaben für Wärmeelemente und
+  aktive Kühlung erhalten bleiben, ist offen. Wechsle am BDE und prüfe sie dort.
+  Du kannst in Eco Winter die **feste Stufe 2 oder 3** setzen
   und in Komfort den **Sollwert 20,5 oder 21,0 °C** wählen oder die
   **Intensivlüftung** mit voreingestellten 30 Minuten schalten.
   Alle vier Funktionen sind standardmäßig aus und erfordern einen stehenden
   Verdichter. Die Freigabe allein startet keine Abfrage. Die Bedienung aus
-  Home Assistant wurde bislang offline geprüft.
+  Home Assistant wurde bislang offline geprüft. Bei einer
+  [unbestätigten Änderung](docs/DIAGNOSTICS.md#offene-p2-aufträge-ab-019)
+  zuerst am BDE nachsehen und den Auftrag nicht wiederholen.
 - [Frischluftabweichung](docs/GETTING_STARTED.md#frischluftabweichung)
   vergleicht T3 bei laufendem Zuluftlüfter mit einem wählbaren Außenfühler.
 - Optionale **Rückwärmzahl (Schätzung)** für das P2-Referenzgerät. Der Wert
@@ -74,39 +94,44 @@ Für das HESP-Profil:
 - Optionale [Heizraum-Überwachung](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/docs/ROOMS.md)
   mit vorhandenen Home-Assistant-Entitäten.
 - Optionaler [Gerätezeitabgleich](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/docs/CLOCK_SYNC.md)
-  per Schaltfläche oder über den standardmäßig ausgeschalteten Schalter für
-  Sommer- und Winterzeit. Beim Einschalten kann der Schalter die Gerätezeit
-  sofort korrigieren.
+  für die bestätigte P2-Konfiguration. Neben der manuellen Schaltfläche gibt
+  es zwei getrennte Schalter für Zeitumstellungen und für die Rückkehr nach
+  einer längeren Empfangspause. Beide sind zunächst aus. Den Schalter für die
+  Rückkehr zuerst in der Entitätsverwaltung aktivieren. Die Sommerzeitoption
+  kann schon beim Einschalten die Uhr korrigieren. Automatisierte Aufrufe der
+  Schaltfläche sind auf den geprüften Zeitumstellungstermin beschränkt.
 
-Das T300-Profil **Nur lesen · Basis** umfasst **18 Entitäten**. Neun sind aktiviert.
+Das T300-Profil **Basis** startet lesend mit **18 Entitäten**. Neun sind aktiviert.
 Acht Diagnosen und die [Warmwasserprognose](docs/T300_FORECAST.md) sind
-standardmäßig deaktiviert. **Nur lesen · Erweitert** zeigt zusätzlich
+standardmäßig deaktiviert. **Erweitert** zeigt zusätzlich
 Heizstab-Solltemperatur (D01), Display-Standby (D03), Legionellenfunktion (D04)
 und PV-Vorrang (D05). Die optionale [Diagnose nach Lesepausen](docs/T300.md#einstellungen-nach-lesepause)
 meldet Änderungen an sieben Einstellungen. [Alle 22 Register und ihre Bedeutung](docs/T300_REGISTER_MATRIX.md).
 
-**T300 bedienen.** Das optionale Profil
-[Lesen und bedienen · 7 Einstellungen](docs/T300.md#gemeinsames-bedienprofil)
-ist seit 0.17.2 für Software 0038 stabil. Es umfasst vier Schalter für Betriebsfreigabe, BOOST,
-Legionellenfunktion und PV-Vorrang sowie drei Zahlenfelder für Warmwasser
-(Menü B), Heizstab (D01) und Display-Standby (D03). Beide Solltemperaturen
-lassen sich getrennt in Schritten von 0,1 °C ändern. Bei Verbindungsproblemen
-setzt HA die Leseversuche automatisch fort. Es wiederholt keine Schreibbefehle.
+**T300 bedienen (Software 0038).** Unter **Konfigurieren → Erweitert**
+kannst du die [sieben Einstellungen](docs/T300.md#t300-bedienen-oder-prüfen)
+einzeln auswählen oder mit **Alle freigeben** übernehmen. Prüfe die Auswahl
+vor dem Bestätigen. Sie gilt auch für Automationen. Änderungen erfordern die
+Schreibfreigabe **F17** am Gerät. Für die Warmwasserkarte reicht der Lesezugriff.
+Die Wiederverbindung beim Lesen ist separat wählbar. HA wiederholt keine
+Schreibbefehle. Die [Einzelrechte](docs/T300_CONTROL_QUALIFICATION.md)
+sind bisher offline geprüft. Die Abnahme dieser Auswahl am Gerät steht aus.
 
-Beim Update bleibt dein Profil ausgewählt. Die Karte funktioniert auch im
-reinen Leseprofil. Dort kannst du Datum und Uhrzeit mit HA vergleichen.
-Die separate Minutenprüfung betrifft nur H201. Das gemeinsame Profil
-verstellt weder Uhrzeit noch Datum.
+Beim Update bleiben bisherige Freigaben der sieben Einstellungen erhalten.
+Die frühere T300-Minutenaktion entfällt. Zwei optionale Sensoren zeigen
+den [letzten eindeutigen Uhrvergleich](docs/T300.md#t300-uhr-mit-home-assistant-vergleichen)
+seit dem Laden des Eintrags. Die T300-Uhr lässt sich darüber nicht verstellen.
 [Hinweise zum Versionswechsel](docs/GETTING_STARTED.md#updates-und-bestehende-installationen) ·
 [Technische Abnahmegrenzen (Englisch)](docs/T300_WRITE_ACCEPTANCE.md) ·
 [Umfang und Einrichtung](docs/T300.md)
 
 ## Installation und Updates
 
-Für die experimentelle P2-Bedienung in HACS gezielt die als
-**Pre-release** gekennzeichnete Vorabversion von 0.18.1 aus den
-[GitHub-Releases](https://github.com/DNier/proxon-hesp-homeassistant/releases)
-wählen. Die folgende Standardinstallation nutzt die stabile Version.
+Für den normalen Betrieb empfehlen wir die stabile Version. Die
+[Vorabversion 0.18.1](https://github.com/DNier/proxon-hesp-homeassistant/releases/tag/v0.18.1)
+erlaubt bei entsprechender Freigabe den Wechsel zwischen Komfort und Eco Winter.
+Sie kennt die neuen [Sperren für offene P2-Aufträge](docs/CONTROL_UPGRADE.md#rückweg-vorbereiten)
+noch nicht.
 
 [Marketplace-Anleitung von Home Assistant](https://www.home-assistant.io/integrations/marketplace/)
 
@@ -117,10 +142,10 @@ wählen. Die folgende Standardinstallation nutzt die stabile Version.
    installieren und einen gegebenenfalls angeforderten Neustart ausführen.
 3. Unter **Einstellungen → Geräte & Dienste → Integration hinzufügen**
    **PROXON HESP** auswählen. Gateway-Adresse, TCP-Port und Anlagenprofil angeben.
-   Für T300 einen weiteren Eintrag mit dem T300-Profil anlegen; den bestehenden
+   Für T300 einen weiteren Eintrag mit dem T300-Profil anlegen. Den bestehenden
    HESP-Eintrag behalten.
 
-Vor einem Update benötigte Mitschnitte herunterladen und die
+Vor einem Update [Mitschnitte, Auftragsprotokolle und Verlauf sichern](docs/CONTROL_UPGRADE.md) und die
 [Hinweise für bestehende Installationen](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/docs/GETTING_STARTED.md#updates-und-bestehende-installationen)
 lesen. Updates erscheinen unter **Einstellungen → Updates**. Nach einem
 Integrationsupdate Home Assistant neu starten und den bestehenden
@@ -225,7 +250,7 @@ Netzwerkschnittstelle wie die Proxon-Control-App in Home Assistant ein.
 - [Gerätezeit abgleichen](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/docs/CLOCK_SYNC.md)
 - [Diagnose und Aufnahmen](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/docs/DIAGNOSTICS.md)
 - [Gezielte BDE-Vergleiche](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/docs/REFERENCE_TESTS.md)
-- [Experimentelle Statusbits vergleichen](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/docs/EXPERIMENTAL.md)
+- [Statusbits als Rohwerte vergleichen](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/docs/EXPERIMENTAL.md)
 - [Versions- und Upgradehinweise](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/RELEASE_NOTES.md)
 - [Entwicklung und Beiträge (Englisch)](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/CONTRIBUTING.md)
 

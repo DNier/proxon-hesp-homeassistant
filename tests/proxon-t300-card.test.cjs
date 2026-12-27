@@ -7,8 +7,8 @@ const vm = require("node:vm");
 const source = readFileSync(path.join(__dirname, "../custom_components/proxon_hesp/frontend/proxon-t300-card.js"), "utf8");
 const id = "sensor.custom_name";
 
-function harness() {
-  let TankCard, now = Date.parse("2026-12-15T16:55:00Z");
+function harness(start = "2026-12-15T16:55:00Z") {
+  let TankCard, now = Date.parse(start);
   const timers = new Map();
   class Element {
     constructor() {
@@ -30,7 +30,11 @@ function harness() {
         button.classList = { contains: cls => tag.includes('class="' + cls + '"') };
         button.parentElement = { classList: ["tile", "fan_relay"] };
         button.hidden = tag.includes("hidden");
-        button.style = { getPropertyValue: () => "", setProperty() {} };
+        const styles = new Map();
+        button.style = {
+          getPropertyValue: key => styles.get(key) || "",
+          setProperty: (key, value) => styles.set(key, value),
+        };
         return button;
       });
     }
@@ -58,7 +62,7 @@ function harness() {
     states[name] = { state, attributes };
   };
   for (const key of ["tank_bottom", "tank_middle", "target_temperature"]) {
-    register(key, "sensor." + key, "48.5", { unit_of_measurement: "°C" });
+    register(key, "sensor." + key, key === "target_temperature" ? "49" : "48.5", { unit_of_measurement: "°C" });
   }
   for (const key of ["compressor_relay", "heat_rod_relay", "boost_configured", "defrost_relay"]) {
     register(key, "binary_sensor." + key, key === "compressor_relay" ? "on" : "off");
@@ -67,7 +71,8 @@ function harness() {
     device_class: "timestamp", valid_until: "2026-12-15T16:56:30.123456Z"
   });
   const ha = { states, entities, config: { time_zone: "Europe/Berlin" }, language: "de" };
-  const button = card.buttons.find(b => b.dataset.key === "heating_end_estimate");
+  const field = key => card.buttons.find(b => b.dataset.key === key);
+  const button = field("heating_end_estimate");
   function expire() {
     assert.equal(timers.size, 1);
     const [[fn, delay]] = timers;
@@ -75,7 +80,7 @@ function harness() {
     now += delay;
     fn();
   }
-  return { card, ha, button, timers, expire };
+  return { card, ha, button, timers, expire, register, field };
 }
 
 test("T300 uses the HA zone, localizes the estimate and opens the renamed sensor", () => {
@@ -121,13 +126,21 @@ test("T300 hides the estimate for incomplete, disconnected or conflicting states
     ha => delete ha.states[id].attributes.valid_until,
     ha => ha.states[id].attributes.valid_until = "2026-12-15T18:35:00",
     ha => ha.states[id].state = "2026-12-15T17:25:00",
+    ha => ha.states[id].state = "2026-12-15T16:55:00Z",
+    ha => ha.states[id].state = "2026-12-15T19:55:00Z",
+    ha => ha.states[id].attributes.valid_until = "2026-12-15T16:54:59Z",
+    ha => ha.states[id].attributes.valid_until = "2099-12-15T16:56:30Z",
+    ha => ha.states[id].attributes.restored = true,
     ha => ha.states[id].state = "unavailable",
     ha => ha.states[id].state = "unknown",
     ha => ha.states["binary_sensor.compressor_relay"].state = "off",
+    ha => ha.states["binary_sensor.compressor_relay"].attributes.restored = true,
     ha => ha.states["binary_sensor.heat_rod_relay"].state = "on",
     ha => ha.states["binary_sensor.boost_configured"].state = "on",
     ha => ha.states["binary_sensor.defrost_relay"].state = "on",
     ha => ha.states["sensor.target_temperature"].state = "unavailable",
+    ha => ha.states["sensor.target_temperature"].state = "80.1",
+    ha => ha.states["sensor.tank_middle"].attributes.restored = true,
     ha => delete ha.states["sensor.tank_middle"],
     ha => ha.states["sensor.tank_bottom"].state = "unknown",
   ]) {
@@ -158,4 +171,181 @@ test("T300 never borrows a disabled, ambiguous or different tank's estimate", ()
   assert.equal(button.hidden, false);
   card.setConfig({ device_id: "other" });
   assert.equal(button.hidden, true);
+});
+
+test("T300 reports only confirmed operation while the forecast sensor is catching up", () => {
+  const { card, ha, register, button, timers } = harness();
+  const operation = "binary_sensor.operation";
+  register("operation_enabled", operation, "on");
+  card.hass = ha;
+  assert.equal(button.hidden, false);
+  for (const state of ["off", "unknown", "unavailable"]) {
+    ha.states[operation].state = state;
+    card.hass = ha;
+    assert.equal(button.hidden, true);
+    assert.equal(timers.size, 0);
+  }
+  delete ha.states[operation];
+  card.hass = ha;
+  assert.equal(button.hidden, true);
+  ha.states[operation] = { state: "on" };
+  card.hass = ha;
+  assert.equal(button.hidden, false);
+  assert.equal(timers.size, 1);
+});
+
+test("T300 hides a pending estimate when the tank leaves the model range, including Fahrenheit", () => {
+  for (const [key, state, unit = "°C"] of [
+    ["target_temperature", "35"], ["target_temperature", "50.1"], ["target_temperature", "122.1", "°F"],
+    ["tank_bottom", "49"], ["tank_bottom", "46.4"], ["tank_middle", "50.1"],
+    ["tank_middle", "46.4"], ["tank_bottom", "120.2", "°F"],
+  ]) {
+    const { card, ha, field, button, timers } = harness();
+    card.hass = ha;
+    assert.equal(button.hidden, false);
+    const source = ha.states["sensor." + key];
+    source.state = state;
+    source.attributes.unit_of_measurement = unit;
+    card.hass = ha;
+    assert.equal(field(key).dataset.known, "true");
+    assert.equal(button.hidden, true, [key, state, unit].join(" "));
+    assert.equal(timers.size, 0);
+  }
+  const { card, ha, button } = harness();
+  for (const [key, state] of [["target_temperature", "118.4"], ["tank_bottom", "116.6"], ["tank_middle", "120.2"]]) {
+    ha.states["sensor." + key] = { state, attributes: { unit_of_measurement: "°F" } };
+  }
+  card.hass = ha;
+  assert.equal(button.hidden, false);
+});
+
+test("T300 never lets a normalized invalid calendar day stand in for the estimate", () => {
+  const { card, ha, button, timers } = harness("2026-03-01T14:00:00Z");
+  ha.states[id].attributes.valid_until = "2026-03-01T14:01:30Z";
+  ha.states[id].state = "2026-02-29T14:25:00Z";
+  card.hass = ha;
+  assert.equal(button.hidden, true);
+  assert.equal(timers.size, 0);
+  ha.states[id].state = "2026-03-01T14:25:00Z";
+  card.hass = ha;
+  assert.equal(button.hidden, false);
+  assert.equal(timers.size, 1);
+});
+
+test("T300 keeps stable HA values, but rejects restored and invalid readings individually", () => {
+  const { card, ha, field, register, button } = harness();
+  register("fan_percent", "sensor.fan", "0", { unit_of_measurement: "%" });
+  register("heat_rod_target", "sensor.rod", "41", { unit_of_measurement: "°F" });
+  for (const obj of Object.values(ha.states)) {
+    obj.last_changed = obj.last_updated = "2026-01-01T00:00:00Z";
+  }
+  const status = card.shadowRoot.querySelector(".status");
+  const text = key => field(key).querySelector("strong").textContent;
+  card.hass = ha;
+  assert.equal(button.hidden, false);
+  assert.equal(status.dataset.ready, "true");
+  assert.equal(text("fan_percent"), "0\u00a0%");
+  assert.equal(text("heat_rod_target"), "41,0\u00a0°F");
+  assert.equal(text("tank_middle"), "48,5\u00a0°C");
+  for (const value of ["unknown", "unavailable", "NaN", "1e2", "160.1", "-50.1", "", 0, null]) {
+    ha.states["sensor.tank_middle"].state = value;
+    card.hass = ha;
+    assert.equal(text("tank_middle"), "–");
+    assert.equal(text("tank_bottom"), "48,5\u00a0°C");
+    assert.equal(status.dataset.ready, "false");
+    assert.equal(status.querySelector(".short").textContent, "1/2 Fühler");
+    assert.equal(button.hidden, true);
+  }
+  ha.states["sensor.tank_bottom"].attributes.restored = true;
+  ha.states["sensor.fan"].state = "101";
+  ha.states["sensor.rod"].state = "176.1";
+  card.hass = ha;
+  assert.equal(status.querySelector(".long").textContent, "Keine Werte");
+  for (const key of ["tank_bottom", "fan_percent", "heat_rod_target"]) {
+    assert.equal(text(key), "–");
+    assert.equal(field(key).dataset.known, "false");
+  }
+  delete ha.states["sensor.tank_bottom"].attributes.restored;
+  ha.states["sensor.tank_middle"].state = "0";
+  card.hass = ha;
+  assert.equal(text("tank_middle"), "0,0\u00a0°C");
+  assert.equal(status.dataset.ready, "true");
+});
+
+test("T300 drops cached relay animations and fan command on loss and handles a partial return", () => {
+  const { card, ha, field, button, register, timers } = harness();
+  register("fan_relay", "binary_sensor.fan", "on");
+  register("fan_percent", "sensor.fan", "58", { unit_of_measurement: "%" });
+  const status = card.shadowRoot.querySelector(".status");
+  const plot = card.shadowRoot.querySelector(".plot");
+  const command = () => field("fan_percent").style.getPropertyValue("--command");
+  card.hass = ha;
+  assert.equal(plot.dataset.fan, "on");
+  assert.equal(plot.dataset.compressor, "on");
+  assert.equal(command(), "58%");
+  card.hass = { ...ha, connection: { connected: false } };
+  assert.equal(status.querySelector(".long").textContent, "HA getrennt");
+  assert.equal(command(), "");
+  for (const key of ["fan", "compressor", "heat", "defrost"]) {
+    assert.equal(plot.dataset[key], "unknown");
+  }
+  assert.ok(card.buttons.every(b => b.disabled));
+  assert.equal(timers.size, 0);
+  const refreshed = () => ({ ...ha, states: structuredClone(ha.states) });
+  card.hass = { ...ha, states: { ...ha.states } };
+  assert.equal(status.querySelector(".long").textContent, "Keine Werte");
+  assert.equal(plot.dataset.compressor, "unknown");
+  assert.ok(card.buttons.every(b => b.disabled));
+  assert.equal(button.hidden, true);
+  card.hass = { ...ha, states: { ...ha.states, "sensor.tank_middle": { ...ha.states["sensor.tank_middle"] } } };
+  assert.equal(status.querySelector(".long").textContent, "Teilweise");
+  assert.equal(plot.dataset.fan, "unknown");
+  assert.equal(button.hidden, true);
+  ha.states["binary_sensor.fan"].state = "off";
+  card.hass = refreshed();
+  assert.equal(plot.dataset.fan, "off");
+  assert.equal(plot.dataset.compressor, "on");
+  assert.equal(command(), "58%");
+  assert.equal(button.hidden, false);
+  assert.equal(timers.size, 1);
+  assert.equal(status.dataset.ready, "true");
+  card.shadowRoot.click({ target: field("tank_middle") });
+  assert.equal(card.lastEvent.detail.entityId, "sensor.tank_middle");
+  card.hass = null;
+  assert.equal(status.querySelector(".long").textContent, "HA getrennt");
+  assert.equal(plot.dataset.compressor, "unknown");
+  assert.equal(button.hidden, true);
+  assert.equal(timers.size, 0);
+  card.hass = ha;
+  assert.equal(status.dataset.ready, "false");
+  assert.equal(button.hidden, true);
+  card.hass = refreshed();
+  assert.equal(status.dataset.ready, "true");
+  assert.equal(button.hidden, false);
+});
+
+test("T300 waits for new reports when a sensor ID moves to a different tank or role", () => {
+  const { card, ha, field, button } = harness();
+  card.hass = ha;
+  const moved = Object.fromEntries(Object.entries(ha.entities).map(([id, row]) =>
+    [id, { ...row, device_id: "other" }]));
+  card.setConfig({ device_id: "other" });
+  card.hass = { ...ha, entities: moved };
+  assert.ok(card.buttons.every(b => b.disabled));
+  assert.equal(button.hidden, true);
+  card.hass = { ...ha, entities: moved, states: structuredClone(ha.states) };
+  assert.equal(field("tank_bottom").disabled, false);
+  assert.equal(button.hidden, false);
+  card.setConfig({ device_id: "tank" });
+  card.hass = ha;
+  assert.equal(button.hidden, false);
+  const swapped = { ...ha.entities };
+  for (const [from, to] of [["tank_middle", "tank_bottom"], ["tank_bottom", "tank_middle"]]) {
+    swapped["sensor." + from] = { ...ha.entities["sensor." + from], translation_key: "t300_" + to };
+  }
+  card.hass = { ...ha, entities: swapped };
+  assert.equal(field("tank_bottom").disabled, true);
+  assert.equal(field("tank_middle").disabled, true);
+  assert.equal(button.hidden, true);
+  assert.equal(field("target_temperature").disabled, false);
 });

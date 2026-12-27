@@ -53,7 +53,9 @@ actions:
       {% if shift and current.dst() != previous.dst() and unambiguous
             and device and device == device_id(sync_button)
             and states(sync_button) != 'unavailable'
-            and button_status in ['idle', 'already_current', 'confirmed', 'unconfirmed'] %}
+            and state_attr(sync_button, 'blueprint_ready') is sameas true
+            and button_status in ['idle', 'already_current', 'confirmed', 'aborted', 'unconfirmed']
+            and (button_status != 'unconfirmed' or state_attr(sync_button, 'automatic_paused') is sameas false) %}
         {# The calendar sensor becomes unavailable when its HESP data expires. #}
         {% set device_time = strptime(states(clock_sensor), '%Y-%m-%dT%H:%M', none) %}
         {% if device_time is not none %}

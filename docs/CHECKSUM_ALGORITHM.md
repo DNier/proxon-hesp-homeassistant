@@ -91,6 +91,14 @@ The checksum function accepts message sizes 8..136 bytes, spanning the observed
 headers and maximum payload. Outside that bound it returns None. Intermediate
 lengths use the same recurrence but were not all observed individually.
 
+The receiver precomputes the low and high byte contributions from the
+same sixteen columns once at import. Each update combines those two entries
+by XOR. The two independent timing checks and the telemetry decoder still
+validate each message. [Regression tests](../tests/test_checksum.py)
+compare all 65,536 mixed words against the former bitwise loop, all
+supported message lengths against the reference columns and recorded
+checksums against the bytes on the wire.
+
 The decoder's existing data-point, node, length and semantic allowlists remain
 in force. Correct checksum validation does not alone authorize a new sensor or
 an active query. Calendar, speed, temperature and switching-state interpretations

@@ -2,6 +2,7 @@
 
 import math
 import uuid
+from copy import deepcopy
 
 import voluptuous as vol
 from homeassistant.config_entries import ConfigSubentryFlow
@@ -24,8 +25,23 @@ class RoomSubentryFlow(ConfigSubentryFlow):
         self._subentry = None
 
     async def async_step_reconfigure(self, user_input=None):
-        self._subentry = self._get_reconfigure_subentry()
+        if self._subentry is None:
+            self._subentry = self._get_reconfigure_subentry()
+            # HA updates the subentry in place but replaces its data mapping.
+            # Only a change to this room should invalidate the open editor.
+            self._data_revision = self._subentry.data
+            self._original = deepcopy(self._subentry.as_dict())
         return await self.async_step_user(user_input)
+
+    def _room_changed(self):
+        if self._subentry is None:
+            return False
+        current = self._get_entry().subentries.get(self._subentry.subentry_id)
+        return (
+            current is not self._subentry
+            or current.data is not self._data_revision
+            or current.as_dict() != self._original
+        )
 
     def _initialize(self):
         if self._room is not None:
@@ -37,13 +53,35 @@ class RoomSubentryFlow(ConfigSubentryFlow):
             "max_age": 300,
             **original,
         }
+        self._refresh_sources(suggestions=SOURCE_FIELDS)
+
+    def _refresh_sources(self, *, suggestions=()):
+        """Follow registered sources across pages, even if a name is reused."""
+        registry = er.async_get(self.hass)
         for field in SOURCE_FIELDS:
-            if values := original.get(field):
-                self._room[field] = (
-                    [resolve(self.hass, original, value) or value for value in values]
-                    if isinstance(values, list)
-                    else (resolve(self.hass, original, values) or values)
-                )
+            if not (values := self._room.get(field)):
+                continue
+            multiple = isinstance(values, list)
+            resolved = [
+                resolve(self.hass, self._room, value)
+                for value in (values if multiple else [values])
+            ]
+            # Never preselect a replacement. Losing a confirmed source
+            # invalidates this draft, rather than silently dropping it.
+            if None in resolved and field not in suggestions:
+                return False
+            if multiple:
+                self._room[field] = list(dict.fromkeys(v for v in resolved if v))
+            elif resolved[0]:
+                self._room[field] = resolved[0]
+            else:
+                self._room.pop(field)
+        self._room["entity_refs"] = {
+            value: registered.id
+            for value in source_ids(self._room)
+            if (registered := registry.async_get(value))
+        }
+        return True
 
     def _validate(self, data):
         registry = er.async_get(self.hass)
@@ -93,7 +131,9 @@ class RoomSubentryFlow(ConfigSubentryFlow):
             self._room.update(user_input)
             self._room["name"] = self._room["name"].strip()
             for field in ("actuators", "power_sensors"):
-                self._room[field] = list(dict.fromkeys(self._room.get(field, [])))
+                self._room.setdefault(field, [])
+            if not self._refresh_sources(suggestions=REFERENCES):
+                return self.async_abort(reason="missing_source")
             # References may be repaired in the next step; validate the basics first.
             basic = {
                 key: value for key, value in self._room.items() if key not in REFERENCES
@@ -130,6 +170,8 @@ class RoomSubentryFlow(ConfigSubentryFlow):
             for field in REFERENCES:
                 self._room.pop(field, None)
             self._room.update(user_input)
+            if not self._refresh_sources():
+                return self.async_abort(reason="missing_source")
             if error := self._validate(self._room):
                 errors["base"] = error
             else:
@@ -159,23 +201,21 @@ class RoomSubentryFlow(ConfigSubentryFlow):
     async def async_step_advanced(self, user_input=None):
         errors = {}
         if user_input is not None:
+            if self._room_changed():
+                return self.async_abort(reason="room_changed")
             self._room.update(user_input)
             if not math.isfinite(self._room["threshold"]):
                 errors["base"] = "invalid_room"
+            elif not self._refresh_sources():
+                return self.async_abort(reason="missing_source")
             elif error := self._validate(self._room):
                 # Recheck for removed sources or conflicting rooms created meanwhile.
                 return self.async_abort(reason=error)
             else:
-                registry = er.async_get(self.hass)
-                self._room["entity_refs"] = {
-                    value: registered.id
-                    for value in source_ids(self._room)
-                    if (registered := registry.async_get(value))
-                }
                 if self._subentry:
                     return self.async_update_and_abort(
                         self._get_entry(),
-                        self._get_reconfigure_subentry(),
+                        self._subentry,
                         title=self._room["name"],
                         data=dict(self._room),
                     )

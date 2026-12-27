@@ -19,11 +19,14 @@ from custom_components.proxon_hesp.config_flow import ProxonConfigFlow
 from custom_components.proxon_hesp.const import (
     CONF_PROFILE,
     CONF_T300_CONTROL_GUARD_CREATED,
+    CONF_T300_CONTROL_SETTINGS,
     CONF_T300_LEGIONELLA_CONTROL,
+    CONF_T300_READ_STRATEGY,
     CONF_UNIT_ID,
     DOMAIN,
     PROFILE,
     PROFILE_T300,
+    T300_READ_ESPHOME_REFERENCE,
 )
 from custom_components.proxon_hesp.diagnostics import async_get_config_entry_diagnostics
 from custom_components.proxon_hesp.hesp.transport import NoSupportedData
@@ -215,13 +218,14 @@ async def test_t300_control_option_preserves_marker_and_never_opens_a_connection
     with patch(T300_PROBE) as probe:
         form = await hass.config_entries.options.async_init(entry.entry_id)
         await hass.config_entries.options.async_configure(
-            form["flow_id"], {"t300_read_strategy": "individual"}
+            form["flow_id"], {CONF_T300_READ_STRATEGY: T300_READ_ESPHOME_REFERENCE}
         )
-        await hass.config_entries.options.async_configure(
-            form["flow_id"], {"t300_read_strategy": "standard"}
+        review = await hass.config_entries.options.async_configure(
+            form["flow_id"], {CONF_T300_CONTROL_SETTINGS: ["legionella_config"]}
         )
+        assert review["step_id"] == "t300_controls"
         result = await hass.config_entries.options.async_configure(
-            form["flow_id"], {CONF_T300_LEGIONELLA_CONTROL: True}
+            form["flow_id"], {"confirm": True}
         )
     probe.assert_not_called()
     if recording:
@@ -230,7 +234,11 @@ async def test_t300_control_option_preserves_marker_and_never_opens_a_connection
         assert entry.options == original
     else:
         assert result["type"] is FlowResultType.CREATE_ENTRY
-        assert entry.options == {**original, CONF_T300_LEGIONELLA_CONTROL: True}
+        assert entry.options == {
+            **original,
+            CONF_T300_READ_STRATEGY: T300_READ_ESPHOME_REFERENCE,
+            CONF_T300_CONTROL_SETTINGS: ["legionella_config"],
+        }
 
 
 async def test_t300_disabling_control_retains_persistence_marker(hass):
@@ -248,7 +256,11 @@ async def test_t300_disabling_control_retains_persistence_marker(hass):
     revoke = await hass.config_entries.options.async_configure(
         form["flow_id"], {"t300_read_strategy": "standard"}
     )
-    assert revoke["step_id"] == "t300_revoke"
+    assert revoke["step_id"] == "t300_permissions"
+    review = await hass.config_entries.options.async_configure(
+        form["flow_id"], {"remove_legionella": True}
+    )
+    assert review["step_id"] == "t300_controls"
     result = await hass.config_entries.options.async_configure(
         form["flow_id"], {"confirm": True}
     )
@@ -394,6 +406,8 @@ async def test_real_t300_setup_routes_only_read_only_platforms_and_own_device(ha
     coordinator.unit = unit
     coordinator.acquisition = T300Acquisition(hass)
     coordinator.operation_lock = asyncio.Lock()
+    # This fixture uses the basic profile, with no pending block-read waiters.
+    coordinator.reference_read_only = False
     with (
         patch(
             "custom_components.proxon_hesp.t300_connection.async_get_unit",

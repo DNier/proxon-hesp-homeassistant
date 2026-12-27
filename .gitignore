@@ -13,4 +13,9 @@ build/
 .env.*
 !.env.example
 captures/
+bde-*/latest.json
+clock-*/latest.json
+p2-bde-*.operation
+p2-clock-*.operation
 tmp/
+output/playwright/

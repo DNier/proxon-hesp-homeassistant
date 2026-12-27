@@ -62,6 +62,9 @@ async def prepared(hass, tmp_path, monkeypatch):
         ),
     )
     await coordinator.async_refresh()
+    # This fixture constructs the coordinator without loading HA platforms.
+    for key in coordinator.control_capabilities:
+        coordinator.commands.bind_control(key, lambda: True)
     yield entry, coordinator, port, guard
     coordinator.commands.close()
     await coordinator.acquisition.stop()

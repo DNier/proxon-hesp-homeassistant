@@ -184,7 +184,9 @@ async def test_real_service_annotation_export_entry_isolation_and_unload(hass, f
     ]
     for entry in entries:
         entry.add_to_hass(hass)
-    with patch("asyncio.open_connection", side_effect=connect):
+    with patch(
+        "custom_components.proxon_hesp.hesp.transport.open_stream", side_effect=connect
+    ):
         for entry in entries:
             if entry.state is ConfigEntryState.NOT_LOADED:
                 assert await hass.config_entries.async_setup(entry.entry_id)

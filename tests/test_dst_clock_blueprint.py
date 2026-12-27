@@ -77,6 +77,7 @@ async def setup_automation(
     calendar_value,
     button_state="unknown",
     button_status="idle",
+    blueprint_ready=True,
     enabled=True,
     failure=None,
 ):
@@ -84,7 +85,11 @@ async def setup_automation(
     await hass.config.async_set_time_zone(timezone)
     calendar, button = clock_entities
     hass.states.async_set(calendar, calendar_value)
-    hass.states.async_set(button, button_state, {"status": button_status})
+    hass.states.async_set(
+        button,
+        button_state,
+        {"status": button_status, "blueprint_ready": blueprint_ready},
+    )
     calls = async_mock_service(hass, "button", "press", raise_exception=failure)
     assert await async_setup_component(
         hass,
@@ -169,6 +174,7 @@ async def test_scheduled_offset_change_presses_button_once(
         ("Europe/Berlin", BERLIN_SPRING, "2027-03-28T03:15+01:00", "unknown", "idle"),
         ("Europe/Berlin", BERLIN_SPRING, BERLIN_SPRING_CLOCK, "unavailable", "idle"),
         ("Europe/Berlin", BERLIN_SPRING, BERLIN_SPRING_CLOCK, "unknown", "other"),
+        ("Europe/Berlin", BERLIN_SPRING, BERLIN_SPRING_CLOCK, "unknown", "unconfirmed"),
     ],
 )
 async def test_scheduled_check_skips_ineligible_clock_state(
@@ -191,6 +197,24 @@ async def test_scheduled_check_skips_ineligible_clock_state(
         calendar_value=calendar_value,
         button_state=button_state,
         button_status=button_status,
+    )
+    await fire_time(hass, freezer, due)
+    assert not calls
+
+
+@pytest.mark.parametrize("ready", [False, None, "true"])
+async def test_blueprint_requires_recent_pair_and_no_other_schedule(
+    hass, freezer, clock_entities, ready
+):
+    due = datetime.fromisoformat(BERLIN_SPRING)
+    calls = await setup_automation(
+        hass,
+        freezer,
+        clock_entities,
+        timezone="Europe/Berlin",
+        start=due - timedelta(seconds=1),
+        calendar_value=BERLIN_SPRING_CLOCK,
+        blueprint_ready=ready,
     )
     await fire_time(hass, freezer, due)
     assert not calls

@@ -24,6 +24,13 @@ jobs:
       - run: uv run ruff check custom_components tests tools
       - run: uv run ruff format --check custom_components tests tools
       - run: uv run pytest -q
+      - name: Check P2 mode changes on native HA 2026.12
+        run: >-
+          uv run --isolated --no-project --python 3.14
+          --with 'homeassistant==2026.12.0'
+          --with 'modbus-connection[tmodbus]==4.12.8'
+          --with 'tmodbus==1.1.0' --with 'pymodbus==3.13.1'
+          python tools/check_p2_native.py
       - name: Smoke-test native HA 2026.12 Modbus
         run: >-
           uv run --isolated --no-project --python 3.14
@@ -31,7 +38,40 @@ jobs:
           --with 'modbus-connection[tmodbus]==4.12.8'
           --with 'tmodbus==1.1.0' --with 'pymodbus==3.13.1'
           python tools/check_t300_native.py
+      - name: Check paired and single-device installs and upgrades with native HA Recorder
+        run: >-
+          uv run --isolated --no-project --python 3.14
+          --with 'homeassistant==2026.12.0'
+          --with 'modbus-connection[tmodbus]==4.12.8'
+          --with 'tmodbus==1.1.0' --with 'pymodbus==3.13.1'
+          --with 'SQLAlchemy==2.1.9' --with 'fnv-hash-fast==2.0.3'
+          --with 'psutil-home-assistant==0.0.1'
+          python tools/check_control_upgrade.py --all
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
       - run: node --test tests/proxon-*.test.cjs
+  t300-grants:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - scenario: grants
+            option: ""
+          - scenario: interrupted change
+            option: --interruption
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - name: Check T300 ${{ matrix.scenario }} across native HA restarts
+        run: >-
+          uv run --isolated --no-project --python 3.14
+          --with 'homeassistant==2026.12.0'
+          --with 'modbus-connection[tmodbus]==4.12.8'
+          --with 'tmodbus==1.1.0' --with 'pymodbus==3.13.1'
+          --with 'SQLAlchemy==2.1.9' --with 'fnv-hash-fast==2.0.3'
+          --with 'psutil-home-assistant==0.0.1'
+          python tools/check_t300_grants.py ${{ matrix.option }}

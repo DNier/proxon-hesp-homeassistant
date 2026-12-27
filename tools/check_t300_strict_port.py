@@ -63,6 +63,10 @@ class SyntheticPeer:
         self.connections = self.closed_connections = self.active_connections = 0
         self.peak_connections = 0
         self.words = {4096: 100, 4097: 101}
+        # Optional fixed blocks for full entry tests. Holding and input words
+        # at the same numeric address belong to different register tables.
+        self.read_blocks = set()
+        self.input_words = {}
         self.seen = asyncio.Event()
         self.release = asyncio.Event()
         self.late_attempted = asyncio.Event()
@@ -93,7 +97,11 @@ class SyntheticPeer:
                 address = int.from_bytes(frame[2:4], "big")
                 argument = int.from_bytes(frame[4:6], "big")
                 assert unit == 20 and function in (3, 4, 6), "FC/Unit allowlist"
-                assert address in self.words, "synthetic address allowlist"
+                block = (
+                    function in (3, 4)
+                    and (function, address, argument) in self.read_blocks
+                )
+                assert address in self.words or block, "synthetic address allowlist"
                 self.requests.append(
                     {
                         "function": function,
@@ -107,6 +115,18 @@ class SyntheticPeer:
                 if self.mode == "hold":
                     await self.release.wait()
                 if function in (3, 4):
+                    if block:
+                        assert 1 <= argument <= 6
+                        table = self.words if function == 3 else self.input_words
+                        await self._reply(
+                            writer,
+                            bytes((20, function, 2 * argument))
+                            + b"".join(
+                                table[address + i].to_bytes(2, "big")
+                                for i in range(argument)
+                            ),
+                        )
+                        continue
                     assert argument == 1, "single-register read"
                     await self._reply(
                         writer,

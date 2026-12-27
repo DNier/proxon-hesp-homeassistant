@@ -20,47 +20,149 @@ Keep the physical BDE connected and within reach while evaluating this release.
 4. Save. The entities appear on the existing device, without reloading the
    receiver or sending a command. Assign them to your dashboard as needed.
 
+If the entry changes or reloads during setup, reopen the options and review
+the current settings. Restoring the previous values does not reactivate
+an earlier form.
+
 Open the same page and clear individual permissions to revoke them. Existing
 entity IDs are retained and revoked controls become unavailable. Clearing
-the P2 display option or changing the HESP gateway address or port removes
-all four permissions. Changing the entry name retains them.
+the P2 display option removes all four permissions and both automatic
+clock settings. Changing the gateway address or port also clears the
+display selection, which controls access to the manual clock button.
+Confirm the hardware again before granting access on the new connection.
+Changing only the entry name preserves the selection and permissions.
+
+The integration checks the saved entry identity and connection before
+each operation. Changes to entry data or options interrupt an operation,
+even if permissions are restored immediately. If a command may already
+have reached the BDE, [check its outcome](DIAGNOSTICS.md#offene-p2-aufträge-ab-019)
+before trying again.
+
+Resolve pending commands on the original connection before moving the
+gateway. A saved clock journal binds the entry to that connection even after
+the clock operation has ended. If an earlier entry was removed, its unresolved
+commands still reserve the connection. For restored entries, check the HA
+repair and [diagnostic flag](DIAGNOSTICS.md#wenn-der-frühere-eintrag-fehlt)
+before granting control again.
 
 ## When each entity is available
+
+Only one configured PROXON entry may own a gateway host and port.
+Disabled entries can still hold unresolved commands. The diagnostic
+export reports `endpoint_conflict: true` while a duplicate exists.
+The check recognises equivalent address spellings locally. It cannot
+identify DNS aliases, a hostname paired with its IP, or multiple adapters
+on the same bus. Use a single control path for each installation.
 
 All four controls require a fresh compressor reading of **0 rpm** and
 the observed valve word `25000000` (defrost and changeover off). A target
 change also requires a room reading between 20.5 and 22 °C.
 Mode, fan and boost changes additionally require a target of **21.0 °C**.
+If the latest cyclic message contains an invalid input, the affected
+control waits for a valid replacement from that source. This also applies
+to a request for the previously displayed value. The diagnostic export
+lists affected fields under `bde_controls.rejected_inputs` while they are
+missing. A rejected room reading only affects the temperature control.
+
 If the compressor starts or the target changes during intensive ventilation,
 use the BDE to end it manually if needed.
 
 | Home Assistant entity | Choices | Required passive readings |
 | --- | --- | --- |
-| BDE operating mode · select | Comfort or Eco winter | Either mode, requested level 3, intensive ventilation off |
-| BDE Eco winter fan level · select | Fixed level 2 or 3 | Eco winter, requested level 2 or 3, intensive ventilation off |
+| BDE operating mode · select | Comfort or Eco winter, changes blocked in the development build | Either mode, requested level 3, intensive ventilation off |
+| Requested BDE level in Eco winter · select | Fixed level 2 or 3 | Eco winter, requested level 2 or 3, intensive ventilation off |
 | BDE Comfort target temperature · number | 20.5 or 21.0 °C | Comfort, requested level 3, intensive ventilation off, target at one of these two settings |
 | BDE intensive ventilation · switch | On or off, only with a 30-minute duration already set on the BDE | Comfort, requested level 3 when off or 4 when on |
 
-To return from Eco winter at level 2, restore level 3 first. Grant both
-selectors if you want to do this through Home Assistant. No command changes
-a second setting automatically.
+Use the panel to change mode. The **0.18.1** selector allowed transitions
+between Comfort and Eco winter. The development build keeps its permission
+and entity ID but rejects a change before any panel request. There is no
+independent record of both stored heating and cooling permissions before
+and after these transitions. This check also applies to automations. Asking
+for the displayed mode only returns `unchanged` if the available reports
+agree. See [panel evidence](BDE_READBACKS.md#operating-mode).
 
-These entities follow regular panel broadcasts. The Eco selector displays
-the **requested** level while in Eco winter. The separately reported
-controller level may differ. The stored Eco setting is not inferred in
-Comfort. See [panel readbacks](BDE_READBACKS.md) for the distinction.
+The Eco selector continues to show **requested** level. This gives
+Home Assistant a starting point for next/previous commands even when the
+stored choice is unknown. In the development build the `stored_level`
+attribute shows the independently confirmed Eco winter choice from `0196`.
+If the same fresh demand arrives twice without a new cyclic boost report
+between them, HA clears the stored selection. This cannot identify Auto.
+A fresh direct reading can support a new action. It cannot reinstate an
+automation step that lost its confirmation, even within the same receive.
+Selecting that same demand without confirmation returns an error before
+any query. A different choice still requires an independent pre-read of
+the previous level, one SET, a cyclic echo and direct readback. A conflicting
+or rejected current reply blocks the operation. See [panel readbacks](BDE_READBACKS.md).
 
 Missing or inconsistent readings can make a control temporarily unavailable,
 including during a transition. A requested change is checked separately
-against the current operating state and direct panel replies. Mode changes
-also require a stored Eco level of 3. The boost switch verifies that the panel
+against the current operating state and direct panel replies. The boost switch verifies that the panel
 is already set to 30 minutes and leaves that setting unchanged. This check is
 made at command time. An available control does not guarantee that the
 change can be sent. Check the BDE before any further action if the outcome
 is uncertain. Home Assistant does not show a requested value as confirmed
 until the regular readings reflect it.
 
+The central temperature field follows HA's display unit. Its two verified
+settings are 20.5 and 21.0 °C, equivalent to 68.9 and 69.8 °F or 293.65
+and 294.15 K. Values between those settings and rounded alternatives such
+as 69.9 °F are rejected. Check numeric literals in scenes and automations
+when changing the display unit.
+
+## Intensive ventilation timer
+
+The optional timer sensor shows the latest preset readback for up to
+30 seconds. A separate attribute retains the duration verified when HA
+started the current run. A manual start or an interrupted observation
+can leave the remaining time unknown even when a preset is visible.
+The timer uses receipt timestamps. A missing or ambiguous flag timestamp,
+a gap over 6.5 seconds, or processing a flag more than 6.5 seconds late
+invalidates continuity. An unknown preset during a continuous run cancels
+the estimate but keeps the verified start duration. A later preset cannot
+restart that countdown. Only a regular OFF report ends the run. Reaching the estimated end
+does not send a command.
+
+After OFF, the diagnostic export includes `bde_boost_last_run` for a
+continuous sequence of regular reports. Save it before the next start
+or connection change. Its elapsed times describe receipt at HA and
+cannot distinguish a manual stop from a timeout.
+
 ## Command and confirmation
+
+The diagnostic sensor `bde_command_status` appears when a control is
+enabled or an operation needs recovery. It stays readable after a
+disconnect or permission change. Its `setting` attribute identifies the
+control. The sensor distinguishes `preparing`, `confirming` and
+`confirmed`. A repeated request for an already active value reports
+`unchanged` without sending a command. After an uncertain attempt,
+`reconciled` means that the present state is known. The original journal
+outcome remains `unconfirmed`.
+
+The `refused` status applies to an unsafe mode transition, an ambiguous
+saved Eco selection or conflicting panel feedback before the request.
+The `setting` attribute identifies the requested control. Check
+`bde_controls.panel_conflict` in diagnostics for the conflicting field.
+Pending input can also prevent an `unchanged` result. A later report may
+settle the discrepancy for a new request. HA never retries the old one.
+For automated follow-ups, [check the result in the same HA run](BDE_AUTOMATION.md#bei-übersprungenen-aktionen-mit-fehler-abbrechen).
+Home Assistant may silently skip an unavailable entity. The local action
+`proxon_hesp.require_bde_result` raises an error if that step has no matching
+confirmation or verified unchanged result. It never requests device data.
+
+The optional `conflict` attribute identifies the first incompatible
+measurement, including an out-of-range value. It makes no claim about
+who changed the setting. The receiver checks the initial state even while
+HA saves the intent. Each validated packet can stop the operation, including
+a transient change followed by the previous value in the same receive.
+An observed `019D` or `0192` reply can veto a conflicting starting state.
+Neither reply can replace a required pre-read or authorize transmission.
+
+For automations, the sensor carries the calling HA context when it reports
+the outcome. HA can skip an unavailable switch and leave an earlier
+`confirmed` state visible. Check for a fresh confirmation for the same
+context, setting and target. The [German automation example](BDE_AUTOMATION.md)
+uses a single action per run. A later passive reconciliation is separate.
 
 The HA control path has been exercised offline. The original individual
 interventions used a separate field client. Their results do not guarantee
@@ -68,7 +170,7 @@ a transmission window in HA or support on another controller.
 
 | Control | Panel setting | Format | Additional direct prerequisite |
 | --- | --- | --- | --- |
-| Mode | `0191` | uint16, 3 Comfort, 2 Eco Winter | `0196` must be 3 |
+| Mode in 0.18.1 | `0191` | uint16, 3 Comfort, 2 Eco Winter | `0196` had to be 3. Blocked before this read in the development build |
 | Fixed Eco level | `0196` | uint16, 2 or 3 | Eco Winter in cyclic telemetry |
 | Room target | `0194` | float32 °C, 20.5 or 21.0 | Comfort in cyclic telemetry |
 | Intensive ventilation | `019A` | one byte, 0 or 1 | `0195` must be 30 minutes |
@@ -90,7 +192,9 @@ cooling permission, duration, fan calibration or schedules.
 3. Each prerequisite and current panel setting needs a separate direct
    read. The panel baseline must be 4.5–11 seconds old at the change.
    A single setting command is allowed only with at least 22 seconds left in
-   the 90-second operation. Each reply needs the exact route, point, size,
+   the 90-second operation. The final check after the socket readiness
+   test must still leave the full 22 seconds. Each reply needs the exact
+   route, point, size,
    checksum, timing and a clean following `02DF` request.
 4. Acknowledgement alone is insufficient. Success requires a matching
    direct readback, forwarded demand and coherent cyclic values, including
@@ -101,6 +205,100 @@ cooling permission, duration, fan calibration or schedules.
    attempted change without full confirmation. A timeout, discrepancy or
    disconnect never causes a retry or compensating command. A sent command
    may already have taken effect. Check the panel before another action.
+
+## Recovering an interrupted operation (0.19 development)
+
+Before any panel request, Home Assistant atomically records one reservation
+in its private configuration directory under
+`proxon_hesp/bde-<entry_id>/latest.json`. This is a local interlock. It
+contains the gateway address and entry identity. Keep it private and include
+the directory in backups. A new request always needs its own fresh checks.
+Startup, reload and reconnect never schedule an old operation.
+
+An unresolved reservation blocks all four controls and clock changes.
+Telemetry and ongoing recordings continue during an operation. Check
+**Settings → System → Repairs** for the affected entry. A storage error
+or a different device binding needs investigation. Do not remove the record.
+For a fixed Eco winter level, HA can clear the lock when an isolated
+`0196` reply agrees with the preceding regular cycle and three new cycles
+on the same connection. Only levels 2 and 3 with boost off qualify. HA
+does not send a query to get this reply. The journal records this as
+`resolution: panel`, with the original outcome still unconfirmed.
+
+If the choice remains unclear, check the stored selection in the physical menu.
+An administrator can run `proxon_hesp.reconcile_bde_eco_level` with that
+entry, the current operation ID and a fixed 2 or 3. This action only compares
+the operator's reading with fresh, matching Eco winter demand with boost off.
+Mode, demand, reported level and boost flag must each be less than six
+seconds old, measured from the first byte of each report.
+A conflicting or rejected current `0196` blocks manual reconciliation too.
+The first demand after a restart cannot cancel that objection, even when
+the display value has already been cleared. A fresh matching reply can
+replace it. After 30 seconds or a change of mode or connection, the old
+reply is no longer considered. A new demand alone never resolves the lock.
+
+For mode, target and boost, reception alone can clear the interlock. Target
+and boost require Comfort. A new stable panel state may differ from the
+requested value. Diagnostics retain `unconfirmed` and the missing check,
+and record the new observation separately. No command is retried or reversed.
+The [qualification plan in German](P2_CONTROL_QUALIFICATION.md) covers
+backup, rollback and the outstanding physical HA check.
+
+Passive recovery checks the complete 98-frame fingerprint and checksums on a
+single connection. It needs three identical cycles of mode, target, boost,
+requested level and matching controller stage. Each rotation takes 3.5–6.5 s
+and the three together take 13–17 s. A gap over 1.5 s resets the evidence.
+These observation limits allow bundled HA receives. They cannot qualify a
+transmission. Every new command starts the stricter timing checks from zero.
+
+## Passive timing diagnostics
+
+With the P2 reference display selected, `bde_controls.timing` records aggregate
+counts for the current connection. It needs no control grant or recording.
+An administrator can use `proxon_hesp.get_p2_receive_timing` with the loaded
+P2 `config_entry_id` to read the counters without exporting captures. Compare
+two snapshots on the same connection. For gaps over 350 ms the counters
+distinguish a quiet receiver from a simultaneous delay of the local 100 ms
+timer. Neither observation establishes the cause of the gap.
+
+Use `recent.gaps` for the last eight read intervals over 350 ms and
+`recent.bundles` for shorter intervals that ended with multiple complete
+frames. Entries expire after ten minutes or when the series changes.
+`callbacks` shows how many deliveries reached the HA reader for that
+block. A single delivery may already contain several frames. Multiple
+deliveries can accumulate while HA waits to resume reading. Their outer
+times are diagnostic only. If a buffer has to be read in parts, callback
+counts and times are omitted for every part.
+[Comparing delays in one read interval](DIAGNOSTICS.md#eine-einzelne-lesepause-untersuchen)
+
+The optional offline command `python -m tools.audit_bde_recovery <export.json>`
+uses the original receive blocks in an HA event snapshot. An uninterrupted
+run of at least 295 single frames is necessary before any request can qualify.
+A shorter upper bound rules out a window even without timing data.
+`longest_candidate_run` distinguishes consecutive qualifying rotations
+from isolated matches. `longest_fast_candidate_run` additionally requires
+the preceding request to finish in less than 14 ms including reader delay,
+and each trigger to finish the shared frame and timing checks in less
+than 1.5 ms from local delivery. `candidates_late_during_check` separates
+triggers that missed this second deadline during those checks from those
+already late at dispatch. The active path still needs its own final checks.
+The `recent` report is absent with unread input or a closed or failed reader.
+Archived streams without those measurements cannot establish this value.
+Timing candidates never enable a command. Each action starts with a new gate.
+
+The admin action also returns `recent.boost`. Its `action` describes which
+transition matched the observed **starting** conditions, with boost off
+for `turn_on` and on for `turn_off`. The current `consecutive_closed_slots`
+count includes only matching rotations followed by an ordinary request
+within 72–95 ms at both delivery and dispatch. A conflicting sample, even
+in a partial first rotation, breaks the sequence. A match cannot establish
+the 30-minute preset, socket readiness or a successful command.
+The independent `recent.target` section applies the same timing checks to
+the central temperature field. The initial setting is 21.0 °C for
+`decrease` and 20.5 °C for `increase`. Each rotation must include a valid
+room reading. Three closed slots match the number of steps for reading,
+setting and verifying the target. Neither counter reserves future slots.
+[Measurement details in German](DIAGNOSTICS.md#empfangszeiten-der-p2)
 
 ## Timing on the reference path
 
@@ -116,15 +314,40 @@ consecutive matching lead-ins including the current one. In each lead-in
 the trigger follows its request by 14–24 ms, the previous response by
 90–110 ms and the response two pairs back by 190–220 ms. Its request must
 arrive 71–91 ms after the preceding response. The socket must be writable,
-with no pending input or buffered output, within 1.5 ms of processing the
-trigger. These are receive times on one TCP path. They do not measure free
-time on the wire.
+with no pending input or buffered output, less than 1.5 ms after local
+transport delivery of the trigger. HA checks the intervals twice, when
+the stream receives bytes and when the reader resumes. Both checks must
+pass for the same trigger, reply and closing frame. A read spanning
+multiple deliveries or part of a larger delivery cannot establish a unique
+timestamp. Telemetry and recording continue, but the operation stops.
+These are local times on one TCP path. They do not measure free time on
+the wire.
 
 A reply must arrive in less than 60 ms, followed at least 12 ms later by
 the isolated regular `02DF` request, 66–100 ms after the trigger. Only
 after a valid SET acknowledgement and this closing boundary can the
 matching direct read use a single clean lead-in. It still needs three
 clean gaps. No other request can use this exception.
+
+A [timer](../tests/test_bde_silence.py) also checks for missing frames
+while TCP remains connected. After the first receive, silence beyond
+350 ms ends the action. For a request, the shorter deadlines for its
+reply and the following `02DF` apply. If the event loop is delayed, the
+receiver still checks both timestamps before continuing. Expiry ends
+only the action. The receiver can record late frames, but a late reply
+cannot turn an unconfirmed action into a success.
+
+Before each pre-read, HA reserves at least 4.75 seconds per remaining
+pre-read plus 22 seconds for confirmation. It checks again after socket
+readiness. At SET the first pre-read must still be within 30 seconds and
+the last pre-read within 11 seconds. The final readback must leave room
+for its earliest closing request, 66 ms after the trigger.
+
+If the final pre-read closes outside 72–95 ms on either clock, the next
+SET would require three more full rotations. Their minimum total of
+14.25 seconds exceeds the 11-second pre-read lifetime. HA aborts at this
+boundary before sending a change. The 66–100 ms acceptance window for a
+reply followed by its regular closing request is unchanged.
 
 The cyclic values must agree within 22 seconds of the SET. Once they
 agree, a single readback may wait for a suitable slot up to 50 seconds

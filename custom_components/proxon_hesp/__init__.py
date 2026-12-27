@@ -28,6 +28,9 @@ from .const import (
     PROFILE_T300,
 )
 from .coordinator import ProxonRuntime
+from .endpoint_history import async_check_history, clear_history_warning
+from .p2_binding import binding_for, reconcile_selection
+from .p2_capture_retention import forget_captures
 from .rooms import CONF_ROOMS, ROOM_SUBENTRY, configured_rooms, sync_room_devices
 from .services import async_register_services
 from .telemetry_migration import async_retire_raw_sensors
@@ -47,8 +50,14 @@ CARD_MODULES = ("proxon-airflow-card.js", "proxon-t300-card.js")
 
 def _sync_main_device(hass: HomeAssistant, entry: ProxonConfigEntry) -> None:
     """Apply the hardware selection to the runtime and its registry device."""
-    p2_selected = entry.options.get(CONF_P2_REFERENCE_DISPLAY) is True
     runtime = entry.runtime_data
+    reconcile_selection(
+        hass,
+        entry,
+        moved=runtime.p2_binding != binding_for(entry),
+        journal=None if runtime.clock.journal.error else runtime._bde_session.journal,
+    )
+    p2_selected = entry.options.get(CONF_P2_REFERENCE_DISPLAY) is True
     runtime.configure_p2_reference_display(p2_selected)
     permissions = bde_permissions(entry)
     if permissions != runtime.bde_permissions:
@@ -95,10 +104,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ProxonConfigEntry) -> bo
     if entry.data.get(CONF_PROFILE) == PROFILE_T300:
         from .t300_connection import async_setup_t300_entry
 
+        await async_check_history(hass, entry)
         return await async_setup_t300_entry(hass, entry)
     if entry.data.get(CONF_PROFILE) != PROFILE:
         return False
+    original = binding_for(entry)
+    await async_check_history(hass, entry)
     integration = await async_get_integration(hass, DOMAIN)
+    moved = original != binding_for(entry)
+    reconcile_selection(hass, entry, moved=moved)
+    if moved:
+        raise ConfigEntryNotReady("P2 connection changed during setup")
     runtime = ProxonRuntime(
         hass,
         entry.data[CONF_HOST],
@@ -109,6 +125,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ProxonConfigEntry) -> bo
         profile=entry.data[CONF_PROFILE],
         p2_reference_display=entry.options.get(CONF_P2_REFERENCE_DISPLAY) is True,
     )
+    runtime.p2_binding = original
     try:
         await runtime.start(entry)
     except TimeoutError as err:
@@ -140,9 +157,9 @@ async def async_update_entry(hass: HomeAssistant, entry: ProxonConfigEntry) -> N
             or entry.runtime_data is not runtime
         ):
             return
-        endpoint = entry.data[CONF_HOST], entry.data[CONF_PORT]
-        if (runtime.host, runtime.port) != endpoint:
-            runtime.configure_bde_controls(frozenset())
+        if runtime.p2_binding != binding_for(entry):
+            runtime.configure_p2_reference_display(False)
+            reconcile_selection(hass, entry, moved=True)
             # Keep other entry updates behind this reload until the runtime changes.
             await hass.config_entries.async_reload(entry.entry_id)
             return
@@ -164,6 +181,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: ProxonConfigEntry) -> b
     if unloaded := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         await entry.runtime_data.stop()
     return unloaded
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Drop the obsolete repair without releasing pending device operations."""
+    forget_captures(hass, entry)
+    clear_history_warning(hass, entry)
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

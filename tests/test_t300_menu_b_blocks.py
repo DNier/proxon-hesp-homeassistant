@@ -99,12 +99,14 @@ async def test_menu_b_on_block_plan(
     try:
         flow = hass.config_entries.options
         form = await flow.async_init(entry.entry_id)
-        single = await flow.async_configure(form["flow_id"], {})
-        assert single["step_id"] == "t300_single"
+        original = dict(entry.options)
+        details = await flow.async_configure(form["flow_id"], {})
+        assert details["step_id"] == "t300_read"
         result = await flow.async_configure(
-            form["flow_id"], {c.CONF_T300_READ_STRATEGY: c.T300_READ_ESPHOME_TARGET}
+            form["flow_id"], {c.CONF_T300_CONTROL_SETTINGS: ["target_temperature"]}
         )
         assert result["type"] == "create_entry" and not calls
+        assert entry.options == original
         if delayed:
             assert not await hass.config_entries.async_setup(entry.entry_id)
             assert entry.state is ConfigEntryState.SETUP_RETRY

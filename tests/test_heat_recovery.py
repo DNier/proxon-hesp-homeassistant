@@ -243,7 +243,9 @@ async def test_native_sensor_opt_in_keeps_registry_id_and_sends_nothing(
     entry.add_to_hass(hass)
     registry = er.async_get(hass)
     unique_id = "heat-unit_heat_recovery_estimate"
-    with patch("asyncio.open_connection", side_effect=connect):
+    with patch(
+        "custom_components.proxon_hesp.hesp.transport.open_stream", side_effect=connect
+    ):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
         entity_id = registry.async_get_entity_id("sensor", DOMAIN, unique_id)

@@ -4,38 +4,49 @@ Contributions to documentation, telemetry, diagnostics and test coverage are
 welcome. Preserve the protocol boundary between the two profiles:
 
 - **HESP** telemetry and recordings are passive. Preserve one receiving TCP
-  connection per HESP entry; setup, reconnect and recording must not add polling
-  or control commands. The manual clock button and the opt-in daylight saving
-  switch share the existing calendar command.
+  connection per HESP entry. Setup, opening a connection and recording must
+  never initiate a command. The manual clock button and the opt-in checks for
+  daylight saving and extended gaps share one journal and calendar command.
+  Automatic corrections require consistent fresh observations on a confirmed
+  P2 configuration. Keep them mutually exclusive with BDE actions.
 - **T300** is a separate Modbus profile with read-only defaults. Setup checks
   the configured endpoint and unit ID. The standard plan reads 17 individual
   registers every 30 seconds. The ESPHome reference strategies use seven fixed
   ranges. Keep manual snapshots separate from this schedule and recordings.
-  A read-only strategy must never grant writes. The single-control variants
-  permit only D04, Menu B or the bounded H201 experiment. Single D04 and H201
-  also require their respective options. The explicitly selected combined
-  profile permits only H0–H3, H9, H10 and H25. Automatic recovery is read-only. Preserve the existing
+  A read-only strategy must never grant writes. Preserve legacy D04 and Menu B
+  grants. Limit individual permissions to H0–H3, H9, H10 and H25. D06 is
+  read-only, including reconciliation of outstanding H201 attempts. Automatic
+  recovery is read-only. Preserve the existing
   device and entity IDs, exclusive connection, pending command history and
   stop policy. Never retry a write, automatically roll it back or send probes
   to other endpoints. See [T300 setup and boundaries (German)](docs/T300.md).
 
+See the [acceptance checklist for 1.0 (German)](docs/CONTROL_ACCEPTANCE.md)
+for the evidence available so far and the remaining device checks.
+
 ## Development setup
 
-Version 0.17.0 requires Home Assistant 2026.12.0 or later and Python 3.14.2 or
+The integration requires Home Assistant 2026.12.0 or later and Python 3.14.2 or
 later. Development dependencies, including
 the Home Assistant test harness, are pinned through `uv.lock`.
 
 ```sh
 uv sync --locked --group dev
 uv run pytest -q
-uv run ruff check custom_components tests tools/inventory_capture.py tools/compare_captures.py
-uv run ruff format --check custom_components tests tools/inventory_capture.py tools/compare_captures.py
+uv run ruff check custom_components tests tools
+uv run ruff format --check custom_components tests tools
 git diff --check
 ```
 
 Tests use minimal fixtures and simulated gateways. They must not access real
-hardware. The CI test workflow runs the suite and lint/format checks; a separate
-workflow validates HACS metadata. HACS validation is not a physical-device test.
+hardware. The [CI test workflow](.github/workflows/tests.yml) also runs isolated
+Home Assistant 2026.12.0 checks for [P2 controls](tools/check_p2_native.py) and
+[T300 Modbus](tools/check_t300_native.py) with local loopback peers. The P2
+check loads a temporary copy, calls the select service, reloads the entry and
+verifies that both unqualified mode changes send zero bytes. A separate
+workflow validates HACS metadata. Run the [offline card checks](docs/CARD_ACCEPTANCE.md)
+with Chromium and WebKit for layout, data expiry and recovery. The browser
+tools are development dependencies only. Keep personal dashboards in HA.
 
 ## Repository structure
 

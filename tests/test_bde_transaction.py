@@ -142,12 +142,16 @@ def test_all_observed_transitions(key, value, before, after, dp, initial, reques
     assert not trace.tx.write_attempted
     assert trace.cycle(before) == frame("314000", dp, reply(dp, requested)[8:-2])
     assert trace.tx.write_attempted
+    assert trace.tx.missing_confirmation == "acknowledgement"
     trace.answer(frame("13c000", dp))
+    assert trace.tx.missing_confirmation == "cyclic_values"
     assert not trace.tx.confirmed
     if key == "boost":
         assert trace.cycle(replace(after, controller=before.level)) == query(dp)
+        assert trace.tx.missing_confirmation == "readback"
         trace.answer(reply(dp, requested))
         assert not trace.tx.confirmed
+        assert trace.tx.missing_confirmation == "cyclic_values"
         # Wait for 0208 and the following demand and drive without querying again.
         cursor = 0.08
         for offset, raw in after.telemetry():
@@ -160,6 +164,7 @@ def test_all_observed_transitions(key, value, before, after, dp, initial, reques
                 break
             assert not trace.tx.confirmed
         assert trace.tx.confirmed
+        assert trace.tx.missing_confirmation is None
         return
     if key == "eco_level":
         # The 0208 reply lags the request by one cycle in the captures.
@@ -330,10 +335,21 @@ def test_ambiguous_reply_closes_action_without_writing():
     assert not trace.tx.write_attempted
 
 
-def test_late_slot_must_leave_time_for_independent_confirmation():
+def test_late_slot_rejects_even_the_first_read_when_set_is_impossible():
     trace = Trace("target", 20.5)
     for _ in range(12):
         assert trace.cycle(COMFORT, slot=False) is None
+    with pytest.raises(ValueError, match="time left"):
+        trace.cycle(COMFORT)
+    assert not trace.tx.write_attempted
+
+
+def test_late_slot_must_leave_time_for_independent_confirmation():
+    trace = Trace("target", 20.5)
+    for _ in range(3):
+        assert trace.cycle(COMFORT, slot=False) is None
+    # The earliest next rotation would fit, but the actual one is later.
+    trace.tx.deadline = trace.now + 4.9 + 4.75 + 22
     assert trace.cycle(COMFORT) == query(0x194)
     trace.answer(reply(0x194, 21.0))
     with pytest.raises(ValueError, match="time left"):
@@ -359,6 +375,22 @@ def test_late_single_readback_requires_cyclic_echo_and_exact_direct_reply():
     assert trace.cycle(COOLER) == query(0x194)
     trace.answer(reply(0x194, 20.5))
     assert trace.tx.confirmed
+
+
+@pytest.mark.parametrize("adjustment", [0.0, 0.000001])
+def test_last_possible_readback_needs_a_full_closing_interval(adjustment):
+    trace = _acknowledged_target()
+    # Even the earliest possible 02DF must fit inside the overall deadline.
+    trace.tx.deadline = trace.now + 4.9 + 0.066 + adjustment
+    if not adjustment:
+        with pytest.raises(ValueError, match="time left"):
+            trace.cycle(COOLER)
+        assert trace.tx.missing_confirmation == "readback"
+    else:
+        assert trace.cycle(COOLER) == query(0x194)
+        trace.tx.feed(reply(0x194, 20.5), trace.now + 0.021)
+        trace.tx.feed(NEXT, trace.now + 0.066)
+        assert trace.tx.confirmed
 
 
 def test_late_readback_expires_even_with_uninterrupted_echo():
@@ -390,3 +422,23 @@ def test_invalid_room_reading_after_precheck_aborts_target(room):
     assert not trace.tx.write_attempted
     with pytest.raises(ValueError, match="closed"):
         trace.cycle(COMFORT)
+
+
+@pytest.mark.parametrize("desired", [True, False])
+def test_unqualified_boost_flag_cannot_supply_or_bridge_an_echo(desired):
+    from custom_components.proxon_hesp.hesp.bde_transaction import FeedbackMismatch
+
+    before = COMFORT if desired else BOOST
+    trace = Trace("boost", desired)
+    assert trace.start(before) == query(0x195)
+    trace.answer(reply(0x195, 30))
+    assert trace.cycle(before) == query(0x19A)
+    trace.answer(reply(0x19A, not desired))
+    assert trace.cycle(before) == frame("314000", 0x19A, bytes([desired]))
+    trace.answer(frame("13c000", 0x19A))
+    unknown = frame("118000", 0x01F8, b"\xff" * 4)
+    matching = frame("118000", 0x01F8, bytes([64 if desired else 0, 0, 0, 0]))
+    with pytest.raises(FeedbackMismatch) as err:
+        trace.tx.feed(unknown + matching, trace.now + 0.1)
+    assert err.value.field == "boost"
+    assert not trace.tx.confirmed

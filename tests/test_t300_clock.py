@@ -46,6 +46,7 @@ def test_display_difference_across_midnight_uses_host_date():
     observed = describe_clock(
         [23, 59, 6, 5, 12, 26, 1], BERLIN, end - timedelta(milliseconds=30), end
     )
+    assert observed["device_minus_ha_minutes"] == -4
     assert observed["display_comparison"] == {
         "status": "device_behind",
         "differences": {
@@ -59,6 +60,7 @@ def test_display_difference_across_midnight_uses_host_date():
 
 def test_display_comparison_reports_only_differing_fields():
     result = describe_clock([15, 36, *WORDS[2:]], BERLIN, OBSERVED, OBSERVED)
+    assert result["device_minus_ha_minutes"] == 1
     assert result["display_comparison"] == {
         "status": "device_ahead",
         "differences": {"minute": {"device": 36, "ha": 35}},
@@ -68,6 +70,7 @@ def test_display_comparison_reports_only_differing_fields():
 def test_host_minute_changes_during_read():
     end = OBSERVED.replace(minute=36, second=0, microsecond=0)
     response = describe_clock(WORDS, BERLIN, end - timedelta(milliseconds=40), end)
+    assert response["device_minus_ha_minutes"] is None
     assert response["display_comparison"] == {
         "status": "ha_minute_changed",
         "differences": None,
@@ -81,8 +84,29 @@ def test_repeated_local_hour_orders_observations_by_instant():
     words = [1, 59, 7, 25, 10, 26, 1]
     response = describe_clock(words, BERLIN, start, end)
     assert response["display_comparison"]["status"] == "ha_minute_changed"
+    assert response["device_minus_ha_minutes"] is None
     with pytest.raises(ValueError, match="invalid_clock_interval"):
         describe_clock(words, BERLIN, end, start)
+
+
+@pytest.mark.parametrize("fold", [0, 1])
+def test_repeated_host_minute_has_no_signed_difference(fold):
+    instant = datetime(2026, 10, 25, 2, 30, 20, tzinfo=BERLIN, fold=fold)
+    result = describe_clock([3, 30, 7, 25, 10, 26, 1], BERLIN, instant, instant)
+    assert result["display_comparison"] == {
+        "status": "ambiguous_host_minute",
+        "differences": None,
+    }
+    assert result["device_minus_ha_minutes"] is None
+
+
+def test_signed_minutes_compare_display_fields_not_elapsed_utc_seconds():
+    current = describe_clock(WORDS, BERLIN, OBSERVED, OBSERVED)
+    assert current["device_minus_ha_minutes"] == 0
+    instant = datetime(2026, 3, 29, 1, 59, tzinfo=BERLIN)
+    result = describe_clock([3, 0, 7, 29, 3, 26, 1], BERLIN, instant, instant)
+    assert result["device_minus_ha_seconds_min"] == 60
+    assert result["device_minus_ha_minutes"] == 61
 
 
 def test_host_time_is_converted_without_using_it_to_guess_device_date():

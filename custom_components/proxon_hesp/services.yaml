@@ -1,3 +1,54 @@
+require_bde_result:
+  fields:
+    control:
+      required: true
+      selector:
+        entity:
+          filter:
+            - integration: proxon_hesp
+              domain:
+                - select
+                - switch
+                - number
+    expected:
+      required: true
+      selector:
+        select:
+          translation_key: bde_expected
+          options:
+            - "on"
+            - "off"
+            - "2"
+            - "3"
+            - "comfort"
+            - "eco_winter"
+            - "target_20_5"
+            - "target_21_0"
+get_p2_receive_timing:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: proxon_hesp
+reconcile_bde_eco_level:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: proxon_hesp
+    operation_id:
+      required: true
+      selector:
+        text:
+    fixed_level:
+      required: true
+      selector:
+        select:
+          options:
+            - "2"
+            - "3"
 mark_observation:
   fields:
     config_entry_id:
@@ -47,6 +98,7 @@ start_t300_acquisition:
       selector:
         select:
           multiple: true
+          translation_key: t300_acquisition_groups
           options:
             - legionella_config
             - clock
@@ -149,26 +201,6 @@ read_t300_clock:
     preview_datetime:
       selector:
         datetime:
-qualify_t300_clock_minute:
-  fields:
-    config_entry_id:
-      required: true
-      selector:
-        config_entry:
-          integration: proxon_hesp
-    expected_datetime:
-      selector:
-        datetime:
-    expected_words:
-      selector:
-        object:
-    target_minute:
-      required: true
-      selector:
-        number:
-          min: 12
-          max: 52
-          mode: box
 reconcile_t300_clock_minute:
   fields:
     config_entry_id:

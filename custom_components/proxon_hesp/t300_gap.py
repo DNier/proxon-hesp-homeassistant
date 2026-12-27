@@ -9,6 +9,11 @@ _MIN_GAP = timedelta(minutes=5)
 _FIELDS = {item.data_key: item for item in SETTINGS.values()}
 
 
+def minimum_gap(interval: timedelta) -> timedelta:
+    """Common threshold for comparing settings and observing clock recovery."""
+    return max(_MIN_GAP, 3 * interval)
+
+
 def _valid(key: str, value: object) -> bool:
     """Use read limits, not the narrower range allowed for control."""
     field = _FIELDS[key]
@@ -73,7 +78,7 @@ class SettingsGap:
         if values is None:
             return None
 
-        gap = self._last is not None and at - self._last >= max(_MIN_GAP, 3 * interval)
+        gap = self._last is not None and at - self._last >= minimum_gap(interval)
         for key, current in values.items():
             previous = self._changes.get(key)
             if previous is not None:

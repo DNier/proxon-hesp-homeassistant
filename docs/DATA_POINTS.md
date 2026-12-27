@@ -41,9 +41,14 @@ little-endian order unless stated otherwise.
 | Bypass switching state | 0160 / C / 1 | Boolean, 00 or 01 | Reported switching state; not measured flap position |
 | Intensive ventilation active | 01F8 / P / 4 | Bit 6 of uint32 | Activation, automatic end and manual-level-4 counterexample checked; other bits ignored |
 | BDE intensive ventilation readback | 019A / `124000` / 1 | Boolean, 00 or 01 | [Reference P2 in Comfort](BDE_READBACKS.md#p2-intensive-ventilation-readback). The diagnostic snapshot triggers no query and never substitutes for 01F8. An explicit boost change checks its own direct reply |
+| BDE intensive preset | 0195 / `124000` / 1 | 30 minutes | [Observed preset](BDE_READBACKS.md#preset-and-central-target), diagnostic only |
+| BDE operating mode readback | 0191 / `124000` / 2 | uint16, 2 Eco winter, 3 Comfort | [Direct panel reply](BDE_READBACKS.md#operating-mode). Does not replace 020A or decode the separate 118007 observation |
+| BDE central target | 0194 / `124000` / 4 | Float32, 20.5 or 21.0 °C | Diagnostic only. The regular target uses 0227 |
+| Intensive time status and estimated minutes | Derived from confirmed HA start and regular 01F8 | Optional, disabled by default | Zero only on reported OFF. Active with uncertain timing reports unknown minutes |
 | BDE last reported controller level | 0192 / `124000` / 2 | uint16, 2–4 observed | [P2 diagnostic snapshot](BDE_READBACKS.md#p2-fan-level-readbacks). Matched the last 0208 level even after fan commands changed |
 | BDE requested level | 019D / `124000` / 2 | uint16, 2–4 observed | P2 diagnostic snapshot. Matched 00E1 during boost transitions |
-| BDE stored Eco level | 0196 / `124000` / 2 | uint16, 2 and 3 observed | Followed Eco Winter selection and stayed at 3 during Comfort boost. Mode and Eco changes check a separate direct reply. Auto encoding unknown |
+| BDE stored Eco level | 0196 / `124000` / 2 | uint16, 2 and 3 observed | Followed Eco Winter selection and stayed at 3 during Comfort boost. Optional `bde_eco_selection` requires a fresh reply in Eco Winter. Auto encoding unknown |
+| Fan level comparison | 00E1 and 0208 in the same operating mode | `matching` or `different` | Optional `fan_level_comparison` uses fresh requests and reported levels only. No polling or adjustment |
 | Controller fan level | 0208 / C / 4 | Allowlisted uint32 words | Exact status words and P2-only fresh contexts; disabled by default |
 | Current supply/extract fan control | 00D7 / C / 8 plus fresh same-direction 00D2/00D3 stages | Matched configured stage / % | Raw control divided by 100 must match a fresh stage; each channel independent; no voltage, airflow or fan-level inference; disabled by default |
 | Configured fan stages | 00D2, 00D3 / C / 16 each | Four float32 / % each | Supply/extract stage 1–4; community app corroboration, finite 0–100; disabled by default |
@@ -434,7 +439,7 @@ These entities are disabled by default and belong to the main device's
 diagnostics. Values are lowercase hexadecimal payload bytes without a prefix,
 unit, device class or statistics class. All bit patterns, including zero and
 uninterpreted status words, remain raw observations. The existing intensive
-ventilation and experimental status-bit entities keep their identities and
+ventilation and raw status-bit entities keep their identities and
 interpretations. `118007/0191` is accepted only for that exact header, not as a
 controller response or a different panel node. Reserved bytes, expected length
 and checksum validation remain mandatory; no additional queries are sent.
@@ -561,8 +566,8 @@ finding is documented as offline evidence.
 - **Preheating valve:** MV-Vorwärme has no positive display example, so no
   mapping is published. MV-Abtau now has a directly filmed display transition;
   its optional indication is described below and does not establish active defrost.
-- **Intensive duration or remaining time:** no validated data point. The
-  integration does not substitute an estimated countdown.
+- **Intensive duration and remaining time:** no direct countdown or second
+  confirmed preset. See [the bounds on estimation](BDE_READBACKS.md#preset-and-central-target).
 - **Temperature error sentinels:** negative-temperature display evidence now
   supports signed decoding within a receive plausibility bound. The ambiguous
   `FFFF` remains excluded; this is not a complete fault-code mapping. Other
@@ -630,15 +635,16 @@ control interface or persistence after power loss has not been established.
 For known SET messages, external-write evidence and limits of automated testing,
 see [control evidence](CONTROL_EVIDENCE.md).
 
-## Experimental status-bit observations (0.12.0b5)
+## Raw status-bit diagnostics
 
 Three disabled-by-default diagnostic binary sensors expose bits 8, 9 and 28 of
 validated 224000/0208/4 responses. No actuator semantics are assigned. Raw bytes,
 full little-endian status word and reception time accompany each observation.
-Unknown words are accepted as raw observations but do not refresh the allowlisted
-fan-level reading. Structural/checksum failures remain rejected; normal 30-second
-freshness and immediate disconnect unavailability apply. This adds three entities
-(65 on the main device). See the [German comparison guide](EXPERIMENTAL.md).
+Unknown words alone do not refresh the controller fan level. Invalid frames
+are rejected. Values expire after 30 seconds or immediately on disconnect.
+The original registry keys from 0.12.0b5 remain unchanged. The optional
+recorder observes both edges of bit 28 even with all three sensors disabled.
+See the [German comparison guide](EXPERIMENTAL.md).
 
 
 ## BDE heating/cooling solenoid valve indication

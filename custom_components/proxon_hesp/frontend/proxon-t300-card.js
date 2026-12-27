@@ -20,6 +20,8 @@
     boost_configured: ["Boost", "Boost"],
   };
   const roles = new Map(Object.keys(labels).map(k => ["t300_" + k, k]));
+  // Cross-check the forecast during staggered HA updates, without adding a control.
+  roles.set("t300_operation_enabled", "operation_enabled");
   const groups = [
     ["target_temperature"], ["tank_middle"], ["tank_bottom"],
     ["fan_relay", "fan_percent"], ["compressor_relay", "temp_compressor"],
@@ -30,7 +32,7 @@
     legionella_configured: ["Gespeicherte Einstellung D04", "Saved D04 setting"],
     boost_configured: ["Gespeicherte Einstellung in Menü C", "Saved setting in menu C"],
   };
-  const domain = k => k.endsWith("_relay") || k in settings ? "binary_sensor" : "sensor";
+  const domain = k => k.endsWith("_relay") || k in settings || k === "operation_enabled" ? "binary_sensor" : "sensor";
 
   // Registry keys survive both a translation change and renamed entity IDs.
   // Never pick a first match from a different tank when a sensor is absent.
@@ -45,7 +47,8 @@
       const fields = devices.get(entity.device_id);
       fields.set(key, fields.has(key) ? null : entity.entity_id);
     }
-    return { fields: devices.size === 1 ? devices.values().next().value : new Map(),
+    return { selected: devices.size === 1 ? devices.keys().next().value : undefined,
+             fields: devices.size === 1 ? devices.values().next().value : new Map(),
              ambiguous: devices.size > 1 };
   }
 
@@ -56,8 +59,32 @@
   // The prediction and its freshness limit are absolute instants from HA.
   // A local time without an offset could be hours off on a travelling phone.
   function instant(value) {
-    return typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)$/.test(value)
-      ? Date.parse(value) : NaN;
+    if (typeof value !== "string" || !/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)$/.test(value)) return NaN;
+    // Date.parse silently rolls e.g. February 30 into March.
+    const time = Date.parse(value);
+    const day = value.slice(0, 10);
+    return Number.isFinite(time) && new Date(day).toISOString().startsWith(day) ? time : NaN;
+  }
+
+  function reported(states, id) {
+    // Only the forecast has a poll deadline. Stable temperatures and relay
+    // states can keep the same HA last_changed/last_updated across many polls.
+    const obj = id && states?.[id];
+    return obj?.attributes?.restored ? undefined : obj;
+  }
+
+  function nativeValue(key, obj) {
+    const value = obj?.state;
+    const percent = key === "fan_percent";
+    const unit = obj?.attributes?.unit_of_measurement;
+    if (percent ? unit !== "%" : !["°C","°F"].includes(unit)) return null;
+    if (typeof value !== "string" || !/^-?\d+(?:\.\d+)?$/.test(value)) return null;
+    const n = Number(value);
+    // Match the T300 decoder's read ranges, including HA's unit conversion.
+    const target = key === "target_temperature" || key === "heat_rod_target";
+    const [min, max] = percent ? [0, 100] : target ? [5, 80] : [-50, 160];
+    const native = unit === "°F" ? (n - 32) / 1.8 : n;
+    return Number.isFinite(native) && native >= min && native <= max ? native : null;
   }
 
   function reading(key, obj, lang) {
@@ -67,13 +94,21 @@
       if (value === "off") return lang ? "Off" : "Aus";
       return null;
     }
-    const percent = key === "fan_percent";
-    const unit = obj?.attributes?.unit_of_measurement;
-    if (percent ? unit !== "%" : !["°C","°F"].includes(unit)) return null;
-    if (typeof value !== "string" || !/^-?\d+(?:\.\d+)?$/.test(value)) return null;
-    const n = Number(value);
-    if (!Number.isFinite(n) || (percent && (n < 0 || n > 100))) return null;
-    return formats[lang][percent ? 0 : 1].format(n) + "\u00a0" + unit;
+    if (nativeValue(key, obj) === null) return null;
+    return formats[lang][key === "fan_percent" ? 0 : 1].format(Number(value)) + "\u00a0" + obj.attributes.unit_of_measurement;
+  }
+
+  // During a partial update an old timestamp may still be valid even though
+  // the current tank readings are outside the T300 forecast model's range.
+  function supportsForecast(get) {
+    const bottom = nativeValue("tank_bottom", get("tank_bottom"));
+    const middle = nativeValue("tank_middle", get("tank_middle"));
+    const target = nativeValue("target_temperature", get("target_temperature"));
+    const epsilon = 1e-6; // HA may convert Celsius to Fahrenheit before display.
+    return target !== null && target >= 48 - epsilon && target <= 50 + epsilon &&
+      bottom !== null && bottom >= 0 && bottom < target - epsilon &&
+      middle !== null && middle >= 0 && middle <= target + 1 + epsilon &&
+      Math.abs(middle - bottom) <= 2 + epsilon;
   }
 
   // HA also sends updates for unrelated devices. Keep the existing text nodes
@@ -478,6 +513,8 @@ button strong{font-size:clamp(.93rem,1.66cqw,1.22rem);font-weight:650;font-varia
 
     constructor() {
       super();
+      this.origins = new WeakMap();
+      this.session = 0;
       this.attachShadow({ mode: "open" }).append(template.content.cloneNode(true));
       this.buttons = [...this.shadowRoot.querySelectorAll("button")];
       this.shadowRoot.addEventListener("click", event => {
@@ -498,7 +535,7 @@ button strong{font-size:clamp(.93rem,1.66cqw,1.22rem);font-weight:650;font-varia
       this.bindings = null;
       this.render();
     }
-    set hass(value) { this.ha = value; this.render(); }
+    set hass(value) { this.ha = value ?? { connected: false }; this.render(); }
     getGridOptions() { return { columns: 12, rows: "auto" }; }
     getCardSize() { return 7; }
     connectedCallback() {
@@ -515,17 +552,23 @@ button strong{font-size:clamp(.93rem,1.66cqw,1.22rem);font-weight:650;font-varia
     // The integration alone estimates the compressor stop. Hide it on an
     // inconsistent HA update, and expire it even when HA sends nothing else.
     renderForecast(button, fields, states, lang) {
-      const get = key => states?.[fields.get(key)];
+      const get = key => reported(states, fields.get(key));
       const sensor = get("heating_end_estimate");
       const end = instant(sensor?.state);
-      const expiry = Math.min(end, instant(sensor?.attributes?.valid_until));
+      const validUntil = instant(sensor?.attributes?.valid_until);
+      const expiry = Math.min(end, validUntil);
       const now = Date.now();
       const zone = this.ha.config?.time_zone;
       let text = "";
-      if (expiry > now && zone && sensor.attributes.device_class === "timestamp" &&
+      // The forecast covers at most 45 minutes, rounded to the nearest five.
+      // A date far in the future must not overflow the browser's timeout.
+      const horizon = now + 48 * 60_000;
+      if (expiry > now && end <= horizon && validUntil <= horizon &&
+          typeof zone === "string" && zone && sensor.attributes.device_class === "timestamp" &&
+          (!fields.has("operation_enabled") || get("operation_enabled")?.state === "on") &&
           get("compressor_relay")?.state === "on" && get("heat_rod_relay")?.state === "off" &&
           get("boost_configured")?.state === "off" && get("defrost_relay")?.state === "off" &&
-          ["tank_middle","tank_bottom","target_temperature"].every(k => reading(k, get(k), lang) !== null)) {
+          supportsForecast(get)) {
         try {
           if (this.timeZone !== zone) {
             this.clock = new Intl.DateTimeFormat("en-GB", { timeZone:zone, hour:"2-digit", minute:"2-digit" });
@@ -590,9 +633,25 @@ button strong{font-size:clamp(.93rem,1.66cqw,1.22rem);font-weight:650;font-varia
       setAttributeIfChanged(leads, "viewBox", [0,0,frame.width,frame.height].join(" "));
       setAttributeIfChanged(leads.querySelector("path"), "d", segments.join(" "));
     }
+    // Do not transfer a cached state object across HA sessions, tanks or
+    // probe roles. Unchanged temperatures can still arrive with old timestamps.
+    currentReports(online) {
+      const reports = Object.create(null);
+      if (!online) this.session++;
+      for (const [key, id] of this.bindings.fields) {
+        const obj = id && this.ha.states?.[id];
+        if (!obj || typeof obj !== "object") continue;
+        const origin = [this.session, this.bindings.selected, key, id].join("/");
+        if (!online) this.origins.set(obj, null);
+        else if (!this.origins.has(obj)) this.origins.set(obj, origin);
+        if (this.origins.get(obj) === origin) reports[id] = obj;
+      }
+      return reports;
+    }
+
     render() {
       if (!this.ha) return;
-      const { states, entities, language, themes } = this.ha;
+      const { entities, language, themes } = this.ha;
       const online = this.ha.connected !== false && this.ha.connection?.connected !== false;
       const lang = language?.startsWith("en") ? 1 : 0;
       if (!this.bindings || this.previous !== entities) {
@@ -600,6 +659,7 @@ button strong{font-size:clamp(.93rem,1.66cqw,1.22rem);font-weight:650;font-varia
         this.previous = entities;
       }
       const { fields, ambiguous } = this.bindings;
+      const states = this.currentReports(online);
       const root = this.shadowRoot;
       const plot = root.querySelector(".plot");
       setIfChanged(plot.dataset, "theme", themes?.darkMode ? "dark" : "light");
@@ -608,11 +668,11 @@ button strong{font-size:clamp(.93rem,1.66cqw,1.22rem);font-weight:650;font-varia
       for (const button of this.buttons) {
         const k = button.dataset.key;
         if (k === "heating_end_estimate") {
-          this.renderForecast(button, fields, online ? states : null, lang);
+          this.renderForecast(button, fields, states, lang);
           continue;
         }
         const id = fields.get(k);
-        const obj = online && id && states?.[id];
+        const obj = reported(states, id);
         const text = reading(k, obj, lang);
         setIfChanged(button.dataset, "entity", id || "");
         setIfChanged(button, "disabled", !obj);

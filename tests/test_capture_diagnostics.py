@@ -49,7 +49,9 @@ async def diagnostic_setup(hass, frames):
         registry.async_get_or_create(
             domain, DOMAIN, f"diagnostic-unit_{key}", config_entry=entry
         )
-    with patch("asyncio.open_connection", side_effect=connect):
+    with patch(
+        "custom_components.proxon_hesp.hesp.transport.open_stream", side_effect=connect
+    ):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
         ids = {

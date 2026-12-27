@@ -332,8 +332,8 @@ Version 0.17.2b2 retained read-only setup. Version 0.17.2b3 introduced the
 optional D04 control with a persistent marker and an entry/endpoint-bound
 guard. Device and display checks now cover D04 in the standard and combined
 profiles. The [acceptance record](T300_WRITE_ACCEPTANCE.md) distinguishes
-the seven settings from the separate minute experiment. Full calendar
-control remains open.
+the seven settings from the retired minute experiment. Existing calendar
+requests can only be reconciled by reading. Full calendar control remains open.
 
 [I]: https://github.com/DNier/proxon-hesp-homeassistant/blob/6cc17760fdf3e041977466f85a8fc33b621c2feb/custom_components/proxon_hesp/t300.py#L21-L71
 [Z]: https://github.com/zathras777/t300/blob/d24b5c1aa241a7b3d5f0acadceb9023ab4309aa8/t300.py#L10-L157

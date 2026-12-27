@@ -30,18 +30,24 @@ async def test_combined_selection_needs_no_extra_flags_or_clock_permission(hass)
     )
     entry.add_to_hass(hass)
     flow = hass.config_entries.options
-    for strategy in (c.T300_READ_ESPHOME_COMBINED, c.T300_READ_ESPHOME_REFERENCE):
+    reduced = sorted(SETTINGS.keys() - {"heat_rod_target"})
+    for selection, expected in (
+        ({"t300_select_all": True}, sorted(SETTINGS)),
+        ({c.CONF_T300_CONTROL_SETTINGS: reduced}, reduced),
+        ({c.CONF_T300_CONTROL_SETTINGS: []}, []),
+    ):
+        before = dict(entry.options)
         form = await flow.async_init(entry.entry_id)
-        result = await flow.async_configure(
-            form["flow_id"], {c.CONF_T300_READ_STRATEGY: strategy}
-        )
-        confirm = strategy == c.T300_READ_ESPHOME_COMBINED
-        assert result["step_id"] == ("t300_controls" if confirm else "t300_read")
-        result = await flow.async_configure(
-            form["flow_id"], {"confirm": True} if confirm else {}
-        )
+        fid = form["flow_id"]
+        details = await flow.async_configure(fid, {})
+        assert details["step_id"] == "t300_read"
+        review = await flow.async_configure(fid, selection)
+        assert review["step_id"] == "t300_controls"
+        assert set(review["data_schema"].schema) == {"confirm"}
+        assert entry.options == before
+        result = await flow.async_configure(fid, {"confirm": True})
         assert result["type"] == "create_entry"
-        assert entry.options == {**original, c.CONF_T300_READ_STRATEGY: strategy}
+        assert entry.options == {**original, c.CONF_T300_CONTROL_SETTINGS: expected}
 
 
 @pytest.fixture
