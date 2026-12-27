@@ -10,7 +10,6 @@ from custom_components.proxon_hesp.bde_journal import BdeJournal
 from custom_components.proxon_hesp.const import DOMAIN
 from tests.test_bde_ha_boost_transitions import PRESET, READ
 from tests.test_bde_ha_boost_transitions import change as change
-from tests.test_bde_ha_replay import cycle
 from tests.test_bde_transaction import TRIGGER, reply
 
 
@@ -74,8 +73,12 @@ async def test_conflict_after_write_is_durable_and_resolution_is_passive(change,
 
     # Three consistent cycles resolve the current setting. Nothing is retried
     # and the passive update must not inherit the service call's context.
-    for index, packet in enumerate(cycle(change.before) * 3 + [TRIGGER]):
-        await change.receive(150 + index * 0.05, packet)
+    # Keep the replay clock continuous even if the journal finishes before
+    # the last frames of the conflicting rotation have arrived.
+    for _ in range(3):
+        await change.rotation(change.before)
+    assert change.session.blocked
+    await change.receive(100 + change.turn * 4.9, TRIGGER)
     await hass.async_block_till_done()
     current = status(hass)
     assert current.state == "reconciled" and current.context.id != original.context.id
