@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 import struct
 from copy import deepcopy
 from pathlib import Path
@@ -19,7 +20,7 @@ from tests import test_bde_ha_replay as replay
 from tests.test_bde_automation import DOC
 from tests.test_bde_control_entities import ALL, REF, command_state, create_entry, ids
 from tests.test_bde_eco_action_ha import READ, EcoPanel
-from tests.test_bde_transaction import COMFORT, ECO2, ECO3, frame, reply
+from tests.test_bde_transaction import COMFORT, COOLER, ECO2, ECO3, frame, reply
 
 EXAMPLE = yaml.safe_load(DOC.read_text().split("```yaml\n")[2].split("```")[0])
 
@@ -304,6 +305,9 @@ def test_bde_result_uses_only_existing_entities_and_localized_fields():
     for field in fields.values():
         selector.selector(field["selector"])
     expected = fields["expected"]["selector"]["select"]
+    assert all(
+        re.fullmatch(r"[a-z0-9]+(?:_[a-z0-9]+)*", key) for key in expected["options"]
+    )
     for name in ("strings.json", "translations/en.json", "translations/de.json"):
         language = json.loads((base / name).read_text())
         assert set(language["services"]["require_bde_result"]["fields"]) == set(fields)
@@ -311,3 +315,32 @@ def test_bde_result_uses_only_existing_entities_and_localized_fields():
             expected["options"]
         )
         assert language["exceptions"]["bde_result_missing"]["message"]
+
+
+@pytest.mark.parametrize(
+    "state,option", [(COMFORT, "target_21_0"), (COOLER, "target_20_5")]
+)
+async def test_temperature_selector_and_yaml_have_the_same_result(
+    hass, monkeypatch, tmp_path, state, option
+):
+    hass.config.config_dir = str(tmp_path)
+    entry = create_entry(hass, {REF: True, **ALL})
+    monkeypatch.setattr(replay, "create_entry", lambda *_: entry)
+    async with replay.replay(hass, monkeypatch, state) as (_, writer, receive):
+        await receive(101, frame("118000", 0x226, struct.pack("<f", 21.25)))
+        for expected in (option, str(state.target)):
+            context = Context()
+            await hass.services.async_call(
+                "number",
+                "set_value",
+                {"entity_id": ids(hass)["target"], "value": state.target},
+                blocking=True,
+                context=context,
+            )
+            assert await _check(hass, context, "target", expected) == {
+                "setting": "target",
+                "status": "unchanged",
+                "value": str(state.target),
+            }
+        writer.write.assert_not_called()
+        writer.writelines.assert_not_called()

@@ -22,8 +22,8 @@ require_bde_result:
             - "3"
             - "comfort"
             - "eco_winter"
-            - "20.5"
-            - "21.0"
+            - "target_20_5"
+            - "target_21_0"
 get_p2_receive_timing:
   fields:
     config_entry_id:

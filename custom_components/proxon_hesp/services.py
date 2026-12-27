@@ -33,6 +33,9 @@ if TYPE_CHECKING:
 
 SERVICE_MARK_OBSERVATION = "mark_observation"
 SERVICE_START_EVENT_CAPTURE = "start_event_capture"
+# HA translation keys cannot contain periods. Keep existing YAML values and
+# the result payload in Celsius, and normalize only the two selector aliases.
+_TARGET_OPTIONS = {"target_20_5": "20.5", "target_21_0": "21.0"}
 SCHEMA = vol.Schema(
     {
         vol.Required("config_entry_id"): cv.string,
@@ -99,8 +102,12 @@ def async_register_services(hass: HomeAssistant) -> None:
         schema=vol.Schema(
             {
                 vol.Required("control"): cv.entity_id,
-                vol.Required("expected"): vol.In(
-                    ("on", "off", "2", "3", "comfort", "eco_winter", "20.5", "21.0")
+                vol.Required("expected"): vol.All(
+                    str,
+                    lambda value: _TARGET_OPTIONS.get(value, value),
+                    vol.In(
+                        ("on", "off", "2", "3", "comfort", "eco_winter", "20.5", "21.0")
+                    ),
                 ),
             }
         ),

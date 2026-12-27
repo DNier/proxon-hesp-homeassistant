@@ -141,6 +141,8 @@ Feld `expected` als Text. Unterstützt sind `"on"` und `"off"` für
 Intensivlüftung, `"comfort"` und `"eco_winter"` für die Betriebsart,
 `"2"` und `"3"` für Eco sowie `"20.5"` und `"21.0"` für den zentralen
 Sollwert in °C, unabhängig von der Anzeigeeinheit in HA.
+Die übersetzte Auswahlliste speichert dafür `target_20_5` oder
+`target_21_0`. Beide Schreibweisen ergeben denselben Rückgabewert in °C.
 
 Bei der Intensivlüftung können der Schalter und die Anforderung schon
 umspringen, während der Regler noch die vorige Stufe meldet. Auch bei

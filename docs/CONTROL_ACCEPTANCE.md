@@ -7,7 +7,7 @@ brauchen jeweils eigene Belege.
 
 ### Abnahme von 0.19.0
 
-Die lokale Prüfung umfasst 6.024 Python-Tests, 160 Untertests und
+Die lokale Prüfung umfasst 6.026 Python-Tests, 160 Untertests und
 48 Kartentests. Die isolierten HA-Installationen prüften unter anderem
 den Rückweg mit Recorder-Verlauf, offene Aufträge nach einem Prozessabbruch
 und beide Karten mit umbenannten Sensoren. Nach dem simulierten Abbruch

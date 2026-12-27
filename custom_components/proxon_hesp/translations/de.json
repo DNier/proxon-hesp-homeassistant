@@ -1148,8 +1148,8 @@
         "off": "Intensivlüftung aus",
         "comfort": "Komfort",
         "eco_winter": "Eco Winter",
-        "20.5": "20,5 °C",
-        "21.0": "21,0 °C"
+        "target_20_5": "20,5 °C",
+        "target_21_0": "21,0 °C"
       }
     },
     "t300_read_strategy": {
