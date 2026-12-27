@@ -58,7 +58,7 @@ async def async_setup_entry(
     async_add_entities(
         [
             *(ProxonBinarySensor(entry, desc) for desc in DESCRIPTIONS),
-            *(ProxonExperimentalBit(entry, bit) for bit in (8, 9, 28)),
+            *(ProxonRawStatusBit(entry, bit) for bit in (8, 9, 28)),
             ProxonHeatCoolValve(entry),
             ProxonDefrostValve(entry),
             *p2_entities,
@@ -99,7 +99,16 @@ class ProxonBinarySensor(BinarySensorEntity):
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, entry.unique_id)})
 
     async def async_added_to_hass(self) -> None:
-        self.async_on_remove(self.runtime.listen(self.async_write_ha_state))
+        key = self.entity_description.key
+        source = {
+            "bde_green_led": None,
+            "compressor_running": "compressor_rpm",
+            "defrost_valve": "raw_006c",
+            "heat_cool_valve": "raw_006c",
+        }.get(key, key)
+        self.async_on_remove(
+            self.runtime.listen(self.async_write_ha_state, source=source)
+        )
 
     @property
     def available(self) -> bool:
@@ -180,18 +189,19 @@ class ProxonConnectionSensor(ProxonBinarySensor):
         return self.runtime.connected
 
 
-class ProxonExperimentalBit(ProxonBinarySensor):
+class ProxonRawStatusBit(ProxonBinarySensor):
     """Expose an observed bit without assigning an actuator meaning."""
 
     def __init__(self, entry, bit):
         super().__init__(
             entry,
             BinarySensorEntityDescription(
+                # Preserve the registry identities from 0.12.0b5.
                 key=f"experimental_0208_bit_{bit}",
                 translation_key=f"experimental_0208_bit_{bit}",
                 entity_category=EntityCategory.DIAGNOSTIC,
                 entity_registry_enabled_default=False,
-                icon="mdi:flask-outline",
+                icon="mdi:code-tags",
             ),
         )
         self.bit = bit
@@ -199,7 +209,9 @@ class ProxonExperimentalBit(ProxonBinarySensor):
         self._received_at = None
 
     async def async_added_to_hass(self):
-        self.async_on_remove(self.runtime.listen(self._update_sample))
+        self.async_on_remove(
+            self.runtime.listen(self._update_sample, source="experimental_status_0208")
+        )
         self._update_sample()
 
     def _update_sample(self):

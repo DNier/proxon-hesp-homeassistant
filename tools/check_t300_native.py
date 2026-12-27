@@ -9,6 +9,7 @@ import argparse
 import asyncio
 import hashlib
 import importlib.metadata
+import importlib.resources
 import json
 import platform
 import sys
@@ -306,6 +307,15 @@ def main():
     start = time.perf_counter()
     try:
         assert result["versions"] == VERSIONS, "runtime version pins"
+        # Verify the pins against the native component that actually owns
+        # these dependencies, independently of the pytest HA environment.
+        assets = importlib.resources.files("homeassistant.components.modbus")
+        modbus = json.loads(assets.joinpath("manifest.json").read_text())
+        assert set(modbus["requirements"]) == {
+            f"modbus-connection[tmodbus]=={VERSIONS['modbus-connection']}",
+            f"tmodbus=={VERSIONS['tmodbus']}",
+            f"pymodbus=={VERSIONS['pymodbus']}",
+        }, "native HA Modbus dependencies have changed"
         asyncio.run(asyncio.wait_for(exercise(args.project_root, result), 25))
         assert source_hashes(args.project_root) == before, "source changed during run"
         result["status"] = "passed"

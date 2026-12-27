@@ -204,9 +204,7 @@ async def test_same_poll_readback_is_not_evidence(hass, reference_state):
     now = datetime.fromisoformat(owner.published_poll["finished_at_utc"])
     owner._invalidate_setting("target_temperature")
     assert hass.states.is_state(eid, "unavailable")
-    owner._stale_setting = None
-    owner.data = {**owner.data, "target_temperature": 48.0}
-    owner.async_update_listeners()
+    owner._observe_setting("target_temperature", 480)
     assert hass.states.is_state(eid, "unavailable")
     _publish(owner, now + GAP, target_temperature=48.0)
     assert hass.states.is_state(eid, "off")

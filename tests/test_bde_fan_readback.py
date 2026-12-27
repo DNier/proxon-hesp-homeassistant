@@ -15,7 +15,11 @@ from custom_components.proxon_hesp.const import (
 )
 from custom_components.proxon_hesp.diagnostics import async_get_config_entry_diagnostics
 from custom_components.proxon_hesp.hesp.decoder import Decoder, Reading
-from custom_components.proxon_hesp.hesp.transport import NoSupportedData, probe
+from custom_components.proxon_hesp.hesp.transport import (
+    NoSupportedData,
+    ReceiptReader,
+    probe,
+)
 from tests.test_bde_boost_readback import DIRECT_ON
 from tests.test_intensive_ventilation import OFF, checked_frame
 from tools.replay_diagnosis import replay
@@ -149,7 +153,10 @@ async def test_direct_replies_alone_cannot_validate_a_gateway():
     reader.feed_data(b"".join(row[3] for row in REPLIES.values()))
     writer = MagicMock()
     writer.wait_closed = AsyncMock()
-    with patch("asyncio.open_connection", return_value=(reader, writer)):
+    with patch(
+        "custom_components.proxon_hesp.hesp.transport.open_stream",
+        return_value=(reader, writer),
+    ):
         with pytest.raises(NoSupportedData):
             await probe("gateway.test", 4196, timeout=0.02)
     writer.write.assert_not_called()
@@ -157,7 +164,7 @@ async def test_direct_replies_alone_cannot_validate_a_gateway():
 
 
 async def test_transition_readbacks_are_diagnostics_only(hass):
-    reader = asyncio.StreamReader()
+    reader = ReceiptReader()
     request3 = checked_frame(bytes.fromhex("118000e1000000040300"))
     status3 = checked_frame(bytes.fromhex("22400008020000081a100080"))
     reader.feed_data(request3 + status3 + OFF)
@@ -171,7 +178,10 @@ async def test_transition_readbacks_are_diagnostics_only(hass):
         options={CONF_P2_REFERENCE_DISPLAY: True},
     )
     entry.add_to_hass(hass)
-    with patch("asyncio.open_connection", return_value=(reader, writer)):
+    with patch(
+        "custom_components.proxon_hesp.hesp.transport.open_stream",
+        return_value=(reader, writer),
+    ):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
         runtime = entry.runtime_data

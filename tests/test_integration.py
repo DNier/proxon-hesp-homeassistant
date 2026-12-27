@@ -78,7 +78,7 @@ async def test_setup_values_availability_registry_and_unload(hass, frames):
         assert registry.async_get(filter_id).entity_category.value == "diagnostic"
         assert "state_class" not in hass.states.get(hours_id).attributes
         assert device.model == "PROXON (HESP)"
-        assert len(er.async_entries_for_config_entry(registry, entry.entry_id)) == 83
+        assert len(er.async_entries_for_config_entry(registry, entry.entry_id)) == 89
         led_id = registry.async_get_entity_id(
             "binary_sensor", DOMAIN, "stable-unit_bde_green_led"
         )
@@ -88,7 +88,22 @@ async def test_setup_values_availability_registry_and_unload(hass, frames):
         assert led.device_id == device.id
         assert hass.states.get(led_id) is None
         for key in (
+            "bde_boost_timer",
+            "bde_boost_remaining",
+            "bde_eco_selection",
+            "fan_level_comparison",
+        ):
+            optional_id = registry.async_get_entity_id(
+                "sensor", DOMAIN, f"stable-unit_{key}"
+            )
+            optional = registry.async_get(optional_id)
+            assert optional.disabled_by == er.RegistryEntryDisabler.INTEGRATION
+            assert optional.entity_category is None
+            assert optional.device_id == device.id
+            assert hass.states.get(optional_id) is None
+        for key in (
             "device_datetime",
+            "device_clock_difference",
             "device_date",
             "controller_fan_level",
             "compressor_command_percent",

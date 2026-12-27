@@ -3,7 +3,28 @@
 import math
 
 from .const import FAN_CURVE_TOLERANCE, STALE_SECONDS
-from .hesp.decoder import BDE_BOOST_KEY, BDE_FAN_LEVELS, Reading
+from .hesp.decoder import (
+    BDE_BOOST_KEY,
+    BDE_BOOST_MINUTES,
+    BDE_DURATION_KEY,
+    BDE_FAN_LEVELS,
+    BDE_MODE_KEY,
+    BDE_MODES,
+    BDE_TARGET_KEY,
+    BDE_TARGETS,
+    Reading,
+)
+from .hesp.p2_fan_reference import (
+    MAX_COMPLETE_FAN_SOURCE_AGE,
+    MAX_SOURCE_AGE,
+    P2_CONTEXT_CONTROLLER_FAN_LEVELS,
+)
+
+SETTING_READBACKS = {
+    BDE_DURATION_KEY: "minutes",
+    BDE_MODE_KEY: "mode",
+    BDE_TARGET_KEY: "temperature_c",
+}
 
 SOURCE_KEYS = {
     "operating_mode": "operating_mode",
@@ -11,7 +32,6 @@ SOURCE_KEYS = {
     "raw_006c": "raw_006c",
     "raw_051c": "compressor_rpm",
 }
-MAX_SOURCE_AGE = 6.0
 # LED-only tolerance for observed unchanged source intervals below eight seconds.
 MAX_LED_SOURCE_AGE = 8.0
 MAX_COMFORT_LED_SOURCE_AGE = 12.0
@@ -19,7 +39,6 @@ MAX_COMFORT_LED_VALVE_PULSE = 11.0
 MAX_STOPPED_LED_MODE_HANDOFF = 3.0
 # Bounded tolerance for observed Eco Winter poll intervals above six seconds.
 MAX_WINTER_SOURCE_AGE = 7.0
-MAX_COMPLETE_FAN_SOURCE_AGE = 7.0
 MAX_COMFORT_DEFROST_FAN_SOURCE_AGE = 8.0
 POST_DEFROST_FAN_HOLD_SECONDS = 1.0
 STABILITY_SECONDS = 15.0
@@ -156,23 +175,6 @@ MODE_STATUS_SOURCE_KEYS = ("operating_mode", "raw_0208")
 FAN_FEEDBACK_SIZES = {"fan_controls": 2, "fan_supply_curve": 4, "fan_extract_curve": 4}
 # Exact P2 references requiring a fresh preceding Eco Winter mode receipt.
 P2_CONTROLLER_FAN_LEVELS = {"1a130092": 3, "1a930082": 3}
-# Complete references include the valve word and whether the compressor is running.
-P2_CONTEXT_CONTROLLER_FAN_LEVELS = {
-    ("eco_winter", "12110092", "27000000", True): 2,
-    ("eco_winter", "12930080", "27000000", True): 2,
-    ("eco_winter", "12930092", "a7000000", True): 2,
-    ("eco_winter", "12930092", "27000000", True): 2,
-    ("comfort", "1a130090", "a7000000", True): 3,
-    ("comfort", "1a930090", "a7000000", True): 3,
-    ("comfort", "1a130090", "27000000", True): 3,
-    ("comfort", "1a130090", "47000000", True): 3,
-    ("comfort", "1a130090", "67000000", True): 3,
-    ("comfort", "1a130090", "c7000000", True): 3,
-    ("comfort", "1a130090", "e7000000", True): 3,
-    ("comfort", "1a110080", "27000000", True): 3,
-    ("comfort", "1a120080", "a7000000", False): 3,
-    ("comfort", "1a120080", "e7000000", False): 3,
-}
 # Preserve the existing generic-stage suppression outside the P2 option.
 # New P2 contexts must never change this fallback for other installations.
 LEGACY_WINTER_FAN_WORDS = frozenset({"1a130092", "1a930082", "12930080", "12930092"})
@@ -219,6 +221,7 @@ class BdeDisplay:
         self._boost: tuple[bool, float] | None = None
         self._boost_readback: tuple[bool, float] | None = None
         self._fan_readbacks: dict[str, tuple[int, float]] = {}
+        self._settings: dict[str, tuple[int | float | str, float]] = {}
         self._post_defrost_since: float | None = None
         self._post_defrost_fan_hold_until: float | None = None
         self.post_defrost_fan_expires_at: float | None = None
@@ -254,6 +257,7 @@ class BdeDisplay:
         self._boost = None
         self._boost_readback = None
         self._fan_readbacks.clear()
+        self._settings.clear()
         self._post_defrost_since = None
         self._post_defrost_fan_hold_until = None
         self.post_defrost_fan_expires_at = None
@@ -285,8 +289,36 @@ class BdeDisplay:
             return None
         return {"level": level, "age_seconds": int(age)}
 
+    def setting_readback(self, key: str, now: float) -> dict | None:
+        sample = self._settings.get(key)
+        if sample is None:
+            return None
+        value, stamp = sample
+        age = now - stamp
+        if not 0 <= age < STALE_SECONDS:
+            return None
+        return {SETTING_READBACKS[key]: value, "age_seconds": int(age)}
+
+    @property
+    def preset_expires_at(self) -> float | None:
+        sample = self._settings.get(BDE_DURATION_KEY)
+        return None if sample is None else sample[1] + STALE_SECONDS
+
     def observe(self, source: str, readings: list[Reading], now: float) -> bool:
         """Accept one exact checksum-validated source frame in wire order."""
+        if source in SETTING_READBACKS:
+            value = next((r.value for r in readings if r.key == source), None)
+            if source == BDE_DURATION_KEY:
+                valid = type(value) is int and value == BDE_BOOST_MINUTES
+            elif source == BDE_MODE_KEY:
+                valid = type(value) is str and value in BDE_MODES.values()
+            else:
+                valid = type(value) is float and value in BDE_TARGETS
+            if self._p2_reference and valid:
+                self._settings[source] = (value, now)
+            else:
+                self._settings.pop(source, None)
+            return False
         if source in BDE_FAN_LEVELS:
             # A rejected value clears only its own reply. Never refresh the
             # other two observations or affect regular 00E1 / 0208 evidence.
@@ -1115,6 +1147,10 @@ class BdeDisplay:
 
     def expire(self, now: float) -> bool:
         """Clear an expired candidate and report whether listeners need updating."""
+        preset_deadline = self.preset_expires_at
+        preset_expired = preset_deadline is not None and now >= preset_deadline
+        if preset_expired:
+            del self._settings[BDE_DURATION_KEY]
         sources_expired = self._source_expiry is not None and now > self._source_expiry
         if sources_expired:
             self._source_expiry = None
@@ -1154,7 +1190,8 @@ class BdeDisplay:
         if comfort_fan_expired:
             self._comfort_fan = None
         return (
-            sources_expired
+            preset_expired
+            or sources_expired
             or display_expired
             or led_expired
             or led_reference_expired

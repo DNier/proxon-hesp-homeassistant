@@ -3,6 +3,54 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.19.0 – P2-Aufträge und Rückmeldungen nach einem Neustart
+
+Diese **Vorabversion** richtet sich an Nutzer der P2 mit BDE Comfort und
+der T300 mit Software 0038. Die Bedienung über Home Assistant ist weiterhin
+experimentell. Die Prüfung am Referenzgerät über HA steht aus.
+
+### Vor dem Update von 0.18.1
+
+- Laufende Aufnahmen abschließen und separat sichern. Vor einem Neustart
+  die P2-Diagnosen exportieren. Konfiguration, Auftragsprotokolle und
+  Recorder-Verlauf sichern. Unklare Aufträge zuerst am Gerät prüfen.
+- **Betriebsart am BDE wechseln.** HA blockiert einen Wechsel auch aus
+  Automationen, bis geklärt ist, ob Heiz- und Kühlfreigaben erhalten bleiben.
+  Entität und bisherige Berechtigung bleiben erhalten.
+- **T300-Automationen prüfen.** Die frühere Aktion zum Verstellen der
+  Uhrminute entfällt. Die sieben bestehenden Einstellrechte bleiben
+  erhalten. Ein Rückwechsel auf 0.18.1 kann frühere Bedienrechte wieder
+  wirksam machen. Offene Aufträge vor dem Rückwechsel klären.
+
+### P2 mit Bedienteil
+
+- Die Integration prüft Gerätezuordnung, Berechtigungen, aktuelle Meldungen
+  und Zeitfenster. Je Anlage kann nur ein Auftrag laufen. Eine abweichende
+  Bedienung am BDE beendet die ausstehenden Schritte.
+- Das Auftragsprotokoll hält fest, ob ein Stellversuch erfolgt sein kann.
+  Nach einem Neustart wird kein Befehl wiederholt. Eindeutige neue Meldungen
+  derselben P2 können eine Sperre lösen. Das ursprüngliche Ergebnis bleibt
+  erhalten. Bei der T300 bleibt der ausdrückliche Abgleich erforderlich.
+- Die erlaubten Änderungen erfordern einen stehenden Verdichter. In Komfort
+  sind 20,5 oder 21,0 °C und die Intensivlüftung mit 30 Minuten Vorwahl
+  vorgesehen, in Eco Winter die festen Stufen 2 und 3. Auch bei erteilter
+  Berechtigung kann die Bedienung bei ungeeignetem Empfang gesperrt bleiben.
+  Die Aktion `proxon_hesp.get_p2_receive_timing` prüft den passiven Empfang.
+- Zusätzliche Diagnosen trennen die gespeicherte Eco-Auswahl von der
+  angeforderten und gemeldeten Luftstufe. Die Restzeit der Intensivlüftung
+  bleibt bei unbekanntem Start oder unklarer Dauer offen.
+
+### T300, Heizräume und Karten
+
+- Die T300-Einstellungen lassen sich einzeln freigeben. Zwei optionale
+  Sensoren zeigen den letzten eindeutigen Uhrvergleich mit HA.
+- Bei gleichzeitigen Änderungen schützt die Raumkonfiguration neuere
+  Zuordnungen. Nach einem Verbindungs- oder Gerätewechsel warten beide
+  Schaubilder auf frische Werte.
+
+Mehr zum Update und zum Rückweg steht in der
+[Anleitung zur Datensicherung](https://github.com/DNier/proxon-hesp-homeassistant/blob/v0.19.0/docs/CONTROL_UPGRADE.md).
+
 ## 0.18.1 – Obere grüne BDE-LED bei stehendem Verdichter
 
 Diese **Vorabversion** ergänzt sieben belegte Aus-Zustände für die obere

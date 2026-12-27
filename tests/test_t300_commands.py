@@ -3,17 +3,20 @@
 import asyncio
 import uuid
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from zoneinfo import ZoneInfo
 
 import pytest
 
+from custom_components.proxon_hesp import t300_commands as commands
 from custom_components.proxon_hesp.t300_commands import (
     CommandRejected,
     CommandUnconfirmed,
     T300Commands,
     WritePolicy,
 )
+from custom_components.proxon_hesp.t300_strict_port import StrictPortError
 from custom_components.proxon_hesp.t300_write_plan import (
     WriteRange,
     propose_clock,
@@ -183,6 +186,71 @@ async def test_changed_expected_before_value_aborts_the_concrete_intent():
     assert port.writes == 0
 
 
+@pytest.mark.parametrize("failure", ["closed", "cancelled", "timeout"])
+async def test_port_failure_before_admission_never_attempts_readback(failure):
+    port = Port()
+    command = controller(port)
+    callbacks = []
+
+    async def stop_early(address, value, *, before_dispatch):
+        callbacks.append(before_dispatch)
+        if failure == "cancelled":
+            raise asyncio.CancelledError
+        if failure == "closed":
+            raise StrictPortError("port_not_open")
+        raise TimeoutError
+
+    port.write_register_once = stop_early
+    expected = asyncio.CancelledError if failure == "cancelled" else CommandRejected
+    with pytest.raises(expected):
+        await command.apply(propose_d04(True))
+    assert command.inhibited and command.write_guard.pending
+    assert command.last_result is None
+    assert port.writes == 0 and port.calls == [(4, 81), (3, 39), (3, 25)]
+    with pytest.raises(CommandRejected, match="invalid_dispatch"):
+        callbacks[0]()
+
+
+@pytest.mark.parametrize("fault", ["missing", "ignored_refusal", "duplicate"])
+async def test_adapter_return_requires_exactly_one_successful_admission(fault):
+    port = Port()
+    command = controller(port)
+    callbacks = []
+
+    async def broken(address, value, *, before_dispatch):
+        callbacks.append(before_dispatch)
+        if fault == "ignored_refusal":
+            command.revoke_intents()
+            with pytest.raises(CommandRejected, match="intent_revoked"):
+                before_dispatch()
+        if fault == "duplicate":
+            before_dispatch()
+            with pytest.raises(CommandRejected, match="invalid_dispatch"):
+                before_dispatch()
+        # A concurrent display edit would match even without a single write.
+        port.words[3, address] = value
+
+    port.write_register_once = broken
+    with pytest.raises(CommandUnconfirmed) as error:
+        await command.apply(propose_d04(True))
+    result = error.value.result
+    assert result.write_attempted is (True if fault == "duplicate" else None)
+    assert not result.acknowledged and result.after_raw is None
+    assert result.error_code == "t300_invalid_dispatch"
+    assert command.inhibited
+    token = command.write_guard.pending["operation_id"]
+    assert result.operation_id == token
+    with pytest.raises(CommandRejected, match="invalid_dispatch"):
+        callbacks[0]()
+    with pytest.raises(CommandRejected, match="outcome_unconfirmed"):
+        await command.apply(propose_d04(True))
+    assert port.calls == [(4, 81), (3, 39), (3, 25)]
+    observed = await command.reconcile(expected_raw=1, expected_operation_id=token)
+    assert not observed.acknowledged and not observed.write_attempted
+    assert not command.inhibited and port.writes == 0
+    assert port.calls[3:] == [(4, 81), (3, 25)]
+
+
 async def test_lost_ack_reads_actual_state_without_repeating_the_write():
     port = Port("lost_ack")
     command = controller(port)
@@ -252,6 +320,32 @@ async def test_explicit_reconciliation_is_read_only_and_requires_current_value()
     assert not result.write_attempted
     assert not command.inhibited
     assert port.writes == 1
+
+
+@pytest.mark.parametrize("profile", [None, "target_temperature"])
+async def test_legacy_temperature_requires_a_fresh_target_at_dispatch(
+    profile, monkeypatch
+):
+    port = Port()
+    port.config = SimpleNamespace(reference_control=profile)
+    limits = WriteRange(20, 55, 0.1, "synthetic-device-acceptance")
+    owner = controller(port, capabilities={"target_temperature"}, limits=limits)
+    write = port.write_register_once
+    now = 0
+
+    async def stalled(*args, **kwargs):
+        nonlocal now
+        now += 200_000_000
+        await write(*args, **kwargs)
+
+    monkeypatch.setattr(commands, "time", SimpleNamespace(monotonic_ns=lambda: now))
+    monkeypatch.setattr(port, "write_register_once", stalled)
+    with pytest.raises(CommandRejected, match="h0_preflight_expired"):
+        await owner.apply(
+            propose_target_temperature(49, write_range=limits), expected_before_raw=495
+        )
+    assert port.calls == [(4, 81), (3, 39), (3, 0)]
+    assert not port.writes and owner.inhibited and owner.write_guard.pending
 
 
 async def test_temperature_uses_only_the_explicit_policy_range():

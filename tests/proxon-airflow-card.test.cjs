@@ -532,9 +532,12 @@ test("the automatically matched filter timer shows a shared, read-only alert at 
     assert.equal(card.diagram.dataset.filterState, "neutral");
     assert.equal(notice.hidden, true);
   }
-  update({ filter_days: "0", connection: "off" });
+  update({ filter_days: "0", connection: "off", last_update: new Date(initialTime - 1000).toISOString() });
   assert.equal(notice.hidden, true);
   update({ filter_days: "0", compressor_rpm: "0" });
+  assert.equal(notice.hidden, true);
+  advance(1000);
+  update({ filter_days: "0", compressor_rpm: "0", last_update: new Date(initialTime + 1000).toISOString() });
   assert.equal(card.diagram.dataset.filterState, "due");
   assert.equal(notice.hidden, false);
   notice.click();
@@ -644,7 +647,7 @@ test("only a valid fresh actual stage supplies the optional airflow modifier", (
 test("disconnect, missing receipt, stale readings and missing entities are distinct", () => {
   const { card, setStates, timers, advance } = harness();
   card.setConfig({ entities, max_age_seconds: 10 });
-  setStates({ connection: "off" });
+  setStates({ connection: "off", last_update: new Date(initialTime - 1000).toISOString() });
   assert.equal(status(card, "supply_rpm"), "Verbindung getrennt");
   assert.deepEqual(pathStates(card, "supply"), ["unknown", "unknown"]);
   assert.equal(timers.size, 0);
@@ -792,6 +795,39 @@ test("multiple installations stay distinct and renamed entities replace the prev
   assert.deepEqual(pathStates(card, "supply"), ["unknown", "unknown"]);
 });
 
+test("duplicate roles do not choose a value or skip a diagnostic based on registry order", () => {
+  const { card, setStates } = harness();
+  const normal = {
+    [entities.outside_temperature]: registered(entities.outside_temperature, "temperature_fresh"),
+    [entities.supply_temperature]: registered(entities.supply_temperature, "temperature_supply"),
+    [entities.last_update]: registered(entities.last_update, "last_valid_received"),
+    [entities.connection]: registered(entities.connection, "connection"),
+  };
+  card.setConfig({});
+  for (const [role, id] of [
+    ["temperature_fresh", entities.exhaust_temperature],
+    ["last_valid_received", "sensor.other_time"],
+    ["connection", "binary_sensor.other_connection"],
+  ]) {
+    const extra = { [id]: registered(id, role) };
+    for (const registry of [{ ...normal, ...extra }, { ...extra, ...normal }]) {
+      setStates({}, undefined, { entities: registry });
+      assert.equal(value(card, "outside_temperature"), "–");
+      assert.equal(value(card, "supply_temperature"), role === "temperature_fresh" ? "32 °C" : "–");
+    }
+  }
+  card.setConfig({ entities: { connection: entities.connection } });
+  setStates({}, undefined, { entities: {
+    ...normal, "binary_sensor.duplicate": registered("binary_sensor.duplicate", "connection"),
+  } });
+  assert.equal(card.receiver.textContent, "Empfang aktiv");
+  card.hass = null;
+  assert.equal(card.receiver.textContent, "HA getrennt");
+  assert.equal(value(card, "supply_temperature"), "–");
+  setStates({}, undefined, { entities: normal });
+  assert.equal(value(card, "supply_temperature"), "32 °C");
+});
+
 test("diagnostic bindings preserve disconnect and timeout gates, with optional entity overrides", () => {
   const { card, setStates } = harness();
   const registry = {
@@ -833,4 +869,344 @@ test("English presentation follows Home Assistant's language", () => {
   assert.equal(status(card, "bypass_status"), "");
   assert.equal(status(card, "supply_temperature"), "Warmer than extract air");
   assert.equal(value(card, "outside_temperature"), "-1.5 °C");
+});
+
+test("restored HA placeholders cannot drive paths, switching states or gateway freshness", () => {
+  const { card, setStates, timers } = harness();
+  const led = "binary_sensor.led";
+  card.setConfig({ entities: { ...entities, bde_green_led: led }, show_switch_states: true });
+  const restore = (...ids) => {
+    const states = { ...card.ha.states };
+    for (const id of ids) {
+      states[id] = { ...states[id], attributes: { ...states[id].attributes, restored: true } };
+    }
+    card.hass = { ...card.ha, states };
+  };
+  setStates({ compressor_rpm: "2150", filter_days: "0" });
+  card.hass = { ...card.ha, states: { ...card.ha.states, [led]: { state: "on" } } };
+  assert.equal(value(card, "bde_green_led"), "Ein");
+  assert.equal(card.filterNotice.hidden, false);
+  restore(led, entities.supply_rpm, entities.compressor_rpm, entities.controller_fan_level,
+    entities.filter_days, entities.bypass_status, entities.extract_temperature);
+  assert.equal(value(card, "bde_green_led"), "–");
+  assert.equal(value(card, "bypass_status"), "–");
+  assert.equal(card.diagram.dataset.fanStage, undefined);
+  assert.equal(card.diagram.dataset.supplyTone, "unknown");
+  assert.equal(card.compressor.dataset.state, "unknown");
+  assert.deepEqual(pathStates(card, "supply"), ["unknown", "unknown"]);
+  assert.equal(card.filterNotice.hidden, true);
+  assert.equal(value(card, "outside_temperature"), "-1,5 °C");
+  restore(entities.last_update);
+  assert.equal(card.receiver.textContent, "Empfangszeit fehlt");
+  assert.equal(value(card, "outside_temperature"), "–");
+  assert.equal(timers.size, 0);
+  setStates();
+  restore(entities.connection);
+  assert.equal(card.receiver.textContent, "Verbindung unbekannt");
+  assert.equal(value(card, "supply_rpm"), "–");
+});
+
+test("display, animation and coil tones share the same plausible measurements", () => {
+  const { card, setStates } = harness();
+  card.setConfig({ entities: { ...entities, ...rawControls } });
+  for (const invalid of ["0x0", "0b0", "NaN", "Infinity", "", "  ", "0rpm"]) {
+    setStates({ filter_days: invalid, supply_rpm: invalid,
+      supply_control_percent: invalid, supply_control_raw: invalid });
+    assert.equal(card.filterNotice.hidden, true);
+    assert.equal(value(card, "supply_control_percent"), "–");
+    assert.equal(value(card, "supply_rpm"), "–");
+    assert.deepEqual(pathStates(card, "supply"), ["unknown", "unknown"]);
+  }
+  setStates({
+    compressor_rpm: "10001", extract_rpm: "1600", supply_rpm: "10001",
+    supply_temperature: "303", exhaust_temperature: "-50.1", outside_temperature: "-50",
+  }, undefined, {}, { supply_temperature: "°F", outside_temperature: "°C" });
+  assert.equal(value(card, "outside_temperature"), "-50 °C");
+  assert.equal(value(card, "supply_temperature"), "–");
+  assert.equal(value(card, "exhaust_temperature"), "–");
+  assert.equal(card.compressor.dataset.state, "unknown");
+  assert.equal(card.diagram.dataset.evaporatorTone, "unknown");
+  assert.deepEqual(pathStates(card, "supply"), ["unknown", "unknown"]);
+  assert.deepEqual(pathStates(card, "extract"), ["running", "running"]);
+  setStates({ compressor_rpm: "10000", filter_days: "0", condenser_temperature: "38" },
+    undefined, {}, { supply_temperature: "rpm", supply_rpm: "%", compressor_rpm: "rpm",
+      filter_days: "°C", supply_control_percent: "W" });
+  assert.equal(card.compressor.dataset.state, "running");
+  assert.equal(value(card, "supply_temperature"), "–");
+  assert.equal(value(card, "supply_control_percent"), "–");
+  assert.equal(card.filterNotice.hidden, true);
+  assert.equal(card.diagram.dataset.condenserTone, "unknown");
+  assert.deepEqual(pathStates(card, "supply"), ["unknown", "unknown"]);
+});
+
+test("disabled automatic diagnostics do not block individual fresh HA measurements", () => {
+  const { card, setStates, advance, timers } = harness();
+  const registry = {
+    [entities.connection]: { ...registered(entities.connection, "connection"), disabled_by: "integration" },
+    [entities.last_update]: { ...registered(entities.last_update, "last_valid_received"), disabled_by: "user" },
+    [entities.outside_temperature]: registered(entities.outside_temperature, "temperature_fresh"),
+    [entities.supply_rpm]: registered(entities.supply_rpm, "fan_supply_rpm"),
+  };
+  card.setConfig({});
+  const update = (values) => setStates({ connection: null, last_update: null, ...values },
+    undefined, { entities: registry });
+  update({});
+  assert.equal(card.receiver.textContent, "Messwerte verfügbar");
+  advance(3600000);
+  update({});
+  assert.equal(value(card, "outside_temperature"), "-1,5 °C");
+  assert.deepEqual(pathStates(card, "supply"), ["running", "running"]);
+  assert.equal(timers.size, 0);
+  update({ outside_temperature: "unavailable", supply_rpm: "-1" });
+  assert.equal(card.receiver.textContent, "Keine Daten");
+  assert.equal(value(card, "supply_rpm"), "–");
+  card.setConfig({ entities: { last_update: entities.last_update } });
+  update({});
+  assert.equal(card.receiver.textContent, "Empfangszeit fehlt");
+  card.setConfig({ entities: { connection: entities.connection } });
+  assert.equal(card.receiver.textContent, "Verbindung unbekannt");
+});
+
+test("a disconnected HA snapshot is cleared and fresh measurements recover individually", () => {
+  const { card, setStates, advance, timers } = harness();
+  card.setConfig({ entities });
+  const active = { filter_days: "0", compressor_rpm: "3600", extract_rpm: "1700" };
+  setStates(active);
+  for (const offline of [{ connected: false }, { connection: { connected: false } }]) {
+    setStates(active, undefined, offline);
+    assert.equal(card.receiver.textContent, "HA getrennt");
+    assert.equal(card.receiver.disabled, true);
+    assert.equal(card.diagram.dataset.fanStage, undefined);
+    assert.equal(card.diagram.dataset.filterState, "neutral");
+    assert.equal(card.compressor.dataset.state, "unknown");
+    assert.equal(card.bypass.dataset.state, "unknown");
+    assert.equal(value(card, "outside_temperature"), "–");
+    assert.equal(card.motionStyles.extract_rpm.fan.getPropertyValue("--fan-period"), "");
+    assert.equal(timers.size, 0);
+  }
+  advance(31000);
+  setStates(active);
+  assert.equal(card.receiver.textContent, "Daten veraltet");
+  setStates({ ...active, last_update: new Date(initialTime + 31000).toISOString(),
+    supply_rpm: "unavailable", outside_temperature: "0" });
+  assert.equal(value(card, "outside_temperature"), "0 °C");
+  assert.deepEqual(pathStates(card, "supply"), ["unknown", "unknown"]);
+  assert.deepEqual(pathStates(card, "extract"), ["running", "running"]);
+  assert.equal(card.compressor.dataset.state, "running");
+  assert.equal(card.diagram.dataset.filterState, "due");
+  assert.equal(timers.size, 1);
+});
+
+test("cached state objects cannot restart airflow when the HA connection returns", () => {
+  for (const disconnect of ["offline", "missing"]) {
+    const { card, setStates } = harness();
+    const registry = {
+      [entities.outside_temperature]: registered(entities.outside_temperature, "temperature_fresh"),
+      [entities.supply_rpm]: registered(entities.supply_rpm, "fan_supply_rpm"),
+      [entities.filter_days]: registered(entities.filter_days, "filter_days"),
+    };
+    card.setConfig({});
+    setStates({ filter_days: "0" }, undefined, { entities: registry });
+    const snapshot = card.ha;
+    card.hass = disconnect === "offline" ? { ...snapshot, connected: false } : null;
+    card.hass = { ...snapshot, states: { ...snapshot.states } };
+    assert.equal(card.receiver.textContent, "Keine Daten");
+    assert.equal(value(card, "outside_temperature"), "–");
+    assert.equal(card.filterNotice.hidden, true);
+    field(card, "outside_temperature").click();
+    assert.equal(card.lastEvent, undefined);
+    const id = entities.outside_temperature;
+    card.hass = { ...snapshot, states: { ...snapshot.states, [id]: { ...snapshot.states[id] } } };
+    assert.equal(value(card, "outside_temperature"), "-1,5 °C");
+    assert.deepEqual(pathStates(card, "supply"), ["unknown", "unknown"]);
+    assert.equal(card.filterNotice.hidden, true);
+    setStates({ filter_days: "0" }, undefined, { entities: registry });
+    assert.deepEqual(pathStates(card, "supply"), ["running", "running"]);
+    assert.equal(card.filterNotice.hidden, false);
+  }
+});
+
+test("a reused entity ID cannot transfer an existing measurement to another device or role", () => {
+  const { card, setStates } = harness();
+  const id = entities.outside_temperature;
+  const original = { [id]: registered(id, "temperature_fresh") };
+  card.setConfig({});
+  setStates({}, undefined, { entities: original });
+  const snapshot = card.ha;
+  for (const [device, role, key] of [
+    ["other", "temperature_fresh", "outside_temperature"],
+    ["central", "temperature_supply", "supply_temperature"],
+  ]) {
+    const registry = { [id]: registered(id, role, device) };
+    card.hass = { ...snapshot, entities: registry };
+    assert.equal(value(card, key), "–");
+    assert.equal(field(card, key).disabled, true);
+    setStates({}, undefined, { entities: registry });
+    assert.equal(value(card, key), "-1,5 °C");
+    card.hass = snapshot;
+    assert.equal(value(card, "outside_temperature"), "-1,5 °C");
+  }
+});
+
+test("TCP reconnect alone cannot reuse a recent receipt from the preceding session", () => {
+  for (const receipt of [new Date(initialTime).toISOString(), "unavailable"]) {
+    const { card, setStates, timers, advance } = harness();
+    card.setConfig({ entities });
+    setStates();
+    assert.equal(card.receiver.textContent, "Empfang aktiv");
+    setStates({ connection: "off", last_update: receipt });
+    advance(1000);
+    setStates({ filter_days: "0", compressor_rpm: "2000" });
+    assert.equal(card.receiver.textContent, "Daten veraltet");
+    assert.equal(card.filterNotice.hidden, true);
+    assert.deepEqual(pathStates(card, "supply"), ["unknown", "unknown"]);
+    assert.equal(timers.size, 0);
+    setStates({ last_update: new Date(initialTime + 1000).toISOString() });
+    assert.equal(card.receiver.textContent, "Empfang aktiv");
+    assert.deepEqual(pathStates(card, "supply"), ["running", "running"]);
+    assert.equal(timers.size, 1);
+  }
+});
+
+test("old receipts remain blocked across automatic diagnostic renames, duplicates and registry reloads", () => {
+  const normal = {
+    [entities.supply_rpm]: registered(entities.supply_rpm, "fan_supply_rpm"),
+    [entities.outside_temperature]: registered(entities.outside_temperature, "temperature_fresh"),
+    [entities.connection]: registered(entities.connection, "connection"),
+    [entities.last_update]: registered(entities.last_update, "last_valid_received"),
+  };
+  for (const change of ["gateway", "receipt", "duplicate", "absent", "offline"]) {
+    const { card, setStates, timers, advance } = harness();
+    card.setConfig({});
+    setStates({}, undefined, { entities: normal });
+    setStates({ connection: "off" }, undefined, { entities: normal });
+    const registry = { ...normal };
+    const states = structuredClone(card.ha.states);
+    states[entities.connection].state = "on";
+    let gateway = entities.connection;
+    let receipt = entities.last_update;
+    if (change === "gateway" || change === "receipt") {
+      const old = change === "gateway" ? gateway : receipt;
+      const id = old + "_renamed";
+      registry[id] = { ...normal[old], entity_id: id };
+      delete registry[old];
+      states[id] = { ...states[old], entity_id: id };
+      delete states[old];
+      if (change === "gateway") gateway = id;
+      else receipt = id;
+    } else if (change === "duplicate") {
+      const id = "sensor.another_receipt";
+      setStates({}, undefined, { entities: { ...normal, [id]: registered(id, "last_valid_received") } });
+      assert.equal(card.receiver.textContent, "Verbindung unbekannt");
+    } else if (change === "absent") {
+      setStates({}, undefined, { entities: {} });
+      assert.equal(card.receiver.textContent, "Kein PROXON-Zentralgerät gefunden");
+    } else {
+      card.hass = null;
+      assert.equal(card.receiver.textContent, "HA getrennt");
+    }
+    advance(1000);
+    card.hass = { entities: registry, states, language: "de" };
+    assert.equal(card.receiver.textContent, "Daten veraltet", change);
+    assert.equal(value(card, "outside_temperature"), "–");
+    assert.deepEqual(pathStates(card, "supply"), ["unknown", "unknown"]);
+    assert.equal(timers.size, 0);
+    card.receiver.click();
+    assert.equal(card.lastEvent.detail.entityId, gateway);
+    card.hass = { ...card.ha, states: {
+      ...states, [receipt]: { state: new Date(initialTime + 1000).toISOString() },
+    } };
+    assert.equal(card.receiver.textContent, "Empfang aktiv");
+    assert.deepEqual(pathStates(card, "supply"), ["running", "running"]);
+    assert.equal(timers.size, 1);
+  }
+});
+
+test("switching diagnostics or devices cannot clear another gateway's pending reconnect", () => {
+  const { card, setStates, timers } = harness();
+  const normal = {
+    [entities.outside_temperature]: registered(entities.outside_temperature, "temperature_fresh"),
+    [entities.connection]: registered(entities.connection, "connection"),
+    [entities.last_update]: registered(entities.last_update, "last_valid_received"),
+    "sensor.other": registered("sensor.other", "temperature_supply", "other"),
+  };
+  card.setConfig({ device_id: "central" });
+  setStates({ connection: "off" }, undefined, { entities: normal });
+  setStates({}, undefined, { entities: normal });
+  assert.equal(card.receiver.textContent, "Daten veraltet");
+  card.setConfig({ device_id: "central", name: "Garage", entities: { last_update: entities.last_update } });
+  assert.equal(card.receiver.textContent, "Daten veraltet");
+  card.setConfig({ device_id: "other" });
+  assert.equal(card.receiver.textContent, "Keine Daten");
+  card.setConfig({ device_id: "central" });
+  assert.equal(card.receiver.textContent, "Daten veraltet");
+  const separate = "sensor.separate_time";
+  card.hass = { ...card.ha, states: { ...card.ha.states, [separate]: { state: new Date(initialTime).toISOString() } } };
+  card.setConfig({ device_id: "central", entities: { last_update: separate } });
+  assert.equal(card.receiver.textContent, "Empfang aktiv");
+  card.setConfig({ device_id: "central" });
+  assert.equal(card.receiver.textContent, "Daten veraltet");
+  assert.equal(timers.size, 0);
+});
+
+test("an older timestamp during a disconnect cannot rewind the last good receipt", () => {
+  const { card, setStates, advance } = harness();
+  card.setConfig({ entities });
+  setStates();
+  setStates({ connection: "off", last_update: new Date(initialTime - 1000).toISOString() });
+  setStates();
+  assert.equal(card.receiver.textContent, "Daten veraltet");
+  advance(1000);
+  setStates({ last_update: new Date(initialTime + 1000).toISOString() });
+  assert.equal(card.receiver.textContent, "Empfang aktiv");
+});
+
+test("receipt gates stay on the observed gateway and release when diagnostics are disabled", () => {
+  const { card, setStates } = harness();
+  const registry = {
+    [entities.outside_temperature]: registered(entities.outside_temperature, "temperature_fresh"),
+    [entities.connection]: registered(entities.connection, "connection"),
+    [entities.last_update]: registered(entities.last_update, "last_valid_received"),
+  };
+  card.setConfig({});
+  setStates({ connection: "off" }, undefined, { entities: registry });
+  setStates({}, undefined, { entities: { ...registry } });
+  assert.equal(card.receiver.textContent, "Daten veraltet");
+  const other = Object.fromEntries(Object.entries(registry)
+    .map(([id, entry]) => [id, { ...entry, device_id: "other" }]));
+  setStates({}, undefined, { entities: other });
+  assert.equal(card.receiver.textContent, "Empfang aktiv");
+  setStates({ connection: "off" }, undefined, { entities: other });
+  setStates({}, undefined, { entities: {
+    ...other, [entities.last_update]: { ...other[entities.last_update], disabled_by: "user" },
+  } });
+  assert.equal(card.receiver.textContent, "Messwerte verfügbar");
+  assert.equal(value(card, "outside_temperature"), "-1,5 °C");
+  setStates({}, undefined, { entities: other });
+  assert.equal(card.receiver.textContent, "Empfang aktiv");
+});
+
+test("available independent alerts and switches survive missing temperatures without diagnostic time", () => {
+  const { card } = harness();
+  const led = "binary_sensor.led";
+  const registry = {
+    [entities.outside_temperature]: registered(entities.outside_temperature, "temperature_fresh"),
+    [entities.filter_days]: registered(entities.filter_days, "filter_days"),
+    [led]: registered(led, "bde_green_led"),
+  };
+  card.setConfig({ show_switch_states: true });
+  card.hass = { language: "de", entities: registry };
+  assert.equal(card.receiver.textContent, "Keine Daten");
+  card.hass = { ...card.ha, states: { [led]: { state: "off" } } };
+  assert.equal(value(card, "bde_green_led"), "Aus");
+  assert.equal(value(card, "outside_temperature"), "–");
+  card.hass = { ...card.ha, states: { [entities.filter_days]: {
+    state: "0", attributes: { unit_of_measurement: "d" },
+  } } };
+  assert.equal(card.filterNotice.hidden, false);
+  assert.equal(value(card, "bde_green_led"), "–");
+  assert.equal(value(card, "outside_temperature"), "–");
+  card.hass = { ...card.ha, states: null };
+  assert.equal(card.receiver.textContent, "Keine Daten");
+  assert.equal(card.filterNotice.hidden, true);
 });

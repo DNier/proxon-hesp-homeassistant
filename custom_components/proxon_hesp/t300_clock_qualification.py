@@ -1,8 +1,8 @@
-"""Bounded H201 qualification primitives, not a calendar write procedure.
+"""D06 readback and validation of legacy H201 journal events.
 
-Only a caller-selected +2 minute experiment is representable. Calendar words,
-12-hour mode and ambiguous/nonexistent Berlin minutes are never guessed. The
-read brackets are host API observations, not original electrical frame times.
+The original +2 minute intent remains decodable for pending and completed
+operations. No clock write is supported. Read brackets are host observations,
+not original electrical frame times.
 """
 
 import asyncio
@@ -17,8 +17,6 @@ from .t300_clock import ClockDisplayError, decode_clock
 CAPABILITY = "clock_minute_qualification"
 SOURCE_ID = "direct-H201-minute-qualification-v1;calendar-procedure-unverified"
 MAX_SECONDS = 30
-MAX_READBACKS = 3
-FRESHNESS_NS = 2_000_000_000
 BERLIN = ZoneInfo("Europe/Berlin")
 
 
@@ -147,23 +145,6 @@ class CalendarObservation:
         return len(self.requests) == 14 and all(
             isinstance(r, ClockReadBracket) for r in self.requests
         )
-
-    def require_fresh(self):
-        # H201 is followed by five reads in each copy. A fresh H206 response
-        # cannot establish freshness of the actual word about to be written.
-        target = next(
-            (
-                r
-                for r in reversed(self.requests)
-                if r.address == 201 or isinstance(r, ClockBlockBracket)
-            ),
-            None,
-        )
-        if target is None:
-            raise ValueError("clock_before_read_expired")
-        age = time.monotonic_ns() - target.start_monotonic_ns
-        if not 0 <= age <= FRESHNESS_NS:
-            raise ValueError("clock_before_read_expired")
 
 
 async def before_deadline(awaitable, deadline):

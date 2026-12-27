@@ -52,7 +52,6 @@ from .t300_settings import SETTINGS
 
 REQUIRED_VERSIONS = {"tmodbus": "1.1.0", "modbus-connection": "4.12.8"}
 _OWNERS: dict[tuple[str, int], weakref.ReferenceType] = {}
-_COMBINED_REGISTERS = {setting.address: setting for setting in SETTINGS.values()}
 
 
 class StrictPortError(ModbusError):
@@ -88,6 +87,7 @@ class StrictPortConfig:
     timeout_seconds: float = 2.0
     message_spacing_seconds: float = 0.1
     reference_control: str | None = None
+    allowed_settings: frozenset[str] | None = None
 
     def __post_init__(self):
         if self.reference_control is not None and (
@@ -95,6 +95,18 @@ class StrictPortConfig:
             or self.reference_control not in T300_BLOCK_CONTROLS.values()
         ):
             raise ValueError("invalid_reference_control")
+        if self.reference_control == "combined":
+            if (
+                type(self.allowed_settings) is not frozenset
+                or not self.allowed_settings
+                or any(
+                    type(key) is not str or key not in SETTINGS
+                    for key in self.allowed_settings
+                )
+            ):
+                raise ValueError("invalid_reference_permissions")
+        elif self.allowed_settings is not None:
+            raise ValueError("invalid_reference_permissions")
         if not isinstance(self.host, str) or not self.host or len(self.host) > 253:
             raise ValueError("invalid_host")
         host = self.host
@@ -226,6 +238,7 @@ class T300StrictPort:
         *,
         on_state_change: Callable[[str], None] | None = None,
         reference_read_only: bool = False,
+        counter_snapshot_allowed: bool = True,
     ):
         if type(config) is not StrictPortConfig:
             raise ValueError("invalid_strict_port_config")
@@ -236,9 +249,19 @@ class T300StrictPort:
         if config.reference_control and reference_read_only:
             raise ValueError("conflicting_reference_modes")
         self._config = config
+        self._allowed_registers = {
+            SETTINGS[key].address: SETTINGS[key]
+            for key in config.allowed_settings or ()
+        }
+        # A retired clock profile becomes a reader without gaining the
+        # counter snapshot previously reserved for the pure reference profile.
+        self._counter_snapshot_allowed = (
+            reference_read_only and counter_snapshot_allowed is True
+        )
         self._reference_read_only = reference_read_only
         self._reference_firmware_attempted = False
         self._reference_firmware_verified = False
+        self._clock_firmware_epoch: object | None = None
         # Package metadata and source hashes require disk I/O. Only verify
         # them in the worker used by _open_locked, before creating a client.
         self._proof = {}
@@ -296,9 +319,8 @@ class T300StrictPort:
             proof["reference_ranges"] = [list(item) for item in REFERENCE_RANGES]
             proof["write_registers"] = {
                 "legionella_config": [25],
-                "clock_minute_qualification": [201],
                 "target_temperature": [0],
-                "combined": sorted(_COMBINED_REGISTERS),
+                "combined": sorted(self._allowed_registers),
             }[self.config.reference_control]
         return proof
 
@@ -521,6 +543,11 @@ class T300StrictPort:
         """I81 confirmed on this read-only connection, never a cached poll."""
         return self.connected and self._reference_firmware_verified
 
+    @property
+    def clock_firmware_epoch(self) -> object | None:
+        """Track consecutive 0038 observations across polls, never authorize writes."""
+        return self._clock_firmware_epoch
+
     def _require_open(self):
         if not self.connected:
             raise StrictPortError("port_not_open")
@@ -559,7 +586,7 @@ class T300StrictPort:
             request = (function, address, count)
             if not (
                 (blocks and request == CLOCK_SNAPSHOT)
-                or (self._reference_read_only and request == COUNTER_SNAPSHOT)
+                or (self._counter_snapshot_allowed and request == COUNTER_SNAPSHOT)
             ):
                 raise StrictPortError("reference_read_not_allowed")
         else:
@@ -614,8 +641,15 @@ class T300StrictPort:
                 )
             ):
                 raise StrictPortError("invalid_register_response")
-            if self._reference_read_only and firmware_read:
-                self._reference_firmware_verified = words == [38]
+            if firmware_read:
+                # Polls reuse setup identity. An explicit I81 preflight can
+                # contradict it even on the same connection in combined mode.
+                if words != [38]:
+                    self._clock_firmware_epoch = None
+                elif self._clock_firmware_epoch is None:
+                    self._clock_firmware_epoch = object()
+                if self._reference_read_only:
+                    self._reference_firmware_verified = words == [38]
             return list(words)
 
         try:
@@ -661,7 +695,7 @@ class T300StrictPort:
         _integer(address, 0, 65535, "address")
         _integer(value, 0, 65535, "value")
         if self.config.reference_control == "combined":
-            setting = _COMBINED_REGISTERS.get(address)
+            setting = self._allowed_registers.get(address)
             if (
                 setting is None
                 or not setting.valid_write(value)
@@ -672,14 +706,14 @@ class T300StrictPort:
             address != 0 or not 200 <= value <= 550 or before_dispatch is None
         ):
             raise StrictPortError("reference_menu_b_only")
-        if self.config.reference_control == "clock_minute_qualification" and (
-            address != 201 or not 12 <= value <= 52 or before_dispatch is None
-        ):
-            raise StrictPortError("reference_clock_minute_only")
         if self.config.reference_control == "legionella_config" and (
             address != 25 or value not in (0, 1)
         ):
             raise StrictPortError("reference_d04_only")
+
+        # The base (non-reference) port also has no calendar write path.
+        if 200 <= address <= 206:
+            raise StrictPortError("calendar_write_not_allowed")
 
         async def write(client):
             echoed = await client.write_single_register(address, value)

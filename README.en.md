@@ -7,6 +7,9 @@ the system.
 
 This is an independent community project. [Deutsche Hauptdokumentation](README.md)
 
+**Version scope.** This guide describes the **0.19.0 pre-release**.
+Check the [release notes](RELEASE_NOTES.md) for your installed version.
+
 Version 0.17.0 also supports a separately connected **PROXON T300** with software
 identifier `0038` as its own configuration entry and device. This explicitly
 selected profile polls Modbus registers every 30 seconds.
@@ -36,32 +39,34 @@ control panel connected.
 
 ## Install
 
-For experimental P2 controls, explicitly select the 0.18.1 build marked
-**Pre-release** in [GitHub Releases](https://github.com/DNier/proxon-hesp-homeassistant/releases)
-when installing through HACS. The standard installation below uses the stable version.
+Use the stable release for everyday use. The
+[0.18.1 pre-release](https://github.com/DNier/proxon-hesp-homeassistant/releases/tag/v0.18.1)
+allows authorised mode changes between Comfort and Eco winter. It predates the
+[interlocks for unresolved P2 actions](docs/CONTROL_UPGRADE.md#rückweg-vorbereiten).
 
 [Home Assistant Marketplace guide](https://www.home-assistant.io/integrations/marketplace/)
 
-Versions 0.17.x and the 0.18.1 pre-release require **Home Assistant 2026.12.0
-or later**. The HESP reference
+Use **Home Assistant 2026.12.0 or later**. The HESP reference
 installation is a **PROXON P2** with LT-ZIM V1.6, PTC 4× V1.2 and BDE Comfort.
-The community-tested **FWT 2-L** has verified read-only coverage for a subset of values. Compare your
+The community-tested **FWT 2-L** has verified read-only coverage for a subset
+of values. Only an offline capture has been analysed for the **FWT 2-R**. Compare your
 boards, panel and bus segment with the [compatibility guide](docs/COMPATIBILITY.md).
 
 1. For HESP, configure the gateway for transparent TCP at **19200 baud, 8N1**
    and keep the BDE connected. T300 uses a separate RS485 connection and gateway
    at **19200 baud, 8E1**, with transparent RTU over TCP. Close other clients
-   that use the selected gateway's TCP port.
+   that use the selected gateway's TCP port. Do not run another Modbus master
+   on the same T300 bus.
 2. Open **Settings → Marketplace**, the built-in successor to HACS since Home
    Assistant 2026.11. Use **Add from link** for this repository and install the
-   [latest stable release](https://github.com/DNier/proxon-hesp-homeassistant/releases/latest)
-   version. Restart Home Assistant if requested.
+   [latest stable release](https://github.com/DNier/proxon-hesp-homeassistant/releases/latest).
+   Restart Home Assistant if requested.
 3. Open **Settings → Devices & services → Add integration → PROXON HESP**.
    Enter the gateway host, TCP port (default `4196`), name and documented profile.
    Add T300 as another entry with the T300 profile and the confirmed Modbus unit
    ID (default **20**). Keep the existing HESP entry.
 
-Before an update, export recordings you want to keep and consult the
+Before an update, [back up recordings, journals and history](docs/CONTROL_UPGRADE.md) and consult the
 [upgrade instructions](docs/GETTING_STARTED.md#updates-und-bestehende-installationen).
 Updates appear under **Settings → Updates**. Restart Home Assistant after an
 integration update and keep the existing integration entry.
@@ -80,51 +85,69 @@ For the HESP profile:
   interpretation, additional heating and controller fan-level contexts, and
   one cooling context on the reference P2.
 - With **P2 reference BDE display** enabled, diagnostics show recent
-  [panel replies](docs/BDE_READBACKS.md) for the reported level, requested
-  level, stored Eco level and intensive ventilation. No polling is added.
+  [panel replies](docs/BDE_READBACKS.md) for mode, central target, reported
+  level, requested level, stored Eco level, boost and preset. No polling is added.
+- The optional [intensive ventilation timer](docs/BDE_CONTROLS_UI.md#intensive-ventilation-timer)
+  separates the latest preset from the duration verified at start. An
+  estimate requires a confirmed HA start and continuous feedback.
+- The development build adds two optional P2 sensors for the
+  [stored Eco choice and fan levels](docs/BDE_READBACKS.md#p2-fan-level-readbacks).
+  A difference between request and controller is displayed without any
+  automatic adjustment.
 - [Experimental P2 controls](docs/BDE_CONTROLS_UI.md) have four independent
-  permissions. Switch between **Comfort and Eco winter**, select **fixed
-  level 2 or 3** in Eco winter, or use Comfort to adjust the central **target
+  permissions. HA blocks mode changes, including those from automations.
+  It is unclear whether heating element and active cooling permissions persist
+  across a mode change. Change mode on the BDE and check both permissions there.
+  Select **fixed level 2 or 3** in Eco winter, or use Comfort to adjust the central **target
   to 20.5 or 21.0 °C** and switch **intensive ventilation** with a preset
   duration of 30 minutes. All four are off by default and require a stopped
   compressor. Granting access starts no queries. The Home Assistant control
-  path has been tested offline only.
+  path has been tested offline only. If a change is
+  [unconfirmed](docs/BDE_CONTROLS_UI.md#recovering-an-interrupted-operation-019-development),
+  check the BDE before taking further action. Do not repeat the command.
 - Optionally compare T3 with an independent outdoor temperature sensor selected
   in the HESP options. Enable **Fresh air deviation** on the device. Only
   fresh readings with a running supply fan count towards the comparison.
 - Capture [diagnostic recordings](docs/DIAGNOSTICS.md) over the existing
   connection or monitor [heating rooms](docs/ROOMS.md) with existing HA entities.
-- Align the [device clock](docs/CLOCK_SYNC.md) using the optional button or the
-  daylight saving switch, which defaults to off. Turning the switch on can
-  correct the clock immediately when fresh device time shows a difference.
-  An enabled switch checks again on daylight saving transitions.
+- Align the [device clock](docs/CLOCK_SYNC.md) on the confirmed P2 configuration
+  with the optional button. Two independent switches cover daylight saving
+  changes and recovery after extended reception gaps. Both default to off.
+  First enable the recovery switch in the entity registry if needed.
+  Enabling the daylight saving switch can also correct the clock immediately.
+  Automated button calls only qualify during the verified DST adjustment window.
 
-The default T300 profile **Read only · Basic** creates **18 entities**. Nine are enabled by default.
+The default T300 profile **Basic** starts read-only with **18 entities**. Nine are enabled by default.
 Eight diagnostics and the heating end estimate are disabled by default.
-**Read only · Extended** also shows the heater setpoint (D01), display
+**Extended** also shows the heater setpoint (D01), display
 standby delay (D03), Legionella setting (D04) and PV priority (D05).
 The optional **Settings changed after a reading gap** diagnostic compares
 seven settings after a gap of at least five minutes. It never writes to the
-tank. For a single control, choose **Individual permissions …**.
+tank.
 [Register details (German)](docs/T300_REGISTER_MATRIX.md).
 
-**T300 controls.** Version 0.17.2 makes the optional
-[Read and control · 7 settings](docs/T300.md#gemeinsames-bedienprofil) profile stable for software
-0038. Four switches control operation, BOOST, Legionella mode and PV priority.
+**T300 controls (software 0038).** Under **Configure → Extended**, choose individual
+[settings](docs/T300.md#t300-bedienen-oder-prüfen) or **Grant all**. Review and
+confirm the selection. It also applies to automations. Each change requires
+write permission **F17** on the tank. Four switches control
+operation, BOOST, Legionella mode and PV priority.
 Three number fields set the water target (Menu B), heater target (D01) and
-display standby delay (D03). Both targets support 0.1 °C steps. Reads recover
-automatically after a timeout or disconnection. Writes are never replayed.
+display standby delay (D03). Both targets support 0.1 °C steps. Reconnection
+for reads is a separate option. Writes are never replayed.
 
-Updates preserve the selected profile. The card also works in the read-only
-profile, which can compare the device calendar with HA. The separate minute
-experiment targets H201 only. Combined controls do not set the clock or date.
-Once the journal records a fractional D01 starting or target value, b16
+Updates preserve existing grants for these seven settings. The card works with read access alone.
+The old minute-only action is retired. Two optional Extended sensors show
+the last reliable [manual clock comparison](docs/T300.md#t300-uhr-mit-home-assistant-vergleichen)
+since the entry was loaded. The T300 clock cannot be set from HA.
+The [individual grants](docs/T300_CONTROL_QUALIFICATION.md) have been tested
+offline. Verification of this selection on a physical tank is pending.
+Once the journal records a fractional D01 starting or target value, 0.17.2b16
 can no longer load the T300 entry. Keep the journal and use a version
 that supports tenths.
 See [control and acceptance limits](docs/T300_WRITE_ACCEPTANCE.md). Setup
-validates the chosen profile at the supplied endpoint; it does not search the
-network. Software `0038` and the unit ID are compatibility information, not a
-unique hardware identity. [Details and limits (German)](docs/T300.md)
+validates the chosen profile at the supplied endpoint without scanning the
+network. Software `0038` and the unit ID alone cannot uniquely identify the tank.
+[Details and limits (German)](docs/T300.md)
 
 ### Optional heat recovery estimate
 

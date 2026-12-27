@@ -17,6 +17,7 @@ import re
 import stat
 import time
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -327,12 +328,29 @@ def _require_marker(marker_valid):
         _fail("guard_marker_missing")
 
 
-def _load(path, entry_id, binding, known=None, marker_valid=None):
-    _require_marker(marker_valid)
+def inspect_history(path, entry_id):
+    """Read another owner's assignment and lock. Never open it for commands."""
+    with _locked_snapshot(path) as (data, identity):
+        header = data[:MAX_LINE_BYTES].split(b"\n", 1)[0]
+        init = json.loads(header, object_pairs_hook=_pairs)
+        if not isinstance(init, dict):
+            _fail("invalid_guard_event")
+        binding = _binding(init.get("binding"))
+        state = _replay(data, entry_id, binding, identity)
+        return binding, state.pending is not None
+
+
+@contextmanager
+def _locked_snapshot(path):
     with os.fdopen(os.open(path, _flags(os.O_RDONLY)), "rb") as handle:
         _checked_file(handle.fileno())
         fcntl.flock(handle.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
-        data, identity = _read(handle.fileno())
+        yield _read(handle.fileno())
+
+
+def _load(path, entry_id, binding, known=None, marker_valid=None):
+    _require_marker(marker_valid)
+    with _locked_snapshot(path) as (data, identity):
         # A failed fsync can leave a complete new event. Permit recovery of
         # that suffix, but never forget an already observed pending intent by
         # accepting a replacement or a shorter, independently valid ledger.
@@ -509,15 +527,8 @@ class T300WriteGuard:
 
     def _event(self, kind, *, operation_id=None, intent=None, result=None):
         previous = self.pending
-        version = (
-            2
-            if intent is not None and intent["capability"] == CLOCK_MINUTE
-            else previous["version"]
-            if result is not None and previous
-            else 1
-        )
         return {
-            "version": version,
+            "version": previous["version"] if result is not None and previous else 1,
             "sequence": self._state.sequence + 1 if self._state else 1,
             "entry_id": self._entry_id,
             "binding": copy.deepcopy(self._binding),
@@ -535,7 +546,11 @@ class T300WriteGuard:
             task = asyncio.ensure_future(self._executor(function, *args))
             while not task.done():
                 try:
-                    await asyncio.shield(task)
+                    # Cancelling the waiter must not cancel the disk operation.
+                    # Retrieve failures once below, even when cancellation races
+                    # a failing append. A cancelled shield can report the same
+                    # failure to HA's loop exception handler before we adopt it.
+                    await asyncio.wait((task,))
                 except asyncio.CancelledError:
                     cancelled = True
             state = task.result()
@@ -599,6 +614,8 @@ class T300WriteGuard:
 
     async def arm(self, intent):
         checked = _intent(intent)
+        if checked["capability"] == CLOCK_MINUTE:
+            _fail("guard_clock_write_retired")
         async with self._lock:
             if not self.ready:
                 _fail("guard_not_ready")
@@ -628,6 +645,8 @@ class T300WriteGuard:
             pending = self._state.pending
             if pending is None or pending["operation_id"] != operation_id:
                 _fail("guard_resolution_token_mismatch")
+            if pending["intent"]["capability"] == CLOCK_MINUTE and kind != "reconciled":
+                _fail("guard_clock_reconciliation_required")
             checked = _result(result, pending, kind)
             event = self._event(kind, operation_id=operation_id, result=checked)
             await self._io(

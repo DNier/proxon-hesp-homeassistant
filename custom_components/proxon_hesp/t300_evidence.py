@@ -78,7 +78,6 @@ class T300EvidenceRecorder:
                 "read_strategy": control_strategy,
                 "control_mode": {
                     "legionella_config": "d04",
-                    "clock_minute_qualification": "h201",
                     "target_temperature": "h0",
                     "combined": "combined",
                 }[T300_BLOCK_CONTROLS[control_strategy]],

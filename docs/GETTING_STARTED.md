@@ -9,11 +9,14 @@ Thermostate bleiben für den Betrieb zuständig.
 
 Das HESP-Profil empfängt standardmäßig passiv. Die experimentelle
 [BDE-Bedienung](#bedienteil-der-p2) erfordert separate Freigaben.
-Für die optionale Korrektur der Gerätezeit gibt es
-die Schaltfläche **Gerätezeit abgleichen** und den standardmäßig ausgeschalteten
-Schalter **Sommer-/Winterzeit automatisch abgleichen**. Beim Einschalten kann
-der Schalter die frisch empfangene Gerätezeit sofort korrigieren. Einrichtung,
-Wiederverbindung und Diagnoseaufnahmen warten auf vorhandene HESP-Telegramme.
+Für den [Zeitabgleich](CLOCK_SYNC.md) muss die P2-Referenzkonfiguration
+bestätigt sein. Die Schaltfläche **Gerätezeit abgleichen** sowie die Schalter
+**Sommer-/Winterzeit automatisch abgleichen** und **Uhr nach Wiederverbindung
+abgleichen** sind optional. Die Sommerzeitoption kann schon beim Einschalten
+eine Korrektur auslösen. Die zweite Option wartet auf eine künftige
+Empfangspause und zwei passende Kalenderwerte. Beide Schalter sind zuerst aus.
+Aktiviere die Entität für die Wiederverbindung bei Bedarf zuerst am Gerät
+in Home Assistant. Prüfe dabei auch Automationen, die alle Schalter einschalten.
 
 Eine separat angeschlossene **T300 mit Softwarekennung `0038`** kann als
 weiterer Integrationseintrag mit eigenem Gerät hinzukommen. Das ausdrücklich
@@ -24,24 +27,25 @@ vorübergehend auch am Gerät nicht bedienbar. Vor der Einrichtung die
 
 ## Versionsstand
 
+Diese Anleitung beschreibt die Vorabversion **0.19.0**.
 Für den normalen Betrieb empfehlen wir die
 [aktuelle stabile Version](https://github.com/DNier/proxon-hesp-homeassistant/releases/latest).
-Wer die experimentelle [P2-Bedienung](#bedienteil-der-p2) testen möchte,
-wählt in HACS ausdrücklich die in den
-[GitHub-Releases](https://github.com/DNier/proxon-hesp-homeassistant/releases)
-als **Pre-release** gekennzeichnete Vorabversion von 0.18.1.
+Für die **Vorabversion 0.18.1** gilt die
+[damalige Anleitung zur P2-Bedienung](https://github.com/DNier/proxon-hesp-homeassistant/blob/v0.18.1/docs/GETTING_STARTED.md#bedienteil-der-p2).
+Sie erlaubt bei erteilter Freigabe den Wechsel zwischen Komfort und Eco Winter.
 Vor dem Versionswechsel [Mitschnitte sichern](#updates-und-bestehende-installationen)
 und die passenden [Versionshinweise](../RELEASE_NOTES.md) lesen.
 
 ## Voraussetzungen und Kompatibilität
 
-**Home Assistant ab 2026.12.0** für 0.17.x und die Vorabversion von 0.18.1.
+**Home Assistant ab 2026.12.0**.
 
 Für das HESP-Profil:
 
 - **PROXON P2** mit LT-ZIM V1.6, PTC 4× V1.2 und BDE Comfort als bestätigte
   Referenz. Für die **FWT 2-L** mit LT-ZIM V1.3 und BDE Comfort V03.7.9B00
-  ist ein lesender Teilumfang geprüft. Angaben zu bestätigten Funktionen und
+  ist ein lesender Teilumfang geprüft. Für die **FWT 2-R** liegt bislang nur
+  ein offline ausgewerteter Mitschnitt vor. Angaben zu bestätigten Funktionen und
   Busabschnitten stehen unter [Hardware und Kompatibilität](COMPATIBILITY.md).
 - **Transparentes RS485-zu-TCP-Gateway**, eingestellt auf **19200 Baud, 8N1**.
   Das Gateway reicht die HESP-Daten direkt weiter. Das Bedienteil (BDE) bleibt
@@ -52,6 +56,10 @@ Die Integration erkennt Modell, Platinenrevision und Firmware nicht automatisch.
 Als Modell in Home Assistant erscheint standardmäßig **PROXON (HESP)**.
 Die Option **BDE-Anzeige für P2-Referenzgerät** übernimmt die gewählte
 Referenz als **PROXON P2 (HESP)** in die Geräteinformationen.
+Beim Ändern der Gateway-Adresse oder des Ports setzt die Integration die
+Auswahl und die dazugehörigen Bedienrechte zurück. Prüfe dann das
+angeschlossene Gerät und wähle nur die benötigten Funktionen erneut aus.
+Ein anderer Anzeigename allein ändert keine Berechtigung.
 Belegungen unterscheiden sich je nach Platinenrevision. Richte den Zugang zum
 Bus anhand der Dokumentation für deine Hardware ein.
 
@@ -60,7 +68,8 @@ Modbus-Modul, MQTT oder Cloud-Konto. Informationen zur genannten P-Serie und zum
 Verhalten nach einem Stromausfall stehen unter [Herstellerangaben](MANUFACTURER_INFORMATION.md).
 
 Für T300 einen separaten RS485-Anschluss und ein eigenes Gateway mit
-**19200 Baud, 8E1** im transparenten RTU-über-TCP-Betrieb verwenden. Das
+**19200 Baud, 8E1** im transparenten RTU-über-TCP-Betrieb verwenden.
+Keinen weiteren Modbus-Master parallel betreiben. Das
 Profil **T300 Warmwasser (Modbus, Software 0038)** und die bestätigte Modbus-Adresse angeben,
 der Standardwert ist **20**. Die Einrichtung prüft bekannte Register am
 angegebenen Gateway. Eine Netzwerk- oder Adresssuche findet nicht statt.
@@ -117,27 +126,41 @@ Marketplace ist seit Home Assistant 2026.11 der eingebaute Nachfolger von HACS.
    angeben. Für T300 das T300-Profil und die bestätigte Modbus-Adresse wählen
    und einen weiteren Eintrag anlegen. Den HESP-Eintrag behalten.
 
+Für IPv4 alle vier Zahlen dezimal ohne führende Nullen eingeben.
+Abgekürzte oder gepackte Schreibweisen und Hexadezimalzahlen werden
+vor der Verbindungsprüfung abgewiesen. Auch bei vorhandenen Einträgen
+die [Zuordnung zum Gateway](DIAGNOSTICS.md#wenn-mehrere-einträge-dasselbe-gateway-verwenden)
+prüfen.
+
+Vor einem Anschlusswechsel offene Aufträge im ursprünglichen Eintrag
+klären. Ein P2-Uhrenprotokoll und ein [T300-Auftragsjournal](T300_CONTROL_QUALIFICATION.md#adresse-port-oder-modbus-geräte-id-ändern)
+bleiben auch nach Abschluss an ihre Verbindung gebunden. Falls ein früherer
+Eintrag fehlt, zuerst die [gesicherte Zuordnung prüfen](DIAGNOSTICS.md#wenn-der-frühere-eintrag-fehlt).
+
 Beim HESP-Profil wartet der Verbindungstest bis zu 20 Sekunden auf gültige,
 unterstützte Telegramme. T300 prüft durch gezielte Leseabfragen Softwarekennung
 und beide Tanktemperaturregister. Im Standardprofil sind von 18 Entitäten
 neun aktiviert. Acht Diagnosen und die [Warmwasserprognose](T300_FORECAST.md)
-sind standardmäßig deaktiviert. Neue Einträge starten mit **Nur lesen · Basis**.
-Unter **Konfigurieren → Zugriff auf den Speicher** ergänzt **Nur lesen · Erweitert**
+sind standardmäßig deaktiviert. Neue Einträge starten mit **Basis** und reinem
+Lesezugriff. Unter **Konfigurieren → Erweitert** findest du
 vier [Anzeigen für D01, D03, D04 und D05](T300_REGISTER_MATRIX.md) und die
 optionale [Diagnose nach Lesepausen](#einstellungen-nach-lesepause-geändert).
-Bei beiden Leseprofilen bleibt die Bedienung gesperrt.
+Für diese Anzeigen brauchst du keine Bedienrechte.
 
 Für die **Anzeige** nach dem Neustart das Dashboard neu laden und über
 **Karte hinzufügen** die gewünschte Karte auswählen. Die [P2-Luftstromkarte
 und die T300-Speicherkarte](T300.md#dashboard) lassen sich getrennt anordnen.
 Beide nutzen die vorhandenen Entitäten und benötigen keine Zusatzressource.
 
-Für die **Bedienung** am T300-Eintrag unter **Zugriff auf den Speicher**
-[Lesen und bedienen · 7 Einstellungen](T300.md#gemeinsames-bedienprofil) wählen und bestätigen.
-Seit 0.17.2 ist dieses Profil für Software 0038 stabil. Es bietet vier
-Schalter und drei Zahlenfelder. Für die Karte genügt das Leseprofil.
-Beim Update bleibt die bisherige Auswahl erhalten. Prüfe die erste Änderung
-am Bedienteil.
+Für die **Bedienung** am T300-Eintrag unter **Erweitert** die gewünschten
+[Einstellungen](T300.md#t300-bedienen-oder-prüfen) auswählen. **Alle freigeben**
+umfasst vier Schalter und drei Zahlenfelder. Prüfe die angezeigten Änderungen
+vor dem Bestätigen. Die Auswahl gilt auch für Automationen. Das Speichern kann
+einen neuen Lesezyklus starten. Die Integration prüft die Schreibfreigabe
+**F17** vor jeder Änderung und schaltet sie nie selbst ein. Die Einzelrechte
+sind bisher offline geprüft. Bleibt ein [T300-Auftrag offen](T300.md#offene-aufträge-im-leseprofil-klären),
+prüfe den Wert am Gerät und führe den beschriebenen Leseabgleich durch.
+Bis zur Klärung bleiben weitere Änderungen gesperrt.
 
 Bei manueller Installation den Ordner `custom_components/proxon_hesp`
 aus dem Release in den Ordner `custom_components` der HA-Konfiguration kopieren.
@@ -148,7 +171,9 @@ Danach Home Assistant neu starten und die Integration wie oben hinzufügen.
 **Experimentell und standardmäßig aus.** Die bisherigen Schaltversuche an
 einer P2 mit LT-ZIM V1.6 und BDE Comfort liefen mit einem separaten
 Testprogramm. Die Bedienung aus Home Assistant wurde bislang offline geprüft.
-Das BDE muss angeschlossen und für dich erreichbar bleiben.
+Das BDE muss angeschlossen und für dich erreichbar bleiben. Je Bus nur einen
+zusätzlichen steuernden Zugang einsetzen. Die Sperre gilt für einen HA-Eintrag
+und kann keine anderen Zugänge koordinieren.
 
 1. Unter **Einstellungen → Geräte & Dienste → PROXON HESP** den HESP-Eintrag
    konfigurieren. Die T300 hat eigene Einstellungen.
@@ -161,32 +186,87 @@ Das BDE muss angeschlossen und für dich erreichbar bleiben.
 
 | Funktion | Auswahl | Voraussetzung |
 | --- | --- | --- |
-| Betriebsart | Komfort ↔ Eco Winter | Stufe 3 angefordert, Eco-Feststufe 3 gespeichert |
+| Betriebsart | Komfort oder Eco Winter anzeigen | Stufe 3 angefordert. Wechsel im Entwicklungsstand [nur am BDE](DIAGNOSTICS.md#betriebsart-und-freigaben) |
 | Luftstufe | 2 ↔ 3 | Eco Winter mit fester Stufe 2 oder 3 |
 | Zentraler Sollwert | 20,5 ↔ 21,0 °C | Komfort, Stufe 3 angefordert, gemessene Raumtemperatur 20,5 bis 22 °C |
 | Intensivlüftung | Ein ↔ Aus | Komfort, am BDE bereits 30 Minuten eingestellt, angeforderte Stufe 3 bei Aus oder 4 bei Ein |
 
 Alle vier Funktionen erfordern eine aktuelle Meldung von **0 U/min am
-Verdichter** und den belegten Status für Abtau- und Umschaltventil (beide Aus). Für alle Funktionen außer der
-Sollwertänderung gilt ein Sollwert von 21,0 °C. Vor einem Modus-, Stufen-
-oder Sollwertwechsel muss die Intensivlüftung aus sein. Von Eco Winter mit
-Stufe 2 zuerst auf 3 zurückstellen, dann auf Komfort. Die Integration sendet
+Verdichter** und den belegten Status für Abtau- und Umschaltventil (beide Aus).
+Außer bei der Sollwertänderung gilt ein Sollwert von 21,0 °C. Für die
+Betriebsartanzeige im Auswahlfeld, den Stufenwechsel und die Sollwertänderung
+muss die Intensivlüftung aus sein. Die Integration sendet
 keine Vorgaben für Heiz- oder Kühlfreigabe, Lüfterkennlinien, Zeitprogramme
 oder Intensivdauer.
 
-Eine Änderung kann bis zu 90 Sekunden dauern. Erst beim Aufruf liest die
-Integration gezielt am Bedienteil. Für den Stellbefehl und die anschließende
-Rücklesung braucht sie passende Zeitfenster und eindeutige Rückmeldungen.
-Die Anzeige folgt weiter den regelmäßigen Meldungen. Bei fehlender Bestätigung
-zuerst **am BDE nachsehen**. Eine Änderung kann bereits wirksam sein. Es gibt
-keine automatische Wiederholung oder Rückstellung. Falls der Schalter während
-der Intensivlüftung unverfügbar wird, bei Bedarf direkt am BDE ausschalten.
+Eine Änderung kann bis zu 90 Sekunden dauern. Erst beim Aufruf prüft die
+Integration, ob sie am BDE abfragen und einen Stellbefehl senden kann.
+Die gespeicherte Eco-Auswahl braucht eine eigene BDE-Antwort. Ein Wechsel der
+Betriebsart wird auch bei erteilter Freigabe vor jeder Abfrage abgelehnt.
+Wechsle am BDE und prüfe dort die Freigaben für Wärmeelemente und aktive Kühlung.
+
+- **Abgebrochen** (`aborted`) bedeutet, dass HA keinen Stellbefehl versucht
+  hat. Leseabfragen können bereits erfolgt sein.
+- **Unbestätigt** (`unconfirmed`) bedeutet, dass die Änderung schon wirksam
+  sein kann. **Am BDE nachsehen und den Auftrag nicht wiederholen.**
+  Bei einem [offenen Auftrag](DIAGNOSTICS.md#offene-p2-aufträge-ab-019) bleiben
+  Bedienung und Uhrenabgleich auch nach einem Neustart gesperrt, bis der
+  Zustand geklärt ist. Siehe **Einstellungen → System → Reparaturen**.
+
+HA wiederholt den Stellbefehl nicht und stellt den alten Wert auch nicht
+automatisch wieder her. Falls der Schalter während der Intensivlüftung
+unverfügbar wird, bei Bedarf direkt am BDE ausschalten.
+[Intensivlüftung in Automationen prüfen](BDE_AUTOMATION.md) ·
 [Ergebnis im Diagnoseexport](DIAGNOSTICS.md#ergebnis-einer-bde-bedienung) ·
 [Technische Grenzen und Nachweise](BDE_CONTROLS_UI.md)
 
+Wurde der Eintrag während der Auswahl geändert oder neu geladen, schließe
+den Dialog und öffne die Einstellungen erneut. HA verwirft die veraltete
+Auswahl auch dann, wenn inzwischen wieder dieselben Werte angezeigt werden.
+
 Zum Widerrufen die jeweilige Freigabe abwählen. Die Entität behält ihre
 Kennung und wird unverfügbar. Wer die P2-Anzeige abwählt oder Gateway-Adresse
-oder Port ändert, entfernt damit alle vier Freigaben.
+oder Port ändert, entfernt damit alle vier Freigaben und schaltet die beiden
+[Uhrenautomatiken](CLOCK_SYNC.md) aus.
+
+### Luftstufen vergleichen
+
+Im Entwicklungsstand kannst du am P2-Referenzgerät unter **Entitäten** zwei
+weitere Sensoren einschalten. Beide sind zunächst deaktiviert und brauchen
+keine Bedienfreigabe.
+
+- **Gespeicherte Eco-Auswahl** zeigt in Eco Winter die direkt bestätigte
+  feste Stufe 2 oder 3. Ohne aktuelle Bestätigung bleibt die Auswahl
+  **Unbekannt**. In Eco Sommer fehlen dafür noch Belege. Außerhalb von Eco ist der Sensor
+  nicht verfügbar. Das Wochenprogramm bleibt am Bedienteil.
+- **Luftstufenvergleich** zeigt, ob die angeforderte Stufe und die letzte
+  vom Regler gemeldete Stufe übereinstimmen. Beide Zahlen stehen in den
+  Attributen. Bei laufender Heizung kann etwa Stufe 1 angefordert sein,
+  während der Regler 3 meldet. Bei Intensivlüftung kann die Rückmeldung
+  kurz hinterherlaufen. HA regelt in beiden Fällen nichts nach.
+
+Das Bedienfeld **Angeforderte BDE-Stufe in Eco Winter** zeigt wie bisher die
+Anforderung. So beziehen sich „nächste“ und „vorherige“ auf die richtige
+Stufe. Die gespeicherte Wahl erscheint zusätzlich als Attribut, wenn sie
+bestätigt ist. Bei einer Änderung prüft HA die bisherige Wahl zunächst am
+BDE. Wenn du dieselbe Stufe erneut auswählst und die Bestätigung fehlt,
+weist HA den Auftrag ohne Abfrage zurück.
+[Gültigkeit der Werte](DIAGNOSTICS.md#luftstufen-am-bedienteil)
+
+### Zeit der Intensivlüftung anzeigen
+
+Am P2-Referenzgerät lassen sich unter **Entitäten** die beiden zunächst
+deaktivierten Sensoren **Intensivlüftung · Zeitstatus** und
+**Intensivlüftung · Restzeit (Schätzung)** einschalten. Das erteilt keine
+Bedienfreigabe. Die Minuten erscheinen nur, wenn HA den Start selbst
+bestätigt hat und die Vorwahl von 30 Minuten kennt. Bei einem Start am BDE
+oder nach einem Neustart kann der Zeitstatus daher **Aktiv · Restzeit
+unbekannt** anzeigen. Die zuletzt gelesene Vorwahl erscheint für höchstens
+30 Sekunden als Attribut des Zeitstatus. Die Vorwahl beim bestätigten
+Start bleibt während der Schätzung getrennt sichtbar. Zum Prüfen eines
+längeren Laufs nach dem Ende den [Laufbericht](DIAGNOSTICS.md#letzten-lauf-der-intensivlüftung-vergleichen)
+im Diagnoseexport verwenden. Die Schätzung ist bislang offline geprüft.
+[Zeitstatus und Grenzen](DIAGNOSTICS.md#zeitstatus-und-sollwert)
 
 ## Optionale Diagnosen für Frischluft und Warmwasser
 
@@ -220,7 +300,7 @@ Fühler und des Lufteinlasses. Die Schwellen sind Anhaltspunkte.
 
 ### Einstellungen nach Lesepause geändert
 
-Am T300-Gerät mit **Nur lesen · Erweitert** oder **Lesen und bedienen**
+Am T300-Gerät mit dem Leseprofil **Erweitert**
 die gleichnamige Diagnose aktivieren. Sie prüft sieben Einstellungen aus
 den vorhandenen Messblöcken. Änderungen lösen keine Rückstellung aus.
 [Vergleich, Grenzen und weitere Profile](T300.md#einstellungen-nach-lesepause)
@@ -254,11 +334,21 @@ Erreichbarkeit, Schaltzustand, Leistung und erkanntem elektrischem Heizbetrieb.
 
 ## Updates und bestehende Installationen
 
-Benötigte Mitschnitte vor einem Update herunterladen. Sie liegen im
-Arbeitsspeicher und gehen beim Neustart verloren. Installiere das Marketplace-Update
+Vor dem Update die [Aufnahmen, Journale und den Verlauf sichern und prüfen](CONTROL_UPGRADE.md).
+HESP-Mitschnitte liegen im Arbeitsspeicher und gehen beim Neustart verloren.
+T300-Aufnahmedateien bleiben erhalten. Installiere das Marketplace-Update
 unter **Einstellungen → Updates** und starte Home Assistant neu. Behalte den vorhandenen Integrationseintrag,
 damit Namen und Aktivierungseinstellungen erhalten bleiben. Adresse, Port und
-Name kannst du über **Neu konfigurieren** ändern.
+Name kannst du über **Neu konfigurieren** ändern. Vor dem Anschlusswechsel
+[P2-Aufnahmen exportieren](CONTROL_UPGRADE.md#p2-aufnahmen-beim-neuladen).
+Die Bestätigung im Dialog ersetzt keine Sicherung.
+
+**Beim Wechsel von 0.18.1 auf 0.19.0** bleiben die Freigaben
+der sieben T300-Einstellungen erhalten. Die frühere D06-Minutenaktion
+entfällt. Prüfe Automationen, die diese Aktion oder einen P2-Betriebsartwechsel
+aufrufen. Beim [Rückweg zu 0.18.1](CONTROL_UPGRADE.md#rückweg-vorbereiten)
+können alte Freigaben für beide Aktionen wieder wirken. Die ältere Version
+kennt die neuen P2-Auftragssperren noch nicht.
 
 | Ausgangsversion | Was du beim Update beachten musst |
 |---|---|

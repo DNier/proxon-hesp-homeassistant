@@ -17,12 +17,14 @@ from homeassistant.components.number import (
 )
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
 from homeassistant.const import UnitOfTemperature, UnitOfTime
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import EntityCategory, EntityDescription
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN, T300_BLOCK_CONTROLS, T300_READ_ESPHOME_COMBINED
+from .device_number import DeviceNumber
 from .t300_commands import CommandRejected, CommandUnconfirmed
 from .t300_entities import T300ConfigEntry, T300Entity
 from .t300_services import control_error_key
@@ -150,11 +152,41 @@ async def async_setup_t300_datetimes(
 class T300Control(T300Entity):
     """Share the existing T300 device and gate every action on current policy."""
 
+    _invalid_number_key = "t300_invalid_control_value"
+
     def __init__(self, entry: T300ConfigEntry, description: EntityDescription) -> None:
         super().__init__(entry, description)
+        self._retired = False
         # Keep D04 and Menu B registry IDs, distinguish new controls from sensors.
         if description.key in COMBINED_ONLY:
             self._attr_unique_id += "_control"
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self._retired = False
+        key = self.entity_description.key
+        if key in SETTINGS:
+            unbind = self.coordinator.commands.bind_control(key, self._current)
+
+            @callback
+            def retire() -> None:
+                self._retired = True
+                unbind()
+
+            self.async_on_remove(retire)
+
+    def _current(self) -> bool:
+        """Check the registry even before HA delivers the removal event."""
+        if self._retired or not self.enabled:
+            return False
+        if self.registry_entry is None:
+            return True
+        entry = er.async_get(self.hass).async_get(self.entity_id)
+        return (
+            entry is not None
+            and entry.id == self.registry_entry.id
+            and not entry.disabled
+        )
 
     @property
     def _value(self) -> Any:
@@ -182,7 +214,8 @@ class T300Control(T300Entity):
             or T300_BLOCK_CONTROLS.get(strategy) == capability
         )
         return (
-            super().available
+            self._current()
+            and super().available
             and _offered(self.coordinator, capability)
             and getattr(self.coordinator, "closing", True) is False
             and getattr(policy, "enabled", False) is True
@@ -242,13 +275,13 @@ class T300Control(T300Entity):
         finally:
             # A failed preflight or a missing echo can disable all seven
             # controls. Notify them from cache, without a new Modbus request.
-            if self.hass and not self.available and not self.coordinator.closing:
+            if not self.coordinator.closing and not self.available:
                 if (
                     getattr(self.coordinator, "strategy", None)
                     == T300_READ_ESPHOME_COMBINED
                 ):
                     self.coordinator.async_update_listeners()
-                else:
+                elif self.hass and self._current():
                     self.async_write_ha_state()
 
 
@@ -288,7 +321,7 @@ class T300LegionellaSwitch(T300SettingSwitch):
         await self._async_command("async_set_legionella", desired)
 
 
-class T300TargetTemperatureNumber(T300Control, NumberEntity):
+class T300TargetTemperatureNumber(T300Control, DeviceNumber):
     """Native Celsius target with an explicitly approved runtime range."""
 
     entity_description: NumberEntityDescription
@@ -349,7 +382,7 @@ class T300TargetTemperatureNumber(T300Control, NumberEntity):
         await self._async_command("async_set_target_temperature", float(value))
 
 
-class T300SettingNumber(T300Control, NumberEntity):
+class T300SettingNumber(T300Control, DeviceNumber):
     """Use the same D01 and D03 units and exact write grid as the command."""
 
     entity_description: NumberEntityDescription

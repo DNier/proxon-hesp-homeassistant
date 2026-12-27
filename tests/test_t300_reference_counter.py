@@ -87,6 +87,29 @@ async def test_stop_hides_previous_successful_counter(hass, reference):  # noqa:
     assert owner.read_diagnostics["reference"][KEY] is None
 
 
+@pytest.mark.parametrize("change", ["endpoint", "owner"])
+async def test_retired_reader_keeps_only_historical_words(
+    hass,
+    reference,  # noqa: F811
+    change,
+):
+    entry, owner, unit = reference
+    await owner.async_refresh()
+    before = owner.read_diagnostics["reference"]
+    assert before[KEY] == 7200 * 500 + 3600
+    if change == "endpoint":
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, "host": "replacement.invalid"}
+        )
+    else:
+        entry.runtime_data = object()
+
+    retired = owner.read_diagnostics["reference"]
+    assert retired[KEY] is None
+    assert retired["last_complete_raw_words"] == before["last_complete_raw_words"]
+    assert unit.calls == [(4, 81, 1), *EXPECTED]
+
+
 async def test_reject_inconsistent_snapshot(reference):  # noqa: F811
     _, owner, _ = reference
     await owner.async_refresh()

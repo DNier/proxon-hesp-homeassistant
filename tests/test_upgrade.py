@@ -109,7 +109,7 @@ async def test_0_8_0_registry_settings_and_default_options_survive(hass, frames)
             ] == "sensor":
                 assert state.attributes.get("unit_of_measurement") == item["unit"]
         all_entities = er.async_entries_for_config_entry(registry, entry.entry_id)
-        assert len(all_entities) == 83
+        assert len(all_entities) == 89
         new = {
             e.unique_id.removeprefix("existing-unit_"): e
             for e in all_entities
@@ -143,6 +143,12 @@ async def test_0_8_0_registry_settings_and_default_options_survive(hass, frames)
             "defrost_valve",
             "clock_sync",
             "auto_clock_sync",
+            "reconnect_clock_sync",
+            "device_clock_difference",
+            "bde_boost_timer",
+            "bde_boost_remaining",
+            "bde_eco_selection",
+            "fan_level_comparison",
             "device_datetime",
             "device_date",
             "capture_status",
@@ -162,7 +168,16 @@ async def test_0_8_0_registry_settings_and_default_options_survive(hass, frames)
         )
         assert new["compressor_running"].disabled_by is None
         assert new["capture_status"].disabled_by is None
-        assert hass.states.is_state(new["auto_clock_sync"].entity_id, "off")
+        assert hass.states.is_state(new["auto_clock_sync"].entity_id, "unavailable")
+        assert "auto_clock_sync" not in entry.options
+        reconnect = new["reconnect_clock_sync"]
+        assert reconnect.disabled_by == er.RegistryEntryDisabler.INTEGRATION
+        assert hass.states.get(reconnect.entity_id) is None
+        assert "reconnect_clock_sync" not in entry.options
+        assert (
+            new["device_clock_difference"].disabled_by
+            == er.RegistryEntryDisabler.INTEGRATION
+        )
         # Enabled raw_0116 carries visibility to both meaningful limit sensors.
         assert new["max_heating_output"].disabled_by is None
         assert new["max_cooling_output"].disabled_by is None

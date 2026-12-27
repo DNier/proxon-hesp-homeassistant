@@ -33,7 +33,9 @@ async def test_receive_capture_reconnect_reload_remain_read_only(hass, frames):
         data={"host": "gateway.test", "port": 4196, "profile": PROFILE},
     )
     entry.add_to_hass(hass)
-    with patch("asyncio.open_connection", side_effect=connect):
+    with patch(
+        "custom_components.proxon_hesp.hesp.transport.open_stream", side_effect=connect
+    ):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
         registry = er.async_get(hass)
@@ -41,7 +43,11 @@ async def test_receive_capture_reconnect_reload_remain_read_only(hass, frames):
             entity.unique_id: entity.entity_id
             for entity in er.async_entries_for_config_entry(registry, entry.entry_id)
         }
-        assert len(ids) == 83
+        assert len(ids) == 89
+        reconnect = registry.async_get(ids["passive-unit_reconnect_clock_sync"])
+        assert reconnect.disabled_by == er.RegistryEntryDisabler.INTEGRATION
+        assert hass.states.get(reconnect.entity_id) is None
+        assert "reconnect_clock_sync" not in entry.options
         estimate = registry.async_get(ids["passive-unit_heat_recovery_estimate"])
         assert estimate.disabled_by == er.RegistryEntryDisabler.INTEGRATION
         assert "passive-unit_auto_clock_sync" in ids

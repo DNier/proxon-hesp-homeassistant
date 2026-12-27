@@ -191,7 +191,9 @@ async def test_service_isolated_manual_capture_export_and_freshness_without_tx(
     ]
     for entry in entries:
         entry.add_to_hass(hass)
-    with patch("asyncio.open_connection", side_effect=connect) as connector:
+    with patch(
+        "custom_components.proxon_hesp.hesp.transport.open_stream", side_effect=connect
+    ) as connector:
         for entry in entries:
             if entry.state is ConfigEntryState.NOT_LOADED:
                 assert await hass.config_entries.async_setup(entry.entry_id)

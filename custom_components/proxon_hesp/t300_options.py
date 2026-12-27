@@ -1,39 +1,35 @@
-"""T300 options. Map a small set of user choices to the existing wire profiles."""
+"""T300 read profiles with independent, explicitly reviewed setting grants."""
 
 import voluptuous as vol
-from homeassistant.config_entries import ConfigFlowResult, OptionsFlow
+from homeassistant.config_entries import ConfigEntryState, ConfigFlowResult, OptionsFlow
+from homeassistant.core import callback
 from homeassistant.helpers import selector
 
 from .const import (
     CONF_T300_CLOCK_MINUTE_QUALIFICATION,
+    CONF_T300_CONTROL_SETTINGS,
     CONF_T300_LEGIONELLA_CONTROL,
     CONF_T300_READ_STRATEGY,
     CONF_T300_REFERENCE_RECOVERY,
     CONF_T300_REFERENCE_RESET,
     CONF_T300_REFERENCE_STOPPED,
-    T300_READ_ESPHOME_CLOCK,
-    T300_READ_ESPHOME_COMBINED,
-    T300_READ_ESPHOME_D04,
     T300_READ_ESPHOME_REFERENCE,
-    T300_READ_ESPHOME_TARGET,
     T300_READ_STANDARD,
 )
+from .options_revision import OptionsRevision
+from .t300_permissions import (
+    SETTING_KEYS,
+    configured_permissions,
+    reference_recovery_enabled,
+    rollback_reader,
+)
+from .t300_settings import SETTINGS
 
-# Only the options flow knows this group. Never store it as a read strategy.
-_INDIVIDUAL = "individual"
-_MAIN = (
-    T300_READ_STANDARD,
-    T300_READ_ESPHOME_REFERENCE,
-    T300_READ_ESPHOME_COMBINED,
-    _INDIVIDUAL,
-)
-_SPECIAL = (
-    T300_READ_ESPHOME_TARGET,
-    T300_READ_ESPHOME_D04,
-    T300_READ_ESPHOME_CLOCK,
-    T300_READ_STANDARD,
-)
-_PERMISSIONS = (CONF_T300_LEGIONELLA_CONTROL, CONF_T300_CLOCK_MINUTE_QUALIFICATION)
+_PROFILES = (T300_READ_STANDARD, T300_READ_ESPHOME_REFERENCE)
+_MENU_ORDER = sorted(SETTING_KEYS, key=lambda key: SETTINGS[key].menu)
+_LEGACY = (CONF_T300_LEGIONELLA_CONTROL, CONF_T300_CLOCK_MINUTE_QUALIFICATION)
+_ALL = "t300_select_all"
+_REMOVE_D04 = "remove_legionella"
 
 
 def t300_acquiring(entry) -> bool:
@@ -43,48 +39,115 @@ def t300_acquiring(entry) -> bool:
     return acquisition is not None and acquisition.recording
 
 
-def _profiles(choices):
+def _choices(key, values, *, multiple=False):
     return selector.SelectSelector(
         selector.SelectSelectorConfig(
-            options=list(choices),
-            translation_key="t300_read_strategy" if choices == _MAIN else "t300_single",
+            options=list(values),
+            translation_key=key,
+            multiple=multiple,
             mode=selector.SelectSelectorMode.LIST,
         )
     )
 
 
+def _summary(before: bool, after: bool) -> str:
+    return f"{'✓' if before else '–'} → {'✓' if after else '–'}"
+
+
 class T300OptionsFlow(OptionsFlow):
-    """Keep inactive permissions separate from the active profile."""
+    """Preserve old profiles until the user actually changes their selection."""
 
     async def async_step_init(self, user_input=None) -> ConfigFlowResult:
-        self._original = dict(self.config_entry.options)
-        self._endpoint = dict(self.config_entry.data)
-        self._current = self._original.get(CONF_T300_READ_STRATEGY, T300_READ_STANDARD)
-        self._active = self._current
-        if self._current not in _MAIN or (
-            self._current == T300_READ_STANDARD
-            and any(self._original.get(k) is True for k in _PERMISSIONS)
-        ):
-            self._active = _INDIVIDUAL
+        self._revision = OptionsRevision(self.config_entry)
+        self._original = self._revision.options
+        self._stopped = self._original.get(CONF_T300_REFERENCE_STOPPED) is True
+        self._basic = (
+            self._original.get(CONF_T300_READ_STRATEGY, T300_READ_STANDARD)
+            == T300_READ_STANDARD
+        )
+        self._active = (
+            T300_READ_STANDARD if self._basic else T300_READ_ESPHOME_REFERENCE
+        )
+        # Validate what an explicit reset would restore, never clear the actual
+        # marker while opening the dialog or allow other edits during a stop.
+        previous = dict(self._original)
+        if self._stopped:
+            previous[CONF_T300_REFERENCE_STOPPED] = False
+        try:
+            self._grants = configured_permissions(previous)
+            self._recovery = reference_recovery_enabled(previous)
+        except ValueError:
+            try:
+                self._reader = rollback_reader(previous)
+            except ValueError:
+                return self.async_abort(reason="invalid_t300_options")
+            if self._stopped:
+                self._reader[CONF_T300_REFERENCE_STOPPED] = True
+            return await self.async_step_t300_restore_readonly()
         return await self.async_step_t300(user_input)
+
+    async def async_step_t300_restore_readonly(self, user_input=None):
+        """Repair a mixed rollback profile without granting any permissions."""
+        error = None
+        if user_input is not None:
+            entry = self.config_entry
+            if user_input.get("confirm") is not True:
+                error = "confirmation_required"
+            elif t300_acquiring(entry):
+                error = "t300_acquisition_active"
+            else:
+                result = self._save(self._reader)
+                if (
+                    result["type"] == "create_entry"
+                    and entry.state is ConfigEntryState.SETUP_ERROR
+                    and entry.disabled_by is None
+                    and not self._stopped
+                ):
+                    # The failed setup installed no update listener. Wait for
+                    # HA to commit the reviewed options before retrying setup.
+                    self.hass.loop.call_soon(self._reload_repaired_entry, entry)
+                return result
+        return self._show(
+            "t300_restore_readonly", {vol.Optional("confirm"): bool}, error=error
+        )
+
+    @callback
+    def _reload_repaired_entry(self, entry):
+        entries = self.hass.config_entries
+        if (
+            not self.hass.is_stopping
+            and entries.async_get_entry(entry.entry_id) is entry
+            and entry.state is ConfigEntryState.SETUP_ERROR
+            and entry.disabled_by is None
+            and entry.data == self._revision.data
+            and entry.options == self._reader
+            and entry.unique_id == self._revision.unique_id
+        ):
+            entries.async_schedule_reload(entry.entry_id)
 
     def _can_reset(self):
         return (
-            self.config_entry.disabled_by is not None
+            self._stopped
+            and self.config_entry.disabled_by is not None
             and self.config_entry.options.get(CONF_T300_REFERENCE_STOPPED) is True
         )
 
-    def _show(self, step, fields, suggested=None, error=None):
+    def _show(self, step, fields, suggested=None, error=None, summary=None):
         return self.async_show_form(
             step_id=step,
             data_schema=self.add_suggested_values_to_schema(
                 vol.Schema(fields), suggested or {}
             ),
+            description_placeholders=summary,
             errors={"base": error} if error else {},
         )
 
     def _main(self, error=None):
-        fields = {vol.Optional(CONF_T300_READ_STRATEGY): _profiles(_MAIN)}
+        fields = {
+            vol.Optional(CONF_T300_READ_STRATEGY): _choices(
+                CONF_T300_READ_STRATEGY, _PROFILES
+            )
+        }
         if self._can_reset():
             fields[vol.Optional(CONF_T300_REFERENCE_RESET)] = bool
         return self._show(
@@ -98,118 +161,95 @@ class T300OptionsFlow(OptionsFlow):
         if user_input.get(CONF_T300_REFERENCE_RESET) is True:
             if not self._can_reset() or choice != self._active:
                 return self._main("t300_reference_reset_requires_disabled")
-            return self._save(self._current, {CONF_T300_REFERENCE_STOPPED: False})
-        if choice == _INDIVIDUAL:
-            return await self.async_step_t300_single()
+            return self._save({**self._original, CONF_T300_REFERENCE_STOPPED: False})
+        if self._stopped:
+            return self._main("t300_reference_stopped")
         if choice == T300_READ_ESPHOME_REFERENCE:
             return await self.async_step_t300_read()
-        if choice == T300_READ_ESPHOME_COMBINED:
-            if self._current != choice:
-                return await self.async_step_t300_controls()
-            return self._save(choice)
-        # Standard uses its saved permissions directly. A switch back to
-        # read-only must never silently reactivate either permission.
-        if any(self._original.get(k) is True for k in _PERMISSIONS):
-            return await self.async_step_t300_revoke()
-        return self._save(T300_READ_STANDARD)
-
-    async def async_step_t300_read(self, user_input=None):
-        key = CONF_T300_REFERENCE_RECOVERY
-        if user_input is not None:
-            return self._save(T300_READ_ESPHOME_REFERENCE, user_input)
-        return self._show(
-            "t300_read",
-            {vol.Optional(key): bool},
-            {key: self._original.get(key) is True},
-        )
-
-    async def async_step_t300_single(self, user_input=None):
-        if not user_input or CONF_T300_READ_STRATEGY not in user_input:
-            previous = {}
-            if self._active == _INDIVIDUAL and self._current in _SPECIAL:
-                previous[CONF_T300_READ_STRATEGY] = self._current
-            return self._show(
-                "t300_single",
-                {vol.Optional(CONF_T300_READ_STRATEGY): _profiles(_SPECIAL)},
-                previous,
-                "select_permission" if user_input is not None else None,
-            )
-        choice = user_input[CONF_T300_READ_STRATEGY]
-        if choice == T300_READ_STANDARD:
-            return await self.async_step_t300_permissions()
-        if choice == T300_READ_ESPHOME_D04:
-            return await self.async_step_t300_d04()
-        if choice == T300_READ_ESPHOME_CLOCK:
-            return await self.async_step_t300_clock()
-        if choice == T300_READ_ESPHOME_TARGET and self._current == choice:
-            return self._save(choice)
-        return await self.async_step_t300_target()
-
-    async def async_step_t300_target(self, user_input=None):
-        return self._confirm("t300_target", T300_READ_ESPHOME_TARGET, user_input)
+        if self._basic:
+            if self._grants.settings:
+                return await self.async_step_t300_permissions()
+            return self._save(self._original)
+        options = self._without_legacy_flags()
+        options[CONF_T300_READ_STRATEGY] = T300_READ_STANDARD
+        options.pop(CONF_T300_CONTROL_SETTINGS, None)
+        return await self._review(options)
 
     async def async_step_t300_permissions(self, user_input=None):
-        if user_input is not None:
-            return self._save(
-                T300_READ_STANDARD, {k: user_input.get(k, False) for k in _PERMISSIONS}
-            )
-        return self._show(
-            "t300_permissions",
-            {vol.Optional(k): bool for k in _PERMISSIONS},
-            {
-                k: self._current == T300_READ_STANDARD and self._original.get(k) is True
-                for k in _PERMISSIONS
-            },
-        )
+        """Basic can keep or revoke each existing permission, never add one."""
+        fields = {}
+        if self._grants.settings:
+            fields[vol.Optional(_REMOVE_D04)] = bool
+        if user_input is None:
+            return self._show("t300_permissions", fields)
+        options = dict(self._original)
+        if user_input.get(_REMOVE_D04) is True:
+            options[CONF_T300_LEGIONELLA_CONTROL] = False
+        return await self._review(options)
 
-    async def async_step_t300_d04(self, user_input=None):
-        return self._confirm(
-            "t300_d04",
-            T300_READ_ESPHOME_D04,
-            user_input,
-            CONF_T300_LEGIONELLA_CONTROL,
-            "t300_d04_permission_required",
-        )
+    async def async_step_t300_read(self, user_input=None):
+        """Only preselect rights already effective in this extended profile."""
+        key = CONF_T300_CONTROL_SETTINGS
+        recovery = CONF_T300_REFERENCE_RECOVERY
+        active = frozenset() if self._basic else self._grants.settings
+        fields = {
+            vol.Optional(key): _choices(key, _MENU_ORDER, multiple=True),
+            vol.Optional(_ALL): bool,
+            vol.Optional(recovery): bool,
+        }
+        suggested = {key: sorted(active), recovery: self._recovery}
+        if user_input is None:
+            return self._show("t300_read", fields, suggested)
+        selected = user_input.get(key, suggested[key])
+        if len(set(selected)) != len(selected):
+            return self._show("t300_read", fields, suggested, "invalid_input")
+        grants = SETTING_KEYS if user_input.get(_ALL) is True else frozenset(selected)
+        retry = user_input.get(recovery, self._recovery)
+        if not self._basic and grants == active and retry == self._recovery:
+            return self._save(self._original)
+        options = self._without_legacy_flags()
+        options[CONF_T300_READ_STRATEGY] = T300_READ_ESPHOME_REFERENCE
+        options[key] = sorted(grants)
+        if retry or recovery in options:
+            options[recovery] = retry
+        return await self._review(options)
 
-    async def async_step_t300_clock(self, user_input=None):
-        return self._confirm(
-            "t300_clock",
-            T300_READ_ESPHOME_CLOCK,
-            user_input,
-            CONF_T300_CLOCK_MINUTE_QUALIFICATION,
-            "t300_clock_permission_required",
-        )
+    def _without_legacy_flags(self):
+        options = dict(self._original)
+        for key in _LEGACY:
+            if key in options:
+                options[key] = False
+        return options
+
+    async def _review(self, options):
+        proposed = configured_permissions(options)
+        if proposed == self._grants:
+            return self._save(options)
+        self._proposed = proposed
+        self._pending = options
+        return await self.async_step_t300_controls()
 
     async def async_step_t300_controls(self, user_input=None):
-        return self._confirm("t300_controls", T300_READ_ESPHOME_COMBINED, user_input)
-
-    async def async_step_t300_revoke(self, user_input=None):
-        return self._confirm("t300_revoke", T300_READ_STANDARD, user_input)
-
-    def _confirm(
-        self, step, strategy, data, key="confirm", error="confirmation_required"
-    ):
-        if data is not None and data.get(key) is True:
-            if key in _PERMISSIONS:
-                return self._save(strategy, {key: True})
-            if strategy == T300_READ_STANDARD:
-                return self._save(strategy, dict.fromkeys(_PERMISSIONS, False))
-            return self._save(strategy)
+        """Confirm the frozen selection. Never accept grants from this step."""
+        before, after = self._grants, self._proposed
+        fields = {vol.Optional("confirm"): bool}
+        if user_input is not None and all(user_input.get(k) is True for k in fields):
+            return self._save(self._pending)
+        summary = {
+            key: _summary(key in before.settings, key in after.settings)
+            for key in _MENU_ORDER
+        }
         return self._show(
-            step, {vol.Optional(key): bool}, error=error if data is not None else None
+            "t300_controls",
+            fields,
+            error="confirmation_required" if user_input is not None else None,
+            summary=summary,
         )
 
-    def _save(self, strategy, updates=None):
+    def _save(self, options):
         entry = self.config_entry
-        if self._original != entry.options or self._endpoint != entry.data:
+        if not self._revision.matches(entry):
             return self.async_abort(reason="options_changed")
-        options = dict(entry.options)
-        if strategy != T300_READ_STANDARD or CONF_T300_READ_STRATEGY in options:
-            options[CONF_T300_READ_STRATEGY] = strategy
-        for key, value in (updates or {}).items():
-            if value is True or key in options:
-                options[key] = value
-        options.pop(CONF_T300_REFERENCE_RESET, None)
         if options != self._original and t300_acquiring(entry):
             return self._main("t300_acquisition_active")
         return self.async_create_entry(data=options)

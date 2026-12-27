@@ -20,6 +20,32 @@ def test_public_reference_uniquely_derives_algorithm():
     assert derive() == (BYTE_TRANSFORM, 0xFFFF)
 
 
+def test_byte_tables_preserve_all_previous_state_updates():
+    """Compare every possible mixed word with the original bitwise loop."""
+    from custom_components.proxon_hesp.hesp.checksum import _HIGH, _LOW
+
+    for word in range(65536):
+        mixed = word
+        expected = 0
+        while mixed:
+            bit = mixed & -mixed
+            expected ^= BYTE_TRANSFORM[bit.bit_length() - 1]
+            mixed ^= bit
+        assert _LOW[word & 255] ^ _HIGH[word >> 8] == expected
+
+
+def test_all_supported_lengths_against_the_reference_columns():
+    message = bytes((n * 97 + 83) % 256 for n in range(137))
+    expected = 0xFFFF
+    for size, byte in enumerate(message, 1):
+        mixed = expected ^ byte
+        expected = 0
+        for i, column in enumerate(BYTE_TRANSFORM):
+            if mixed & (1 << i):
+                expected ^= column
+        assert checksum(message[:size]) == (expected if 8 <= size <= 136 else None)
+
+
 @pytest.mark.parametrize("frame", FRAMES)
 def test_recorded_checksums_and_every_single_bit_corruption(frame):
     # Expected checksums come from the wire, never from this implementation.

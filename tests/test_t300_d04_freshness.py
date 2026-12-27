@@ -201,15 +201,42 @@ async def test_revalidate_after_spacing(stack, reason, code):
     await verify_pending(stack)
 
 
-async def test_fresh_handoff_ack_and_readback(stack):
-    async def fresh():
-        stack.ns += 2 * SECOND - 1
+@pytest.mark.parametrize(
+    "preflight_ns, handoff_ns",
+    [(1_899_999_999, 100_000_000), (0, 199_999_999)],
+)
+async def test_fresh_handoff_ack_and_readback(stack, preflight_ns, handoff_ns):
+    def before(addr):
+        if addr == 25 and stack.word == 0:
+            stack.ns += preflight_ns
 
+    async def fresh():
+        stack.ns += handoff_ns
+
+    stack.after_read = before
     stack.wait = fresh
     result = await apply(stack)
     assert result.status == "readback_verified" and result.acknowledged
     assert stack.log == READS + [(6, 25, 1), (3, 25)]
     assert not stack.guard.pending
+
+
+@pytest.mark.parametrize("handoff_ns", [200_000_000, 900_000_000, -1])
+async def test_stale_target_at_dispatch_keeps_the_reservation(stack, handoff_ns):
+    def before(addr):
+        if addr == 25:
+            stack.ns += 300_000_000
+
+    async def delayed():
+        # All three cases would still pass the two-second overall limit.
+        stack.ns += handoff_ns
+
+    stack.after_read = before
+    stack.wait = delayed
+    with pytest.raises(CommandRejected, match="d04_preflight_expired"):
+        await apply(stack)
+    assert stack.cmd.last_result is None
+    await verify_pending(stack)
 
 
 async def test_error_after_dispatch_never_treated_as_local_expiry(stack):
@@ -287,10 +314,10 @@ async def test_cancel_during_spacing_does_not_claim_a_write(stack):
 
 async def test_elapsed_begins_at_firmware_request_not_last_response(stack):
     def elapsed(_):
-        stack.ns += 600_000_000
+        stack.ns += 650_000_000
 
     async def remainder():
-        stack.ns += 200_000_000
+        stack.ns += 50_000_000
 
     stack.after_read = elapsed
     stack.wait = remainder
@@ -300,9 +327,13 @@ async def test_elapsed_begins_at_firmware_request_not_last_response(stack):
 
 
 async def test_freshness_does_not_retry_or_undo_slow_valid_response(stack):
+    async def fresh():
+        stack.ns += 199_999_999
+
     def late_response():
         stack.ns += 3 * SECOND
 
+    stack.wait = fresh
     stack.after_send = late_response
     response = await apply(stack)
     assert response.status == "readback_verified"

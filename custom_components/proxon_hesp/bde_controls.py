@@ -12,6 +12,9 @@ from .const import (
     DOMAIN,
     PROFILE,
 )
+from .endpoint import owns_endpoint
+from .hesp.bde_feedback import room_in_range
+from .p2_binding import binding_matches
 
 
 def bde_permissions(entry) -> frozenset[str]:
@@ -19,6 +22,7 @@ def bde_permissions(entry) -> frozenset[str]:
     if (
         entry.data.get(CONF_PROFILE) != PROFILE
         or entry.options.get(CONF_P2_REFERENCE_DISPLAY) is not True
+        or not binding_matches(entry)
     ):
         return frozenset()
     return frozenset(
@@ -30,26 +34,28 @@ def bde_permissions(entry) -> frozenset[str]:
 
 def bde_operating_conditions(runtime, key: str) -> bool:
     """All recorded changes used this full word with both valves off."""
-    valves = runtime.get("raw_006c")
+    valves = runtime.validated_input("raw_006c")
     if valves is None or valves.value != "25000000":
         return False
     if key != "target":
         return True
-    room = runtime.get("room_temperature")
-    return room is not None and type(room.value) is float and 20.5 <= room.value <= 22.0
+    room = runtime.validated_input("room_temperature")
+    return room is not None and room_in_range(room.value)
 
 
 def bde_current_value(runtime, key: str) -> str | int | float | bool | None:
-    """Return a fresh passive setting only in its verified operating context.
+    """Return the passive baseline for preparing a guarded operation.
 
     The caller separately verifies the entry, permission and connection.
     runtime.get rejects expired readings and disconnected sessions.
+    For Eco, demand only identifies a candidate transition. Displaying a
+    stored choice or completing the transaction always requires 0196.
     """
     if type(key) is not str or key not in BDE_CONTROL_OPTIONS:
         return None
 
     def value(name: str):
-        reading = runtime.get(name)
+        reading = runtime.validated_input(name)
         return reading.value if reading is not None else None
 
     if not bde_operating_conditions(runtime, key):
@@ -142,9 +148,12 @@ class BdeControl(Entity):
         if (
             self._retired
             or not self.enabled
+            or runtime._bde_session.blocked
+            or runtime.clock.journal.blocked
             or self._key not in runtime.bde_permissions
             or self._key not in bde_permissions(self._entry)
             or getattr(self._entry, "runtime_data", None) is not runtime
+            or not owns_endpoint(runtime.hass, self._entry)
             or (runtime.host, runtime.port)
             != (self._entry.data[CONF_HOST], self._entry.data[CONF_PORT])
         ):
@@ -158,6 +167,10 @@ class BdeControl(Entity):
         )
 
     async def _async_command(self, value: str | int | float | bool) -> None:
+        if self._runtime._bde_session.blocked:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="bde_control_blocked"
+            )
         current = self._current_value()
         if current is None:
             raise HomeAssistantError(
@@ -166,4 +179,4 @@ class BdeControl(Entity):
         if type(current) is not type(value):
             raise self._invalid_value()
         # Only the session knows whether a contrary command is still pending.
-        await self._runtime.async_bde_control(self._key, value)
+        await self._runtime.async_bde_control(self._key, value, context=self._context)

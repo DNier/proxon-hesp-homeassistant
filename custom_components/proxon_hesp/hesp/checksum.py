@@ -27,6 +27,20 @@ BYTE_TRANSFORM = (
 )
 
 
+def _contributions(columns: tuple[int, ...]) -> tuple[int, ...]:
+    """Evaluate the published transform for one half of the 16-bit state."""
+    values = [0]
+    for column in columns:
+        values += [value ^ column for value in values]
+    return tuple(values)
+
+
+# Keep the two clock checks and the telemetry decoder independent. All three
+# validate every message, but need not walk its set bits on the HA event loop.
+_LOW = _contributions(BYTE_TRANSFORM[:8])
+_HIGH = _contributions(BYTE_TRANSFORM[8:])
+
+
 def checksum(message: bytes) -> int | None:
     """Checksum excluding its two LE wire bytes; bounded to observed sizes.
 
@@ -37,10 +51,5 @@ def checksum(message: bytes) -> int | None:
         return None
     state = 0xFFFF
     for byte in message:
-        mixed = state ^ byte
-        state = 0
-        while mixed:
-            bit = mixed & -mixed
-            state ^= BYTE_TRANSFORM[bit.bit_length() - 1]
-            mixed ^= bit
+        state = _LOW[(state & 0xFF) ^ byte] ^ _HIGH[state >> 8]
     return state

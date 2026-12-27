@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Set up PROXON HESP",
-        "description": "HESP setup is receive-only. P2 controls are disabled by default. Changing the HESP gateway address or port clears the P2 control permissions. The explicitly selected T300 profile reads known Modbus registers. Configure the T300 gateway for transparent RTU over TCP, 19200 baud, 8E1 first. Do not run other clients on the same gateway. Use a new entry to change device type.",
+        "description": "HESP setup is receive-only. P2 controls are disabled by default. Changing the HESP gateway address or port resets the P2 reference selection, control permissions and automatic clock settings. The explicitly selected T300 profile reads known Modbus registers. Configure the T300 gateway for transparent RTU over TCP, 19200 baud, 8E1 first. Do not run other clients on the same gateway. Use a new entry to change device type.",
         "data": {
           "host": "Host",
           "port": "Port",
@@ -15,9 +15,16 @@
           "profile": "Select HESP or a separately connected T300 with software 0038; this does not scan the network."
         }
       },
+      "p2_capture_backup": {
+        "title": "Save P2 recordings",
+        "description": "Changing the address or port discards existing recordings, event windows and the rolling receive buffer from memory. Download the original entry’s diagnostics and check the file first. A new recording will prompt you again. Leave the box unchecked to return to the original settings.",
+        "data": {
+          "saved": "I have saved the recordings I need and want to change the connection."
+        }
+      },
       "reconfigure": {
         "title": "Set up PROXON HESP",
-        "description": "HESP setup is receive-only. P2 controls are disabled by default. Changing the HESP gateway address or port clears the P2 control permissions. The explicitly selected T300 profile reads known Modbus registers. Configure the T300 gateway for transparent RTU over TCP, 19200 baud, 8E1 first. Do not run other clients on the same gateway. Use a new entry to change device type.",
+        "description": "HESP setup is receive-only. P2 controls are disabled by default. Changing the HESP gateway address or port resets the P2 reference selection, control permissions and automatic clock settings. The explicitly selected T300 profile reads known Modbus registers. Configure the T300 gateway for transparent RTU over TCP, 19200 baud, 8E1 first. Do not run other clients on the same gateway. Use a new entry to change device type.",
         "data": {
           "host": "Host",
           "port": "Port",
@@ -34,10 +41,17 @@
       "cannot_connect": "Cannot connect.",
       "no_supported_data": "No supported HESP data or T300 V3.8 read responses received.",
       "invalid_input": "Host and name must not be empty.",
+      "p2_capture_active": "A P2 recording is in progress. Stop the manual capture or wait for the event window to finish.",
+      "p2_binding_locked": "A P2 operation or an existing journal prevents this connection change. Check the original entry, its connection and any notices under Repairs. Keep the journals.",
       "profile_change_not_supported": "Add a new integration entry for a different device type.",
-      "t300_acquisition_active": "T300 acquisition is running. Try again after it completes."
+      "t300_acquisition_active": "T300 acquisition is running. Try again after it completes.",
+      "t300_binding_changed": "The T300 entry changed during validation. Reopen the dialog.",
+      "t300_binding_locked": "The proposed connection does not match the T300 command journal or the journal could not be checked. Restore the original host, port and Modbus unit ID. Keep the journal and its marker.",
+      "t300_revoke_before_move": "Revoke T300 control permissions before changing the connection. Grant them separately for the new connection."
     },
     "abort": {
+      "endpoint_history": "An unresolved operation from an earlier entry or an unreadable journal prevents safe assignment. Check the original entry and its full backup. Keep all operation journals.",
+      "already_in_progress": "This gateway is already being set up in another dialog.",
       "already_configured": "Already configured.",
       "reconfigure_successful": "Connection updated."
     }
@@ -52,6 +66,93 @@
       },
       "fan_level": {
         "name": "Requested fan level"
+      },
+      "bde_command_status": {
+        "name": "Panel command status",
+        "state": {
+          "idle": "No command",
+          "preparing": "Checking prerequisites",
+          "confirming": "Awaiting confirmation",
+          "confirmed": "Confirmed",
+          "aborted": "Aborted before changing the setting",
+          "unconfirmed": "Effect uncertain",
+          "reconciled": "Current state reconciled",
+          "storage_error": "Check command storage",
+          "binding_error": "Check device assignment",
+          "unchanged": "Already set",
+          "refused": "Command refused"
+        },
+        "state_attributes": {
+          "setting": {
+            "name": "Setting",
+            "state": {
+              "boost": "Intensive ventilation",
+              "mode": "Operating mode",
+              "target": "Central target temperature",
+              "eco_level": "Fixed Eco fan level"
+            }
+          },
+          "conflict": {
+            "name": "Conflicting feedback",
+            "state": {
+              "mode": "Operating mode",
+              "level": "Requested fan level",
+              "stage": "Fan controller status",
+              "drive": "Fan drive signals",
+              "target": "Central target temperature",
+              "room": "Room temperature",
+              "valves": "Valve status",
+              "boost": "Intensive ventilation",
+              "duration": "Intensive ventilation duration",
+              "eco_level": "Stored Eco fan level",
+              "rpm": "Compressor speed"
+            }
+          }
+        }
+      },
+      "bde_eco_selection": {
+        "name": "Stored Eco selection",
+        "state": {
+          "2": "Fixed level 2",
+          "3": "Fixed level 3"
+        }
+      },
+      "fan_level_comparison": {
+        "name": "Fan level comparison",
+        "state": {
+          "matching": "Request and controller match",
+          "different": "Request and controller differ"
+        },
+        "state_attributes": {
+          "requested_level": {
+            "name": "Requested level"
+          },
+          "controller_level": {
+            "name": "Controller level"
+          }
+        }
+      },
+      "bde_boost_timer": {
+        "name": "Intensive ventilation timer",
+        "state": {
+          "off": "Off",
+          "active_unknown": "Active · Time remaining unknown",
+          "active_estimated": "Active · Time remaining estimated"
+        },
+        "state_attributes": {
+          "remaining_minutes": {
+            "name": "Estimated minutes remaining"
+          },
+          "preset_readback_minutes": {
+            "name": "Last preset readback in minutes"
+          },
+          "duration_at_start_minutes": {
+            "name": "Preset at start in minutes"
+          }
+        }
+      },
+      "bde_boost_remaining": {
+        "name": "Intensive ventilation · Time remaining (estimate)"
       },
       "bde_operating_display": {
         "name": "BDE operating display",
@@ -291,6 +392,9 @@
           "ready": "Capture ready"
         }
       },
+      "device_clock_difference": {
+        "name": "Device clock difference"
+      },
       "device_datetime": {
         "name": "Device date and time (local)"
       },
@@ -351,6 +455,12 @@
       "t300_fan_percent": {
         "name": "Reported fan output"
       },
+      "t300_clock_observed_local": {
+        "name": "Device time at last check"
+      },
+      "t300_clock_difference_at_check": {
+        "name": "Clock difference at last check"
+      },
       "t300_software": {
         "name": "Software version"
       }
@@ -373,6 +483,9 @@
       }
     },
     "switch": {
+      "reconnect_clock_sync": {
+        "name": "Align clock after reconnection"
+      },
       "auto_clock_sync": {
         "name": "Automatically adjust for daylight saving time"
       },
@@ -415,13 +528,13 @@
         "name": "Electrical heating detected"
       },
       "experimental_0208_bit_8": {
-        "name": "Experimental: status 0x0208 bit 8"
+        "name": "Raw 0x0208 · bit 8"
       },
       "experimental_0208_bit_9": {
-        "name": "Experimental: status 0x0208 bit 9"
+        "name": "Raw 0x0208 · bit 9"
       },
       "experimental_0208_bit_28": {
-        "name": "Experimental: status 0x0208 bit 28"
+        "name": "Raw 0x0208 · bit 28"
       },
       "heat_cool_valve": {
         "name": "Heating/cooling solenoid valve"
@@ -497,7 +610,12 @@
         }
       },
       "bde_control_eco_level": {
-        "name": "BDE Eco winter fan level",
+        "name": "Requested BDE level in Eco winter",
+        "state_attributes": {
+          "stored_level": {
+            "name": "Stored level"
+          }
+        },
         "state": {
           "2": "Level 2",
           "3": "Level 3"
@@ -519,102 +637,69 @@
         },
         "data_description": {
           "capture_duration": "30–600 seconds; default: 120.",
-          "event_capture_enabled": "Buffers up to 180 seconds before and after a compressor start/stop or a change of experimental status bit 28 (0x0208). Automatically keeps the four latest recordings, replacing older ones. Memory only; restart discards them.",
-          "p2_reference_display": "Enable for PROXON P2 with LT-ZIM V1.6 and BDE Comfort. Sets the device model to PROXON P2 (HESP) and enables the upper green LED interpretation, the verified Comfort cooling label and one Eco Winter fan-level context.",
+          "event_capture_enabled": "Buffers up to 180 seconds before and after a compressor start, stop or change of bit 28 (0x0208). Keeps the four latest recordings in memory across reloads of the same connection. Download them before restarting Home Assistant.",
+          "p2_reference_display": "Enable for PROXON P2 with LT-ZIM V1.6 and BDE Comfort. Sets the device model to PROXON P2 (HESP) and enables the upper green LED interpretation, the verified Comfort cooling label and one Eco Winter fan-level context. Selecting this option also makes the clock sync button available to existing automations.",
           "outdoor_temperature_sensor": "Choose an independent outdoor sensor in °C or °F, preferably in shade. Enable the “Fresh air deviation” diagnostic on the device. Clear this field to stop comparing.",
           "configure_bde_controls": "Open the individual P2 permissions in the next step. Leave unchecked to keep them unchanged. Deselecting the P2 display clears all control permissions."
         }
       },
       "t300": {
-        "title": "T300 · Reading and controls",
-        "description": "Basic provides the main readings. Extended adds the heater target, display standby, PV priority, legionella setting and the diagnostic after gaps. Both read-only profiles disable controls.",
+        "title": "T300 · Readings and controls",
+        "description": "Basic shows the main readings. Extended adds more readings and diagnostics after gaps. It lets you grant access to seven settings individually or together. Switching back to Basic removes these permissions.",
         "data": {
-          "t300_read_strategy": "Tank access",
+          "t300_read_strategy": "Reading profile",
           "t300_reference_reset": "Reset saved read lock"
         },
         "data_description": {
           "t300_reference_reset": "Only after checking the cause. Keep the current profile. The entry stays disabled."
         }
       },
-      "t300_read": {
-        "title": "Extended readings",
-        "description": "The T300 supplies seven blocks every 30 seconds. All writes stay disabled.",
+      "t300_restore_readonly": {
+        "title": "T300 · Restore read-only access",
+        "description": "The saved permissions and profile conflict. This can happen after changing profiles in an older version. Confirm to keep the corresponding Basic or Extended reading profile and remove all control permissions. An existing read lock and the command journal stay intact. Home Assistant then reloads the entry if enabled and unlocked. You can then grant individual permissions again.",
         "data": {
+          "confirm": "Remove control permissions and restore read-only access"
+        }
+      },
+      "t300_read": {
+        "title": "Extended · Control permissions",
+        "description": "Select what Home Assistant and your automations may control. An empty selection leaves all seven settings disabled. Review permission changes in the next step. Saving does not change settings on the tank.",
+        "data": {
+          "t300_control_settings": "Allowed settings",
+          "t300_select_all": "Grant all",
           "t300_reference_recovery": "Reconnect after connection errors"
         },
         "data_description": {
-          "t300_reference_recovery": "While running, Home Assistant waits between 30 seconds and 5 minutes. Without this option, reading stops after three consecutive failed cycles. Saved locks remain in effect."
+          "t300_reference_recovery": "While running, Home Assistant waits between 30 seconds and 5 minutes. Without this option, reading stops after three consecutive failed cycles. Saved locks remain in effect.",
+          "t300_select_all": "Selects all seven settings for review. Clock permissions are unaffected."
         }
       },
       "t300_controls": {
-        "title": "Enable controls",
-        "description": "Enable four switches for operation, BOOST, PV priority and legionella protection, plus inputs for water target, heater target and display standby. Check existing automations. Clock changes stay disabled. Only reads retry automatically.",
+        "title": "T300 · Review permissions",
+        "description": "**Current → after saving**  \n✓ allowed · – blocked\n\n{operation_enabled} A · Operation  \n{target_temperature} B · Water target temperature  \n{boost_configured} C · BOOST  \n{heat_rod_target} D01 · Heat rod target temperature  \n{display_standby} D03 · Display standby  \n{legionella_config} D04 · Legionella function  \n{pv_priority_configured} D05 · PV priority\n\nCheck existing automations. D04 can activate high-temperature operation. History and command records are retained.",
         "data": {
-          "confirm": "Allow all seven settings"
-        },
-        "data_description": {
-          "confirm": "D04 can activate high-temperature operation. Check the first change on the device."
-        }
-      },
-      "t300_single": {
-        "title": "Individual permissions",
-        "description": "For individual tests. The first three choices use extended readings.",
-        "data": {
-          "t300_read_strategy": "Special profile"
-        }
-      },
-      "t300_target": {
-        "title": "Confirm individual permission",
-        "description": "Menu B allows 20 to 55 °C. Review existing automations and check the first change on the device.",
-        "data": {
-          "confirm": "Allow changes to the hot water target (menu B)"
+          "confirm": "Apply the permissions shown"
         }
       },
       "t300_permissions": {
-        "title": "Basic · Individual functions",
-        "description": "Leave both off to keep Basic read-only.",
+        "title": "Basic · Existing permissions",
+        "description": "Select only the permissions you want to revoke. Leave the selection empty to retain existing access. To grant new permissions, use the Extended reading profile.",
         "data": {
-          "t300_legionella_control": "Allow the legionella setting (D04)",
-          "t300_clock_minute_qualification": "Allow the minute test (D06, +2 min)"
-        },
-        "data_description": {
-          "t300_legionella_control": "Turning this on can activate high-temperature operation on the T300.",
-          "t300_clock_minute_qualification": "A manual test advances the clock by two minutes. It requires a current calendar check, 24-hour format and permission on the device."
-        }
-      },
-      "t300_d04": {
-        "title": "Confirm individual permission",
-        "description": "Turning this on can activate high-temperature operation on the T300.",
-        "data": {
-          "t300_legionella_control": "Allow the legionella setting (D04)"
-        }
-      },
-      "t300_clock": {
-        "title": "Confirm individual permission",
-        "description": "A manual test advances the clock by two minutes. It requires a current calendar check, 24-hour format and permission on the device.",
-        "data": {
-          "t300_clock_minute_qualification": "Allow the minute test (D06, +2 min)"
-        }
-      },
-      "t300_revoke": {
-        "title": "Switch to read-only Basic",
-        "description": "Individual permissions are still saved for Basic. Switching clears those permissions and keeps history and command records.",
-        "data": {
-          "confirm": "Remove saved D04 and D06 permissions"
+          "remove_legionella": "Revoke control of the legionella function (D04)"
         }
       },
       "bde_controls": {
         "title": "P2 · BDE controls (experimental)",
-        "description": "Only for a P2 with LT-ZIM V1.6 and BDE Comfort. Each permission allows actual commands via its entity, including from automations. Saving sends nothing. Clear a checkbox to revoke that permission. Controls require the compressor to be stopped. Except for target adjustments, the target must be 21.0 °C. End intensive ventilation on the BDE if the switch is unavailable.",
+        "description": "Only for a P2 with LT-ZIM V1.6 and BDE Comfort. Automations can also change the fan level, target temperature and intensive ventilation when permitted. Mode changes remain blocked. Saving sends nothing. Clear a checkbox to revoke that permission. Controls require the compressor to be stopped. Except for target adjustments, the target must be 21.0 °C. End intensive ventilation on the BDE if the switch is unavailable.",
         "data": {
-          "bde_control_mode": "Change operating mode (Comfort ↔ Eco winter)",
+          "bde_control_mode": "Operating mode (changes currently blocked)",
           "bde_control_eco_level": "Change fixed fan level (Eco winter, 2 or 3)",
           "bde_control_target": "Change central target temperature (Comfort, 20.5 or 21.0 °C)",
           "bde_control_boost": "Switch intensive ventilation (Comfort, 30 minutes)"
         },
         "data_description": {
-          "bde_control_mode": "Requires requested level 3 and intensive ventilation off. Restore level 3 before returning from Eco winter.",
-          "bde_control_eco_level": "Shows the requested Eco winter level. The controller may temporarily use another level.",
+          "bde_control_mode": "Keep the permission and display for Comfort and Eco winter. Use the panel to change mode until preservation of both permissions has been verified.",
+          "bde_control_eco_level": "The selector shows the requested level. The stored level appears separately after a recent panel confirmation.",
           "bde_control_boost": "The BDE duration must already be 30 minutes. The command leaves the duration unchanged.",
           "bde_control_target": "Requires a measured room temperature from 20.5 to 22 °C."
         }
@@ -625,15 +710,14 @@
       "invalid_input": "Enter a valid value.",
       "t300_acquisition_active": "T300 acquisition is running. Try again after it completes.",
       "t300_reference_reset_requires_disabled": "Reset only a saved read lock. Disable the entry and keep the current profile.",
-      "t300_d04_permission_required": "Enable D04 control or select the read-only strategy.",
-      "t300_clock_permission_required": "Enable the minute check or select the read-only profile.",
       "invalid_outdoor_temperature_sensor": "Select an independent, enabled temperature sensor in °C or °F.",
       "confirmation_required": "Confirm this choice to continue.",
-      "select_permission": "Select an individual permission.",
-      "bde_reference_required": "Select the P2 reference display to configure controls."
+      "bde_reference_required": "Select the P2 reference display to configure controls.",
+      "t300_reference_stopped": "Reading has stopped. Check the cause first. Disable the entry, keep the current profile and reset the read lock."
     },
     "abort": {
-      "options_changed": "The entry changed. Reopen options to review the latest settings."
+      "options_changed": "The entry changed. Reopen options to review the latest settings.",
+      "invalid_t300_options": "The saved T300 options are invalid. No settings have changed. Check the reading profile and existing permissions."
     }
   },
   "config_subentries": {
@@ -689,11 +773,54 @@
         "invalid_room": "Enter a name, at least one external switch and valid settings.",
         "missing_source": "A selected entity no longer exists. Select an existing entity.",
         "source_in_use": "A switch or power sensor is already assigned to another room.",
+        "room_changed": "This heating room has changed or been removed. Check the existing rooms and reopen the settings if needed.",
         "reconfigure_successful": "Room settings updated."
       }
     }
   },
   "services": {
+    "require_bde_result": {
+      "name": "Check the BDE result before continuing",
+      "description": "Stops the automation unless the preceding control action in this run was confirmed or already satisfied. Uses received data only. Place immediately after the control action.",
+      "fields": {
+        "control": {
+          "name": "BDE control",
+          "description": "Choose the exact control used in the preceding step."
+        },
+        "expected": {
+          "name": "Expected value",
+          "description": "The requested value. Use degrees Celsius for the central setpoint."
+        }
+      }
+    },
+    "get_p2_receive_timing": {
+      "name": "Show P2 receive timing",
+      "description": "Shows administrators the connection status, receive timing and the last ten fully observed minutes. It also checks whether recent timing and cyclic values matched the starting conditions for switching intensive ventilation on or off. This action does not query the device or start a recording. The results do not authorize a command.",
+      "fields": {
+        "config_entry_id": {
+          "name": "P2",
+          "description": "Choose a loaded HESP entry with the P2 reference display selected."
+        }
+      }
+    },
+    "reconcile_bde_eco_level": {
+      "name": "Verify the stored Eco winter level",
+      "description": "After an uncertain change, compare the fixed selection on the BDE with fresh Eco winter readings. Only administrators can do this. No device request is sent.",
+      "fields": {
+        "config_entry_id": {
+          "name": "P2",
+          "description": "The affected HESP entry."
+        },
+        "operation_id": {
+          "name": "Operation ID",
+          "description": "Copy the ID from the current repair notice."
+        },
+        "fixed_level": {
+          "name": "Fixed level",
+          "description": "Read the saved selection in the BDE fan menu. Leave the action unused for Auto or an uncertain value."
+        }
+      }
+    },
     "mark_observation": {
       "name": "Mark diagnostic observation",
       "description": "Record a user-observed state in the running manual capture. Sends no device commands. The observation is not automatically verified and is included in the diagnostic export.",
@@ -728,7 +855,7 @@
     },
     "start_t300_acquisition": {
       "name": "Start T300 read acquisition",
-      "description": "Record bounded register receipts through the existing T300 owner and save an append-only journal. Uses read functions only.",
+      "description": "Save regular T300 read responses to a file. Only Basic supports extra register reads. In Extended, Home Assistant controls stay locked during the recording.",
       "fields": {
         "config_entry_id": {
           "name": "Integration entry",
@@ -739,8 +866,8 @@
           "description": "60 to 172800 seconds; acquisition also stops at its data limits."
         },
         "candidates": {
-          "name": "Additional register candidates",
-          "description": "Only explicitly selected groups add reads. New settings groups use hourly samples; new measurement/counter groups every 60–300 seconds. Existing groups retain their documented cadence. Results remain unconfirmed register diagnostics."
+          "name": "Extra register groups (Basic only)",
+          "description": "Leave empty to record only regular reads. Each selection adds device reads. Compare the raw values with the display. Their meaning and units may be unverified."
         },
         "replace": {
           "name": "Replace retained session view",
@@ -782,7 +909,7 @@
     },
     "reconcile_t300_command": {
       "name": "Reconcile pending T300 command by reading",
-      "description": "Enter the operation ID and exactly one current reading. In the read-only reference profile Home Assistant waits for the next regular poll. This action only confirms the observed value and never writes.",
+      "description": "Enter the operation ID and exactly one current reading. Extended without control permissions waits for the next regular poll. With control permissions, the action reads the value separately. It only confirms the observed value and never writes.",
       "fields": {
         "config_entry_id": {
           "name": "Integration entry"
@@ -807,7 +934,7 @@
     },
     "read_t300_counter_words": {
       "name": "T300 · Read counter registers once",
-      "description": "Reads I47 through I56 once in the read-only reference profile. Returns raw values for comparison with the system info screen. Mapping and units are unverified.",
+      "description": "Read I47 through I56 once in Extended without control permissions. The old D06-only profile is excluded. Compare the raw values with the system info screen. Mapping and units are unverified.",
       "fields": {
         "config_entry_id": {
           "name": "Integration entry",
@@ -817,7 +944,7 @@
     },
     "read_t300_clock": {
       "name": "T300 · Read date and time",
-      "description": "Reads D06 once over the existing connection. Shows the possible offset and which date and time fields differ from Home Assistant. The device clock stays unchanged.",
+      "description": "Read D06 once in Extended over the existing connection. Show the possible clock offset and which date and time fields differ from Home Assistant. The device clock stays unchanged.",
       "fields": {
         "config_entry_id": {
           "name": "Integration entry",
@@ -829,30 +956,9 @@
         }
       }
     },
-    "qualify_t300_clock_minute": {
-      "name": "Advance the T300 clock by 2 minutes once",
-      "description": "Requires separate permission. Enter the current T300 display and the target minute. Home Assistant checks the clock twice and attempts to change the minute once. There is no automatic retry or rollback. An uncertain result requires a read-only check before any further changes.",
-      "fields": {
-        "config_entry_id": {
-          "name": "Integration entry"
-        },
-        "expected_datetime": {
-          "name": "Current T300 date and time",
-          "description": "Enter the date and time shown in D06 in 24-hour format. Home Assistant derives the weekday and ignores seconds. Leave the raw values empty."
-        },
-        "expected_words": {
-          "name": "Alternative input using seven raw values",
-          "description": "Copy the “words” list from a fresh T300 clock reading and leave the date and time field empty. Example [16, 13, 5, 2, 1, 26, 1]."
-        },
-        "target_minute": {
-          "name": "Target minute",
-          "description": "Exactly two minutes after the displayed minute. For 16:13 enter 15. The starting minute must be between 10 and 50."
-        }
-      }
-    },
     "reconcile_t300_clock_minute": {
       "name": "Read-only reconciliation of pending T300 minute qualification",
-      "description": "Reads the device clock twice and closes the specified journal entry if both readings match the expected calendar. Also works in the read-only reference profile. The clock stays unchanged and a missing write acknowledgement remains unconfirmed.",
+      "description": "Read the device clock twice and close the specified journal entry if both readings match the expected calendar. Also works in Extended without control permissions. The clock stays unchanged and a missing write acknowledgement remains unconfirmed.",
       "fields": {
         "config_entry_id": {
           "name": "Integration entry"
@@ -873,6 +979,9 @@
     }
   },
   "exceptions": {
+    "p2_timing_unavailable": {
+      "message": "Receive timing requires a loaded HESP entry with the P2 reference display selected and a matching receiver."
+    },
     "entry_not_found": {
       "message": "The PROXON integration entry was not found."
     },
@@ -907,13 +1016,13 @@
       "message": "A separate T300 entry is required."
     },
     "t300_counter_read_unavailable": {
-      "message": "This action requires current data from the read-only reference profile with no capture in progress."
+      "message": "Reading the counters requires recent data in Extended without control permissions. This action is unavailable during recording and in the old D06-only profile."
     },
     "t300_counter_read_failed": {
       "message": "No complete counter data with valid timestamps was available. The read was not repeated."
     },
     "t300_clock_read_unavailable": {
-      "message": "Reading the clock requires an active reference profile with recent data and no capture in progress."
+      "message": "Reading the clock requires Extended with recent data, confirmed firmware 0038 and no recording in progress."
     },
     "t300_clock_read_failed": {
       "message": "The T300 returned no unambiguous 24-hour time. The clock was not changed."
@@ -966,9 +1075,6 @@
     "t300_clock_minute_boundary": {
       "message": "The reading was too close to a minute change. Home Assistant sent no change. Check the time again."
     },
-    "t300_clock_invalid_request": {
-      "message": "Check the date and 24-hour time. The starting minute must be between 10 and 50 and the target exactly two minutes later."
-    },
     "t300_preflight_expired": {
       "message": "The time window for this change expired. Home Assistant sent no change. Check the current value on the device."
     },
@@ -988,7 +1094,7 @@
       "message": "The readback failed. Check the operation ID, current display and connection. Home Assistant sent no write command."
     },
     "t300_reference_read_only": {
-      "message": "A reference profile recording cannot include additional register groups."
+      "message": "In Extended, leave the extra register groups empty. The recording includes the seven regular read blocks."
     },
     "t300_invalid_clock_preview": {
       "message": "Choose a preview date from the year 2000 onwards and a unique time in {zone}. A clock change can skip or repeat a local time."
@@ -996,8 +1102,20 @@
     "t300_invalid_clock_display": {
       "message": "Enter the current T300 display in 24-hour format with a year of 2000 or later. The local time must be unambiguous in {zone}."
     },
+    "bde_result_missing": {
+      "message": "This step has no valid confirmation in this run or the BDE now reports a different value. The next action was stopped. Check the BDE command status."
+    },
     "bde_control_unavailable": {
       "message": "Check the control permission and the current P2 values. This setting is unavailable."
+    },
+    "bde_control_eco_unknown": {
+      "message": "The stored Eco level is unknown or differs from the request. Check the selection on the panel. Home Assistant sent nothing."
+    },
+    "bde_control_panel_conflict": {
+      "message": "The panel reply and the latest system report do not establish the current setting. Wait for the next update and check the setting on the panel. Home Assistant sent nothing."
+    },
+    "bde_control_mode_preservation": {
+      "message": "Change mode at the panel and check the electric heating and active cooling permissions there. It is unclear whether both settings would be preserved. Home Assistant sent nothing."
     },
     "bde_control_invalid": {
       "message": "This value is outside the permitted BDE settings."
@@ -1006,19 +1124,38 @@
       "message": "Panel controls are in use or disabled. No additional command was started."
     },
     "bde_control_aborted": {
-      "message": "No suitable window or matching panel state. No setting was sent."
+      "message": "No suitable window or matching panel state. No setting was sent. Check the panel command status for conflicting feedback."
     },
     "bde_control_unconfirmed": {
-      "message": "The change may have taken effect. Check the BDE before trying another action."
+      "message": "The change may have taken effect. Further commands are blocked pending verification. Check Repairs."
+    },
+    "bde_control_blocked": {
+      "message": "P2 control is locked. Check Repairs for the next step."
+    },
+    "bde_control_storage": {
+      "message": "Home Assistant could not secure the P2 operation record. Check storage and the BDE."
+    },
+    "bde_control_mismatch": {
+      "message": "Check the operation ID, the stored Eco winter selection and current reception. The selection must match fresh demand with boost off."
     }
   },
   "selector": {
+    "bde_expected": {
+      "options": {
+        "2": "Eco level 2",
+        "3": "Eco level 3",
+        "on": "Boost on",
+        "off": "Boost off",
+        "comfort": "Comfort",
+        "eco_winter": "Eco winter",
+        "20.5": "20.5 °C",
+        "21.0": "21.0 °C"
+      }
+    },
     "t300_read_strategy": {
       "options": {
-        "standard": "Read only · Basic",
-        "esphome_reference_2026_5": "Read only · Extended",
-        "esphome_reference_combined": "Read and control · 7 settings",
-        "individual": "Individual permissions …"
+        "standard": "Basic",
+        "esphome_reference_2026_5": "Extended"
       }
     },
     "t300_d04_display": {
@@ -1033,13 +1170,60 @@
         "t300_v38_modbus": "T300 hot water (Modbus, firmware 0038)"
       }
     },
-    "t300_single": {
+    "t300_control_settings": {
       "options": {
-        "esphome_reference_menu_b": "Water temperature target only (menu B)",
-        "esphome_reference_d04": "Legionella setting only (D04)",
-        "esphome_reference_clock": "Minute test only (D06)",
-        "standard": "Basic with D04 or D06"
+        "operation_enabled": "A · Operation",
+        "target_temperature": "B · Water target temperature",
+        "boost_configured": "C · BOOST",
+        "heat_rod_target": "D01 · Heat rod target temperature",
+        "display_standby": "D03 · Display standby",
+        "legionella_config": "D04 · Legionella function",
+        "pv_priority_configured": "D05 · PV priority"
       }
+    },
+    "t300_acquisition_groups": {
+      "options": {
+        "legionella_config": "H25 · D04, Legionella setting",
+        "clock": "H200–206 · D06, read time and date twice",
+        "auxiliary_temperature": "I17 · Possible auxiliary sensor T9",
+        "valve_diagnostic": "I22 · Unassigned raw value",
+        "defrost_diagnostic": "I19 · Possible P19 reading",
+        "defrost_counter": "I65 · Compare with display S6",
+        "legionella_elapsed": "I59–60 · Read counter pair twice",
+        "valve_temperature_candidate": "I29 · T14 or P14 unresolved",
+        "d_settings": "H3, 6, 9–12 · Menu D",
+        "pv_settings": "H88–91 · PV settings",
+        "fan_settings": "H4, 5, 50, 92 · Fan settings",
+        "thermal_settings": "H26–31, 35, 52, 65 · Temperature control",
+        "defrost_pressure_settings": "H33–34 · Defrost thresholds",
+        "interface_settings": "H24, 51, 81 · Filter, display and USB",
+        "serial_settings": "H36–38 · Modbus settings",
+        "unassigned_heat_e": "I23 · Unassigned raw value",
+        "alternate_target": "I79 · Compare with Menu B target",
+        "heater_counter": "I48 · Raw value with unverified unit"
+      }
+    }
+  },
+  "issues": {
+    "endpoint_history": {
+      "title": "Controls locked for {name}",
+      "description": "An unresolved operation from an earlier entry or an unreadable journal prevents safe assignment. Check the original entry and its full backup. Keep all operation journals."
+    },
+    "bde_control_storage": {
+      "title": "P2 controls locked for {name}",
+      "description": "The P2 operation record cannot be read or saved safely. Check disk space, access and the latest consistent backup. Keep the record and check the display before restoring control."
+    },
+    "bde_control_binding": {
+      "title": "P2 controls locked for {name}",
+      "description": "An unconfirmed change belongs to another device assignment. Restore the original entry and gateway address to verify it."
+    },
+    "bde_control_eco_level": {
+      "title": "P2 controls locked for {name}",
+      "description": "Home Assistant is waiting for a direct report of the stored Eco winter level and three matching cycles. If this remains unresolved, check the saved selection in the BDE fan menu. For fixed level 2 or 3 with boost off, an administrator can run proxon_hesp.reconcile_bde_eco_level with operation ID {operation_id}. The action sends nothing."
+    },
+    "bde_control_waiting": {
+      "title": "P2 controls locked for {name}",
+      "description": "The last change could not be confirmed. Check the panel command status for the affected setting. Check the BDE and reception. Home Assistant waits for three consistent P2 cycles. Target temperature and intensive ventilation require Comfort mode. The command will never be repeated."
     }
   }
 }

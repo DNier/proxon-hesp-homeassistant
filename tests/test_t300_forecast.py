@@ -213,8 +213,7 @@ async def test_cache_invalidation_and_recovery(hass, reference_state, mode):
     if mode == "reconcile":
         runtime._invalidate_setting("target_temperature")
         assert hass.states.is_state(eid, "unavailable")
-        runtime._stale_setting = None
-        runtime.async_update_listeners()
+        runtime._observe_setting("target_temperature", 500)
         assert hass.states.is_state(eid, "unavailable")
     elif mode == "failure":
         runtime.async_set_update_error(UpdateFailed("simulated outage"))

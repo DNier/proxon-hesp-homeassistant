@@ -57,7 +57,7 @@ async def test_hook_captures_unknown_bytes_before_decoder(frames):
     reader.feed_data(data)
     capture = Capture()
     capture.start()
-    stream = receive(reader, Decoder(), on_data=capture.feed)
+    stream = receive(reader, Decoder(), on_data=lambda data, _: capture.feed(data))
     assert (await anext(stream))[0].value == 3
     assert capture.chunks[0]["hex"] == data.hex()
     await stream.aclose()

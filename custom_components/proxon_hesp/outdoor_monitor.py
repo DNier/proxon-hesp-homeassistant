@@ -171,10 +171,10 @@ class OutdoorDeviation(BinarySensorEntity, RestoreEntity):
             return "no_reference", None
         if not self._runtime.connected:
             return "gateway_unavailable", None
-        rpm = self._runtime.outdoor_input("fan_supply_rpm")
+        rpm = self._runtime.validated_input("fan_supply_rpm")
         if rpm is None or rpm.value <= 0:
             return "airflow_unavailable", None
-        fresh = self._runtime.outdoor_input("temperature_fresh")
+        fresh = self._runtime.validated_input("temperature_fresh")
         if fresh is None:
             return "fresh_air_unavailable", None
         if self._source and valid_reference(self.hass, self._source):

@@ -152,6 +152,8 @@ async def recovery_scope(
             owner.control_owner = prepared
         if controls:
             owner.prepare_controls(guard, policy)
+            # This fixture constructs the coordinator without HA entities.
+            owner.commands.bind_control("legionella_config", lambda: True)
         state = SimpleNamespace(
             peer=peer,
             port=port,

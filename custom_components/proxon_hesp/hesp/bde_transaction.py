@@ -4,51 +4,43 @@ import math
 import struct
 from dataclasses import dataclass
 
-from .bde_window import BdeWindow
+from .bde_feedback import (
+    CONTROL_MODES,
+    CYCLIC_FIELDS,
+    NORMAL_VALVES,
+    cyclic_sample,
+    operating_context,
+    room_sample,
+)
+from .bde_window import MIN_CLOSING_MS, MIN_ROTATION_MS, REQUIRED_GAPS, DeliveryWindow
 from .checksum import checksum
+from .decoder import BDE_BOOST_MINUTES
 
 TIMEOUT = 90
-_ROOM = bytes.fromhex("1180002602000008")
+_PRESET = bytes([BDE_BOOST_MINUTES])
 _CONFIRMATION = 22
 _READBACK = 50
+_PREREQUISITE = 30
+_BASELINE = 11
 # Exhaustive transitions. A desired value also pins the only allowed initial
 # value. No address, variable duration or arbitrary payload is accepted.
-_MODES = {"comfort": 3, "eco_winter": 2}
-_STAGES = {2: (b"\x12", 4000), 3: (b"\x1a", 5200), 4: (b"\x22", 10000)}
 _SETTINGS = {
     "mode": (0x0191, str, ("comfort", "eco_winter"), "<H"),
     "eco_level": (0x0196, int, (2, 3), "<H"),
     "boost": (0x019A, bool, (False, True), "<?"),
     "target": (0x0194, float, (20.5, 21.0), "<f"),
 }
-_HEADERS = {
-    bytes.fromhex(header): name
-    for name, header in (
-        ("mode", "1180000a02000004"),
-        ("level", "118000e100000004"),
-        ("boost", "118000f801000008"),
-        ("target", "1180002702000008"),
-        ("stage", "2240000802000008"),
-        ("drive", "224000d700000010"),
-        ("rpm", "2240001c05000008"),
-    )
-}
+FEEDBACK_FIELDS = frozenset({*CYCLIC_FIELDS, "room", "eco_level", "duration"})
 
 
-def _context(key: str, value) -> dict[str, bytes]:
-    mode = _MODES[value] if key == "mode" else (2 if key == "eco_level" else 3)
-    boost = key == "boost" and value
-    level = value if key == "eco_level" else (4 if boost else 3)
-    status, speed = _STAGES[level]
-    return {
-        "mode": struct.pack("<H", mode),
-        "level": struct.pack("<H", level),
-        "boost": bytes([64 if boost else 0]),
-        "target": struct.pack("<f", value if key == "target" else 21.0),
-        "stage": status + b"\x10\0\x80",
-        "drive": struct.pack("<ff", speed, speed),
-        "rpm": bytes(4),
-    }
+class FeedbackMismatch(ValueError):
+    """The first incompatible measurement, without inferring who changed it."""
+
+    def __init__(
+        self, field: str, message: str = "Unexpected change at panel or controller"
+    ):
+        super().__init__(message)
+        self.field = field
 
 
 @dataclass(frozen=True)
@@ -77,6 +69,21 @@ class _Step:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class BoostReceipt:
+    """Local monotonic times for one fully verified switch operation."""
+
+    active: bool
+    minutes: int
+    preset: float
+    previous: float
+    dispatch: float
+    acknowledgement: float
+    flag: float
+    readback: float
+    confirmed: float
+
+
 class BdeTransaction:
     """Preconditions, immediate ACK, independent cyclic echo and direct readback."""
 
@@ -88,61 +95,218 @@ class BdeTransaction:
             raise ValueError("Unsupported BDE setting")
         old = choices[1 - choices.index(value)]
         self.key = key
+        self.requested = value
         self.deadline = started + TIMEOUT
-        self._initial = _context(key, old)
-        self._final = _context(key, value)
-        previous = struct.pack(fmt, _MODES[old] if key == "mode" else old)
-        desired = struct.pack(fmt, _MODES[value] if key == "mode" else value)
+        self._initial = operating_context(key, old)
+        self._final = operating_context(key, value)
+        previous = struct.pack(fmt, CONTROL_MODES[old] if key == "mode" else old)
+        desired = struct.pack(fmt, CONTROL_MODES[value] if key == "mode" else value)
         self._steps = []
         if key == "mode":
             self._steps.append(_Step(0x0196, b"\x03\0"))
         if key == "boost":
-            self._steps.append(_Step(0x0195, b"\x1e"))
+            self._steps.append(_Step(0x0195, _PRESET))
         self._steps.extend(
             [_Step(dp, previous), _Step(dp, desired, True), _Step(dp, desired)]
         )
-        self._gate = BdeWindow()
-        self._first = self._last = self._sent_at = None
+        self._gate = DeliveryWindow()
+        self._first = self._last = self._pre_read = self._sent_at = None
         self._previous = started
         self._observed = {}
+        self._needed_after_stage: set[str] = set()
         self._counts = dict.fromkeys(self._initial, 0)
         self._response = None
+        self._preset_minutes = None
+        self._starting_boost = key == "boost" and value is True
+        self._boost_replies: list[float] = []
+        self._first_boost_flag: float | None = None
         self._echoed = False
         self.write_attempted = False
         self.confirmed = False
         self._failed = False
 
-    def _observe(self, frame: bytes, now: float) -> None:
+    @property
+    def silence_deadline_ns(self) -> int:
+        """A missing frame fails even if the TCP connection stays open."""
+        return self._gate.silence_deadline_ns
+
+    def has_send_budget(self, now: float) -> bool:
+        """Reject impossible steps, including after the socket check."""
+        if not self._steps or not now < self.deadline:
+            return False
+        if self._steps[0].write:
+            return (
+                self._pre_read is not None
+                and now <= self._pre_read + _BASELINE
+                and now <= self._first + _PREREQUISITE
+                and self.deadline - now >= _CONFIRMATION
+            )
+        # Both intervals start at the trigger, not at the later socket check.
+        if self.write_attempted:
+            closing = self._previous + MIN_CLOSING_MS / 1000
+            return (
+                closing < self.deadline
+                and closing <= self._sent_at + _READBACK
+                and (self._echoed or closing < self._sent_at + _CONFIRMATION)
+            )
+        # Each remaining pre-read needs its own rotation before SET. This
+        # lower bound cannot grant a slot or replace the actual timing checks.
+        pre_reads = len(self._steps) - 2  # Exclude SET and its readback.
+        earliest = self._previous + pre_reads * MIN_ROTATION_MS / 1000
+        return self.deadline - earliest >= _CONFIRMATION and (
+            self._first is None or earliest <= self._first + _PREREQUISITE
+        )
+
+    @property
+    def confirmed_boost(self) -> tuple[float, float, int] | None:
+        """Bound the observed start to this successful, pre-read ON operation."""
+        if self.confirmed and self._starting_boost and self._preset_minutes is not None:
+            return self._sent_at, self._previous, self._preset_minutes
+        return None
+
+    def boost_receipt(self, dispatch: float | None) -> BoostReceipt | None:
+        """Correlate the first changed 01F8 with the four exact replies.
+
+        A cyclic 0208 may catch up after the direct readback. Only a
+        completed transaction has verified all four closing frames.
+        """
+        if (
+            self.key != "boost"
+            or not self.confirmed
+            or self._preset_minutes is None
+            or self._first_boost_flag is None
+            or self._sent_at is None
+            or dispatch is None
+            or len(self._boost_replies) != 4
+        ):
+            return None
+        preset, previous, ack, readback = self._boost_replies
+        if not (
+            preset
+            < previous
+            < self._sent_at
+            <= dispatch
+            < ack
+            < self._first_boost_flag
+            < readback
+            <= self._previous
+        ):
+            return None
+        return BoostReceipt(
+            self.requested,
+            self._preset_minutes,
+            preset,
+            previous,
+            dispatch,
+            ack,
+            self._first_boost_flag,
+            readback,
+            self._previous,
+        )
+
+    @property
+    def missing_confirmation(self) -> str | None:
+        """First unresolved check, including the closing reply boundary."""
+        if not self.write_attempted or self.confirmed:
+            return None
+        if self._steps and self._steps[0].write:
+            return "acknowledgement"
+        if self._steps and (self._response is not None or self._echoed):
+            return "readback"
+        return "cyclic_values"
+
+    def _sample(self, frame: bytes) -> tuple[str, bytes] | None:
+        # The session checks the valve word in the previous HA cache. Check
+        # every new word before a later frame can mask it or complete an echo.
+        sample = cyclic_sample(frame)
+        if sample is not None and sample[0] == "valves":
+            if sample[1] != NORMAL_VALVES:
+                raise FeedbackMismatch(
+                    "valves", "Unexpected valve state during BDE action"
+                )
+            return None
         # A corrupt reading can be discarded by the telemetry decoder while
         # the previous cached temperature is still fresh. Check every sample.
-        if self.key == "target" and frame.startswith(_ROOM):
-            (room,) = struct.unpack("<f", frame[8:-2])
-            if not 20.5 <= room <= 22.0:
-                raise ValueError("Invalid room temperature during BDE action")
-        name = _HEADERS.get(frame[:8])
-        if name is None:
+        if self.key == "target" and room_sample(frame) is False:
+            raise FeedbackMismatch("room", "Invalid room temperature during BDE action")
+        return sample
+
+    def guards_eco_selection(self, *, final: bool) -> bool:
+        """Staying in Comfort says nothing about the independent Eco choice."""
+        return self.key == "eco_level" or (
+            self.key == "mode"
+            and (not final or self.confirmed or self.requested == "eco_winter")
+        )
+
+    def check_reservation(self, frame: bytes, *, final: bool = False) -> None:
+        """Veto contradictory verified frames while persistence yields to HA.
+
+        No pre-reservation or unsolicited reading earns timing or echo credit.
+        For a stable initial state the controller and demand must agree. Their
+        allowed divergence following a SET is handled separately by _observe.
+        """
+        baseline = self._final if final else self._initial
+        if sample := self._sample(frame):
+            name, data = sample
+            if data != baseline[name]:
+                raise FeedbackMismatch(name)
+        elif frame[:3] == b"\x12\x40\0":
+            # The decoder has checked the exact route, address, length and
+            # checksum. An unknown value at one of these points also vetoes.
+            point = int.from_bytes(frame[3:7], "little")
+            expected = {
+                0x0191: ("mode", baseline["mode"]),
+                0x0192: ("stage", baseline["level"]),
+                0x0194: ("target", baseline["target"]),
+                0x019A: ("boost", bytes([bool(baseline["boost"][0])])),
+                0x019D: ("level", baseline["level"]),
+            }
+            if self.key == "boost":
+                expected[0x0195] = ("duration", _PRESET)
+            # A mode change requires stored 3 in both directions. An already
+            # satisfied Eco winter step also guards the following Eco choice.
+            if self.guards_eco_selection(final=final):
+                expected[0x0196] = ("eco_level", baseline["level"])
+            if point in expected and frame[8:-2] != expected[point][1]:
+                raise FeedbackMismatch(expected[point][0])
+
+    def _observe(self, frame: bytes, now: float, delivered_at: float) -> None:
+        if (sample := self._sample(frame)) is None:
             return
-        data = frame[8:-2]
-        if name == "boost":
-            data = bytes([data[0] & 64])
+        name, data = sample
         if self.write_attempted and data == self._final[name]:
+            if self.key == name == "boost" and self._first_boost_flag is None:
+                self._first_boost_flag = delivered_at
             self._observed[name] = now
+            # One receive can span two rotations with identical timestamps.
+            # Keep prior observations for detecting a reversal, but require
+            # all three matching frames to follow the latest 0208 in byte order.
+            if name == "stage":
+                self._needed_after_stage = {"boost", "level", "drive"}
+            else:
+                self._needed_after_stage.discard(name)
             return
         if data != self._initial[name] or (
             self.write_attempted and name in self._observed
         ):
-            raise ValueError("Unexpected change at panel or controller")
+            raise FeedbackMismatch(name)
         if not self.write_attempted:
             self._observed[name] = now
             self._counts[name] += 1
 
-    def feed(self, data: bytes, now: float) -> bytes | None:
+    def feed(
+        self, data: bytes, now: float, *, delivered_at: float | None = None
+    ) -> bytes | None:
         """Consume one receive. Return at most one frame for this exact instant."""
         try:
+            # A single timestamp is sufficient for recorded offline timelines.
+            # The live session rejects missing or ambiguous delivery times.
+            if delivered_at is None:
+                delivered_at = now
             if (
                 self._failed
                 or self.confirmed
-                or not self._previous <= now < self.deadline
+                or not self._previous <= delivered_at <= now < self.deadline
             ):
                 raise ValueError("BDE action expired or closed")
             self._previous = now
@@ -156,36 +320,57 @@ class BdeTransaction:
             if (
                 self._first is not None
                 and not self.write_attempted
-                and now - self._first > 30
+                and now - self._first > _PREREQUISITE
             ):
                 raise ValueError("BDE prerequisite expired")
             if (
-                self._steps
-                and self._steps[0].write
-                and self._last is not None
-                and now - self._last > 11
+                self._pre_read is not None
+                and not self.write_attempted
+                and now - self._pre_read > _BASELINE
             ):
                 raise ValueError("BDE pre-read expired")
-            return self._receive(data, now)
+            return self._receive(data, now, delivered_at)
         except ValueError:
             self._failed = True
             raise
 
-    def _receive(self, data: bytes, now: float) -> bytes | None:
-        frames = self._gate.feed(data, now)
+    def _receive(self, data: bytes, now: float, delivered_at: float) -> bytes | None:
+        frames = self._gate.feed(data, now, delivered_at)
         if self._response is not None:
             if self._gate.pending:
-                if len(frames) != 1 or frames[0][:-2] != self._response:
+                if len(frames) != 1 or frames[0][:8] != self._response[:8]:
                     raise ValueError("BDE value or acknowledgement mismatch")
+                if frames[0][:-2] != self._response:
+                    point = self._steps[0].address
+                    raise FeedbackMismatch(
+                        {0x0195: "duration", 0x0196: "eco_level"}.get(point, self.key),
+                        "BDE value or acknowledgement mismatch",
+                    )
+                if self.key == "boost":
+                    self._boost_replies.append(delivered_at)
                 return None
             # BdeWindow has also verified the following regular request.
             self._response = None
-            self._steps.pop(0)
+            completed = self._steps.pop(0)
+            if self._steps and self._steps[0].write:
+                # A valid reply can still reset the clean gaps on either
+                # clock. Even starting at the very next trigger, rebuilding
+                # them takes longer than the final pre-read stays valid.
+                if (
+                    self._gate.irregular_close
+                    and REQUIRED_GAPS * MIN_ROTATION_MS > _BASELINE * 1000
+                ):
+                    raise ValueError("No SET window before BDE pre-read expires")
+                # Preserve the baseline timestamp when SET takes over _last.
+                self._pre_read = self._last
+            if completed.address == 0x0195:
+                # The exact reply, including its payload, matched above.
+                self._preset_minutes = completed.payload[0]
             if not self._steps:
                 self.confirmed = self._converged(now)
             return None
         for frame in frames:
-            self._observe(frame, now)
+            self._observe(frame, now, delivered_at)
         if self.write_attempted and not self._echoed:
             self._echoed = self._converged(now)
         if not self._steps:
@@ -207,9 +392,9 @@ class BdeTransaction:
         if now - min(self._observed.values()) > 5.5:
             raise ValueError("Stale cyclic reports")
         step = self._steps[0]
+        if not self.has_send_budget(now):
+            raise ValueError("No time left for confirmation")
         if step.write:
-            if self.deadline - now < _CONFIRMATION:
-                raise ValueError("No time left for confirmation")
             self._observed.clear()
             self._sent_at = now
             self.write_attempted = True
@@ -222,10 +407,8 @@ class BdeTransaction:
 
     def _converged(self, now: float) -> bool:
         return (
-            self._final.keys() == self._observed.keys()
+            self._gate.at_frame_boundary
+            and not self._needed_after_stage
+            and self._final.keys() == self._observed.keys()
             and now - min(self._observed.values()) <= 5.5
-            and all(
-                self._observed[name] >= self._observed["stage"]
-                for name in ("boost", "level", "drive")
-            )
         )

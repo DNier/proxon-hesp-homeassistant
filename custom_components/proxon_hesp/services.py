@@ -1,9 +1,11 @@
-"""Entry-scoped passive recording actions; never send to the device."""
+"""Entry-scoped HESP diagnostics. Never send to the device."""
 
 from typing import TYPE_CHECKING, cast
 
 import voluptuous as vol
+from homeassistant.auth.permissions.const import POLICY_CONTROL
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import (
     HomeAssistant,
     ServiceCall,
@@ -11,10 +13,20 @@ from homeassistant.core import (
     SupportsResponse,
     callback,
 )
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import ServiceValidationError, Unauthorized
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.service import async_register_admin_service
 
-from .const import CONF_PROFILE, DOMAIN, PROFILE_T300
+from .const import (
+    BDE_CONTROL_OPTIONS,
+    CONF_P2_REFERENCE_DISPLAY,
+    CONF_PROFILE,
+    DOMAIN,
+    PROFILE,
+    PROFILE_T300,
+)
+from .coordinator import ProxonRuntime
 
 if TYPE_CHECKING:
     from . import ProxonConfigEntry
@@ -43,7 +55,59 @@ def async_register_services(hass: HomeAssistant) -> None:
 
     async_register_t300_services(hass)
 
-    def runtime_for_call(call: ServiceCall):
+    async def require_bde_result(call: ServiceCall) -> ServiceResponse:
+        """Fail the script if HA skipped a disabled or unavailable native action."""
+        entity_id = call.data["control"]
+        if user_id := call.context.user_id:
+            user = await hass.auth.async_get_user(user_id)
+            if user is None or not user.permissions.check_entity(
+                entity_id, POLICY_CONTROL
+            ):
+                raise Unauthorized(context=call.context, entity_id=entity_id)
+        row = er.async_get(hass).async_get(entity_id)
+        state = hass.states.get(entity_id)
+        if (
+            row is not None
+            and row.platform == DOMAIN
+            and row.config_entry_id
+            and not row.disabled
+            and state is not None
+            and state.state not in ("unknown", "unavailable")
+            and (entry := hass.config_entries.async_get_entry(row.config_entry_id))
+            and entry.domain == DOMAIN
+            and entry.state is ConfigEntryState.LOADED
+            and isinstance(
+                runtime := getattr(entry, "runtime_data", None), ProxonRuntime
+            )
+            and runtime._bde_session.entry is entry
+        ):
+            for key, option in BDE_CONTROL_OPTIONS.items():
+                if row.unique_id == f"{entry.unique_id}_{option}":
+                    if result := runtime._bde_session.consume_result(
+                        call.context, key, call.data["expected"]
+                    ):
+                        return result
+                    break
+        raise ServiceValidationError(
+            translation_domain=DOMAIN, translation_key="bde_result_missing"
+        )
+
+    hass.services.async_register(
+        DOMAIN,
+        "require_bde_result",
+        require_bde_result,
+        schema=vol.Schema(
+            {
+                vol.Required("control"): cv.entity_id,
+                vol.Required("expected"): vol.In(
+                    ("on", "off", "2", "3", "comfort", "eco_winter", "20.5", "21.0")
+                ),
+            }
+        ),
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+
+    def entry_for_call(call: ServiceCall) -> ProxonConfigEntry:
         entry = hass.config_entries.async_get_entry(call.data["config_entry_id"])
         if entry is None or entry.domain != DOMAIN:
             raise ServiceValidationError(
@@ -57,10 +121,77 @@ def async_register_services(hass: HomeAssistant) -> None:
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="entry_not_loaded"
             )
-        return cast("ProxonConfigEntry", entry).runtime_data
+        return cast("ProxonConfigEntry", entry)
+
+    async def get_p2_receive_timing(call: ServiceCall) -> ServiceResponse:
+        """Snapshot passive counters without reading or exporting recordings."""
+        if not call.context.user_id:
+            raise Unauthorized(context=call.context)
+        entry = entry_for_call(call)
+        runtime = getattr(entry, "runtime_data", None)
+        if entry.disabled_by is not None or not isinstance(runtime, ProxonRuntime):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="entry_not_loaded"
+            )
+        session = runtime._bde_session
+        if (
+            entry.data.get(CONF_PROFILE) != PROFILE
+            or runtime.profile != PROFILE
+            or entry.options.get(CONF_P2_REFERENCE_DISPLAY) is not True
+            or session.entry is not entry
+            or (runtime.host, runtime.port)
+            != (entry.data.get(CONF_HOST), entry.data.get(CONF_PORT))
+            or (timing := session.receive_timing()) is None
+        ):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="p2_timing_unavailable"
+            )
+        return {
+            "connected": runtime.connected,
+            "interrupted_by_control": session.pending is not None,
+            "interrupted_by_clock": runtime._clock_pending is not None,
+            "timing": timing,
+            "recent": session.recent_timing(),
+        }
+
+    async_register_admin_service(
+        hass,
+        DOMAIN,
+        "get_p2_receive_timing",
+        get_p2_receive_timing,
+        schema=vol.Schema({vol.Required("config_entry_id"): str}),
+        supports_response=SupportsResponse.ONLY,
+    )
+
+    async def reconcile_bde_eco_level(call: ServiceCall) -> None:
+        """Compare a human reading of the stored Eco selection locally."""
+        # HA's admin wrapper also allows anonymous internal service calls.
+        # This action attests to an operator reading the physical menu.
+        if not call.context.user_id:
+            raise Unauthorized(context=call.context)
+        runtime = entry_for_call(call).runtime_data
+        await runtime._bde_session.reconcile_eco(
+            call.data["operation_id"], int(call.data["fixed_level"])
+        )
+
+    async_register_admin_service(
+        hass,
+        DOMAIN,
+        "reconcile_bde_eco_level",
+        reconcile_bde_eco_level,
+        schema=vol.Schema(
+            {
+                vol.Required("config_entry_id"): cv.string,
+                vol.Required("operation_id"): vol.All(
+                    str, vol.Match(r"[a-f0-9]{32}\Z")
+                ),
+                vol.Required("fixed_level"): vol.In(("2", "3")),
+            }
+        ),
+    )
 
     async def mark_observation(call: ServiceCall) -> ServiceResponse:
-        runtime = runtime_for_call(call)
+        runtime = entry_for_call(call).runtime_data
         try:
             return runtime.capture.mark_observation(
                 call.data["label"], call.data["observation"]
@@ -71,7 +202,7 @@ def async_register_services(hass: HomeAssistant) -> None:
             ) from err
 
     async def start_event_capture(call: ServiceCall) -> ServiceResponse:
-        runtime = runtime_for_call(call)
+        runtime = entry_for_call(call).runtime_data
         if not runtime.connected or not any(
             runtime.get(key) is not None for key in runtime.values
         ):

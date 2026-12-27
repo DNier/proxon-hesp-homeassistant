@@ -46,12 +46,10 @@ def control_error_key(coordinator, error=None) -> str:
         match str(error):
             case "t300_modbus_write_not_enabled":
                 return "t300_write_permission_missing"
-            case "t300_clock_before_value_changed" | "t300_before_value_changed":
+            case "t300_before_value_changed":
                 return "t300_before_value_changed"
             case "clock_minute_boundary":
                 return "t300_clock_minute_boundary"
-            case "invalid_clock_minute_qualification":
-                return "t300_clock_invalid_request"
             case (
                 "t300_setting_preflight_expired"
                 | "t300_setting_request_expired"
@@ -59,10 +57,6 @@ def control_error_key(coordinator, error=None) -> str:
                 | "t300_h0_request_expired"
                 | "t300_d04_preflight_expired"
                 | "t300_d04_request_expired"
-                | "t300_h201_preflight_expired"
-                | "t300_h201_request_expired"
-                | "clock_before_read_expired"
-                | "clock_qualification_expired"
             ):
                 return "t300_preflight_expired"
     return "t300_control_unavailable"
@@ -355,16 +349,11 @@ def async_register_t300_services(hass: HomeAssistant) -> None:
             else:
                 words = call.data["expected_words"]
                 calendar_words(words, timezone=zone)
-            if "target_minute" in call.data:
-                target = [words[0], call.data["target_minute"], *words[2:]]
-                calendar_words(target, timezone=zone)
-            # The existing journal also validates both minutes in Berlin.
+            # The existing journal validates the display time in Berlin.
             # Name that zone when it is the one rejecting the display.
             if zone.key != BERLIN.key:
                 zone = BERLIN
                 calendar_words(words, timezone=zone)
-                if "target_minute" in call.data:
-                    calendar_words(target, timezone=zone)
             return words
         except ValueError, OverflowError:
             raise ServiceValidationError(
@@ -372,30 +361,6 @@ def async_register_t300_services(hass: HomeAssistant) -> None:
                 translation_key="t300_invalid_clock_display",
                 translation_placeholders={"zone": zone.key},
             ) from None
-
-    async def qualify_clock_minute(call: ServiceCall) -> dict:
-        coordinator = runtime(call)
-        try:
-            result = await coordinator.async_qualify_clock_minute(
-                expected_words=expected_clock(call),
-                target_minute=call.data["target_minute"],
-            )
-        except CommandRejected as err:
-            raise ServiceValidationError(
-                translation_domain=DOMAIN,
-                translation_key=control_error_key(coordinator, err),
-            ) from None
-        except CommandUnconfirmed as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key=control_error_key(coordinator, err),
-            ) from None
-        except ValueError:
-            raise ServiceValidationError(
-                translation_domain=DOMAIN,
-                translation_key="t300_invalid_control_value",
-            ) from None
-        return _clock_response(result)
 
     async def reconcile_clock_minute(call: ServiceCall) -> dict:
         coordinator = runtime(call)
@@ -451,23 +416,6 @@ def async_register_t300_services(hass: HomeAssistant) -> None:
                     cv.datetime,
                 ),
             }
-        ),
-        supports_response=SupportsResponse.ONLY,
-    )
-    hass.services.async_register(
-        DOMAIN,
-        "qualify_t300_clock_minute",
-        qualify_clock_minute,
-        schema=vol.All(
-            vol.Schema(
-                {
-                    **CLOCK_SCHEMA,
-                    vol.Required("target_minute"): vol.All(
-                        _integer, vol.Range(min=12, max=52)
-                    ),
-                }
-            ),
-            REQUIRE_DISPLAY,
         ),
         supports_response=SupportsResponse.ONLY,
     )

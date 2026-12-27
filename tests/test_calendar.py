@@ -1,6 +1,5 @@
 """Calendar display references, malformed fields and HA availability."""
 
-import asyncio
 from contextlib import asynccontextmanager
 from datetime import datetime
 from unittest.mock import patch
@@ -12,6 +11,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.proxon_hesp.const import DOMAIN, PROFILE
 from custom_components.proxon_hesp.hesp.checksum import checksum
 from custom_components.proxon_hesp.hesp.decoder import Decoder, decode_calendar
+from custom_components.proxon_hesp.hesp.transport import ReceiptReader
 
 # Minimal recorded responses matched to BDE calendar editing; no capture metadata.
 VALID = bytes.fromhex("2240002e03000008329b262f5880")
@@ -93,8 +93,10 @@ def test_unverified_upper_bits(bit):
     assert decode_calendar(value.to_bytes(4, "little")) is None
 
 
-async def test_enabled_calendar_local_text_freshness_and_disconnect(hass):
-    reader = asyncio.StreamReader()
+async def test_enabled_calendar_local_text_freshness_and_disconnect(hass, freezer):
+    await hass.config.async_set_time_zone("Europe/Berlin")
+    freezer.move_to("2026-09-23T10:53:00+00:00")
+    reader = ReceiptReader()
     reader.feed_data(UNSET)  # Establish transport with no valid interpreted date.
 
     @asynccontextmanager
@@ -109,6 +111,13 @@ async def test_enabled_calendar_local_text_freshness_and_disconnect(hass):
     )
     entry.add_to_hass(hass)
     registry = er.async_get(hass)
+    difference = registry.async_get_or_create(
+        "sensor",
+        DOMAIN,
+        "calendar-unit_device_clock_difference",
+        config_entry=entry,
+        disabled_by=None,
+    ).entity_id
     saved = registry.async_get_or_create(
         "sensor",
         DOMAIN,
@@ -132,6 +141,9 @@ async def test_enabled_calendar_local_text_freshness_and_disconnect(hass):
         await hass.async_block_till_done()
         state = hass.states.get(saved.entity_id)
         assert state.state == "2026-09-23T12:50"
+        assert hass.states.is_state(difference, "-3")
+        observed = hass.states.get(difference).attributes["last_comparison"]
+        assert observed["device_minus_ha_minutes"] == -3
         date_state = hass.states.get(date_entity.entity_id)
         assert date_state.state == "2026-09-23"
         assert date_state.attributes["device_class"] == "date"
@@ -142,6 +154,10 @@ async def test_enabled_calendar_local_text_freshness_and_disconnect(hass):
         reader.feed_data(UNSET)
         await hass.async_block_till_done()
         assert runtime.values["device_datetime"] == previous
+        assert hass.states.is_state(difference, "unavailable")
+        assert runtime.clock.last_comparison == observed
+        assert hass.states.get(saved.entity_id).state == "unavailable"
+        assert hass.states.get(date_entity.entity_id).state == "unavailable"
         # Invalid calendar updates cannot keep the interpreted value fresh.
         reading, timestamp = previous
         runtime.values["device_datetime"] = (reading, timestamp - 31)
@@ -154,6 +170,7 @@ async def test_enabled_calendar_local_text_freshness_and_disconnect(hass):
         assert hass.states.get(saved.entity_id).state == "2026-09-23T12:50"
         reader.feed_eof()
         await hass.async_block_till_done()
+        assert hass.states.is_state(difference, "unavailable")
         assert hass.states.get(saved.entity_id).state == "unavailable"
         assert hass.states.get(date_entity.entity_id).state == "unavailable"
         assert await hass.config_entries.async_unload(entry.entry_id)

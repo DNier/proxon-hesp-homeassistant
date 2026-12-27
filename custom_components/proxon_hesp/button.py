@@ -57,7 +57,7 @@ class CaptureButton(ButtonEntity):
 
 
 class ClockSyncButton(CaptureButton):
-    """Optional manual action; no automatic invocation on setup or reconnect."""
+    """Direct user action or guarded DST automation via the same HA button."""
 
     async def async_added_to_hass(self):
         self.async_on_remove(self.runtime.listen(self.async_write_ha_state))
@@ -66,7 +66,16 @@ class ClockSyncButton(CaptureButton):
     @property
     def available(self):
         return (
-            self.runtime.get("uptime") is not None and self.runtime.writer is not None
+            not self.runtime._bde_session.blocked
+            and self.runtime.clock.control_available
+            and self.runtime._bde_session.pending is None
+            and self.runtime._clock_pending is None
+            and self.runtime.clock.latest is not None
+            and not self.runtime.clock.journal.blocked
+            and self.runtime.get("device_datetime") is not None
+            and self.runtime.capture.reason != "recording"
+            and self.runtime.event_capture.status != "recording"
+            and self.runtime.writer is not None
         )
 
     @property
@@ -74,7 +83,15 @@ class ClockSyncButton(CaptureButton):
         return {
             "status": self.runtime.clock_sync_status,
             "target_local_time": self.runtime.clock_sync_target,
+            "last_clock_check": self.runtime.clock.last_check,
+            "blueprint_ready": self.runtime.clock.blueprint_ready,
+            "automatic_paused": self.runtime.clock.journal.automatic_paused,
         }
 
     async def async_press(self):
-        await self.runtime.sync_clock()
+        # A previously imported blueprint still calls button.press without
+        # checking blueprint_ready. Never trust a lost or inherited user context
+        # as consent to bypass the automatic clock checks.
+        context = self._context
+        direct = context and context.user_id and context.parent_id is None
+        await self.runtime.sync_clock(source="manual" if direct else "scheduled_button")

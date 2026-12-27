@@ -11,6 +11,7 @@ import pytest
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.translation import async_get_translations
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
@@ -566,3 +567,250 @@ async def test_subentry_reconfigure_cancel_and_clear_references(hass, room_entry
     await hass.async_block_till_done()
     assert "thermostat" not in sub.data
     assert sub.data["power_sensors"] == []
+
+
+@pytest.mark.parametrize("change", ["rename", "rename_and_reuse", "replace"])
+@pytest.mark.parametrize(
+    ("field", "domain"),
+    [("actuators", "switch"), ("power_sensors", "sensor"), ("thermostat", "climate")],
+)
+async def test_room_editor_keeps_selected_source_identity(
+    hass, room_entry, field, domain, change
+):
+    """The final step confirms the sources chosen on the earlier pages."""
+    registry = er.async_get(hass)
+    sources = {
+        "actuators": registry.async_get_or_create("switch", "test", "actuator"),
+        "power_sensors": registry.async_get_or_create("sensor", "test", "watts"),
+        "thermostat": registry.async_get_or_create("climate", "test", "controller"),
+    }
+    sub = next(iter(room_entry.subentries.values()))
+    original = sub.data
+    runtime = room_entry.runtime_data
+    runtime.capture.start()
+    flow = await subentry_flow(hass, room_entry, sub)
+    fid = flow["flow_id"]
+    configure = hass.config_entries.subentries.async_configure
+    await configure(
+        fid,
+        {
+            "name": "Edited",
+            "actuators": [sources["actuators"].entity_id],
+            "power_sensors": [sources["power_sensors"].entity_id],
+        },
+    )
+    step = await configure(fid, {"thermostat": sources["thermostat"].entity_id})
+    assert step["step_id"] == "advanced"
+    chosen = sources[field]
+    if change == "replace":
+        registry.async_remove(chosen.entity_id)
+    else:
+        renamed = f"{domain}.renamed"
+        registry.async_update_entity(chosen.entity_id, new_entity_id=renamed)
+    if change != "rename":
+        replacement = registry.async_get_or_create(
+            domain, "test", "other", suggested_object_id=chosen.entity_id.split(".")[1]
+        )
+        assert replacement.entity_id == chosen.entity_id and replacement.id != chosen.id
+    result = await configure(fid, {"threshold": 17})
+    await hass.async_block_till_done()
+    assert room_entry.runtime_data is runtime and runtime.capture.reason == "recording"
+    if change == "replace":
+        assert result["reason"] == "missing_source"
+        assert sub.data is original
+    else:
+        assert result["reason"] == "reconfigure_successful"
+        assert sub.data["entity_refs"][renamed] == chosen.id
+        assert chosen.entity_id not in sub.data["entity_refs"]
+        expected = renamed if field == "thermostat" else [renamed]
+        assert sub.data[field] == expected
+        assert state(hass, "heating").attributes["sources"][field] == expected
+
+
+async def test_deleted_thermostat_replacement_requires_explicit_selection(
+    hass, room_entry
+):
+    registry = er.async_get(hass)
+    old = registry.async_get_or_create(
+        "climate", "test", "zone", suggested_object_id="zone"
+    )
+    room = {**ROOM, "thermostat": old.entity_id, "entity_refs": {old.entity_id: old.id}}
+    await update_rooms(hass, room_entry, [room])
+    hass.states.async_set("switch.heater", "off")
+    registry.async_remove(old.entity_id)
+    new = registry.async_get_or_create(
+        "climate", "test", "new", suggested_object_id="zone"
+    )
+    assert old.entity_id == new.entity_id and new.id != old.id
+    await hass.async_block_till_done()
+    assert state(hass, "heating").attributes["sources"]["thermostat"] is None
+    sub = next(iter(room_entry.subentries.values()))
+    flow = await subentry_flow(hass, room_entry, sub)
+    configure = hass.config_entries.subentries.async_configure
+    fid = flow["flow_id"]
+    refs = await configure(fid, {"name": "Room", "actuators": ["switch.heater"]})
+    field = next(k for k in refs["data_schema"].schema if k == "thermostat")
+    assert not (field.description or {}).get("suggested_value")
+    await configure(fid, {"thermostat": new.entity_id})
+    result = await configure(fid, {})
+    assert result["reason"] == "reconfigure_successful"
+    await hass.async_block_till_done()
+    assert sub.data["entity_refs"] == {new.entity_id: new.id}
+    assert state(hass, "heating").attributes["sources"]["thermostat"] == new.entity_id
+
+
+@pytest.mark.parametrize(
+    "change", ["thermostat", "delete", "title", "restored", "unrelated"]
+)
+async def test_old_room_draft_never_overwrites_a_newer_assignment(
+    hass, room_entry, change
+):
+    registry = er.async_get(hass)
+    original = registry.async_get_or_create("climate", "test", "original")
+    current = registry.async_get_or_create("climate", "test", "new")
+    await update_rooms(
+        hass,
+        room_entry,
+        [
+            {
+                **ROOM,
+                "thermostat": original.entity_id,
+                "entity_refs": {original.entity_id: original.id},
+            }
+        ],
+    )
+    hass.states.async_set("switch.heater", "off")
+    sub = next(iter(room_entry.subentries.values()))
+    fid = (await subentry_flow(hass, room_entry, sub))["flow_id"]
+    configure = hass.config_entries.subentries.async_configure
+    await configure(fid, {"name": "Room", "actuators": ["switch.heater"]})
+    await configure(fid, {"thermostat": original.entity_id})
+    if change == "delete":
+        hass.config_entries.async_remove_subentry(room_entry, sub.subentry_id)
+    elif change == "title":
+        hass.config_entries.async_update_subentry(room_entry, sub, title="New title")
+    elif change in ("thermostat", "restored"):
+        previous = dict(sub.data)
+        hass.config_entries.async_update_subentry(
+            room_entry,
+            sub,
+            data={
+                **sub.data,
+                "thermostat": current.entity_id,
+                "entity_refs": {current.entity_id: current.id},
+            },
+        )
+        if change == "restored":
+            hass.config_entries.async_update_subentry(room_entry, sub, data=previous)
+    else:
+        await update_rooms(
+            hass,
+            room_entry,
+            [
+                dict(sub.data),
+                {
+                    **ROOM,
+                    "id": "second",
+                    "name": "Second",
+                    "actuators": ["switch.other"],
+                    "power_sensors": [],
+                },
+            ],
+        )
+    await hass.async_block_till_done()
+    result = await configure(fid, {"threshold": 37})
+    await hass.async_block_till_done()
+    if change == "unrelated":
+        assert result["reason"] == "reconfigure_successful"
+        assert sub.data["threshold"] == 37
+        assert len(room_entry.subentries) == 2
+        return
+    assert result["reason"] == "room_changed"
+    if change == "delete":
+        assert not room_entry.subentries
+    else:
+        if change == "title":
+            assert sub.title == "New title"
+        expected = current if change == "thermostat" else original
+        assert sub.data["threshold"] == 10
+        assert sub.data["entity_refs"] == {expected.entity_id: expected.id}
+        assert (
+            state(hass, "heating").attributes["sources"]["thermostat"]
+            == expected.entity_id
+        )
+
+
+async def test_stale_room_abort_translations(hass, room_entry):
+    key = f"component.{DOMAIN}.config_subentries.room.abort.room_changed"
+    en = await async_get_translations(hass, "en", "config_subentries", [DOMAIN])
+    de = await async_get_translations(hass, "de", "config_subentries", [DOMAIN])
+    assert en[key] and de[key] and en[key] != de[key]
+
+
+async def test_device_disable_does_not_update_removed_room_entities(
+    hass, room_entry, caplog
+):
+    """HA removes all four entities as a batch, with callbacks still queued."""
+    registry = er.async_get(hass)
+    entity_ids = [
+        state(hass, key).entity_id
+        for key in ("power", "reachable", "actuator_on", "heating")
+    ]
+    device_id = registry.async_get(entity_ids[0]).device_id
+    caplog.clear()
+    dr.async_get(hass).async_update_device(
+        device_id, disabled_by=dr.DeviceEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+    for entity_id in entity_ids:
+        assert (
+            registry.async_get(entity_id).disabled_by == er.RegistryEntryDisabler.DEVICE
+        )
+        assert hass.states.get(entity_id) is None
+    assert "incorrectly being triggered for updates" not in caplog.text
+    await update_rooms(hass, room_entry, [{**ROOM, "threshold": 25}])
+    hass.states.async_set("sensor.power", "35", {"unit_of_measurement": "W"})
+    await hass.async_block_till_done()
+    assert all(hass.states.get(entity_id) is None for entity_id in entity_ids)
+    assert "incorrectly being triggered for updates" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "removed", [True, False], ids=["room_removed", "entity_disabled"]
+)
+async def test_late_callbacks_do_not_restart_source_tracking(hass, room_entry, removed):
+    from homeassistant.components import sensor
+
+    registry = er.async_get(hass)
+    source = registry.async_get_or_create("sensor", "test", "room_power")
+    room = {
+        **ROOM,
+        "power_sensors": [source.entity_id],
+        "entity_refs": {source.entity_id: source.id},
+    }
+    await update_rooms(hass, room_entry, [room])
+    entity_id = state(hass, "power").entity_id
+    entity = hass.data[sensor.DATA_COMPONENT].get_entity(entity_id)
+    if removed:
+        await update_rooms(hass, room_entry, [])
+    else:
+        registry.async_update_entity(
+            entity_id, disabled_by=er.RegistryEntryDisabler.USER
+        )
+        await hass.async_block_till_done()
+    registry.async_update_entity(source.entity_id, new_entity_id="sensor.new_power")
+    # Simulate a state/timer callback and a registry change queued before removal.
+    with (
+        patch.object(entity, "async_write_ha_state") as write,
+        patch.object(entity, "bind_sources") as bind,
+    ):
+        entity.refresh(None)
+        entity.registry_changed(None)
+        await hass.async_block_till_done()
+        write.assert_not_called()
+        bind.assert_not_called()
+    assert hass.states.get(entity_id) is None
+    if not removed:
+        hass.states.async_set("sensor.new_power", "35", {"unit_of_measurement": "W"})
+        await hass.async_block_till_done()
+        assert state(hass, "heating").state == "on"

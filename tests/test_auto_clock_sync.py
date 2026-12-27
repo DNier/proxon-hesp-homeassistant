@@ -18,11 +18,13 @@ from custom_components.proxon_hesp.const import (
     CONF_AUTO_CLOCK_SYNC,
     CONF_CAPTURE_DURATION,
     CONF_EVENT_CAPTURE,
+    CONF_P2_REFERENCE_DISPLAY,
     DOMAIN,
     PROFILE,
 )
 from custom_components.proxon_hesp.hesp.calendar import calendar_frame, calendar_payload
 from custom_components.proxon_hesp.hesp.checksum import checksum
+from custom_components.proxon_hesp.hesp.transport import ReceiptReader
 
 BERLIN_SPRING = datetime.fromisoformat("2027-03-28T02:15:00+00:00")
 BERLIN_FALL = datetime.fromisoformat("2027-10-31T03:15:00+00:00")
@@ -35,11 +37,23 @@ def calendar_response(payload):
 
 @asynccontextmanager
 async def configured_switch(
-    hass, freezer, *, start, calendar, zone="Europe/Berlin", enabled=None
+    hass,
+    freezer,
+    *,
+    start,
+    calendar,
+    zone="Europe/Berlin",
+    enabled=None,
+    pair=True,
+    clock_entities=False,
 ):
-    freezer.move_to(start)
+    freezer.move_to(start - timedelta(seconds=5) if pair else start)
     await hass.config.async_set_time_zone(zone)
-    opts = {CONF_CAPTURE_DURATION: 120, CONF_EVENT_CAPTURE: True}
+    opts = {
+        CONF_CAPTURE_DURATION: 120,
+        CONF_EVENT_CAPTURE: True,
+        CONF_P2_REFERENCE_DISPLAY: True,
+    }
     if enabled is not None:
         opts[CONF_AUTO_CLOCK_SYNC] = enabled
     entry = MockConfigEntry(
@@ -50,10 +64,20 @@ async def configured_switch(
         data={"host": "gateway.test", "port": 4196, "profile": PROFILE},
     )
     entry.add_to_hass(hass)
+    if clock_entities:
+        registry = er.async_get(hass)
+        for platform, key in (("sensor", "device_datetime"), ("button", "clock_sync")):
+            registry.async_get_or_create(
+                platform,
+                DOMAIN,
+                f"{entry.unique_id}_{key}",
+                config_entry=entry,
+                disabled_by=None,
+            )
     streams = []
 
     async def connect(*_args):
-        reader = asyncio.StreamReader()
+        reader = ReceiptReader()
         reader.feed_data(calendar_response(calendar_payload(calendar)))
         writer = MagicMock()
         writer.is_closing.return_value = False
@@ -62,9 +86,15 @@ async def configured_switch(
         streams.append((reader, writer))
         return reader, writer
 
-    with patch("asyncio.open_connection", side_effect=connect):
+    with patch(
+        "custom_components.proxon_hesp.hesp.transport.open_stream", side_effect=connect
+    ):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
+        if pair:
+            freezer.move_to(start)
+            streams[0][0].feed_data(calendar_response(calendar_payload(calendar)))
+            await hass.async_block_till_done()
         registry = er.async_get(hass)
         entity_id = registry.async_get_entity_id(
             "switch", DOMAIN, f"{entry.unique_id}_auto_clock_sync"
@@ -83,6 +113,11 @@ async def fire_time(hass, freezer, instant):
     await hass.async_block_till_done()
     for _ in range(8):
         await asyncio.sleep(0)
+    # HA's scheduler runs the callback in the background. Include its durable
+    # journal operations in the test result before unloading the entry.
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        if entry.data.get("profile") == PROFILE:
+            await entry.runtime_data.clock._idle.wait()
 
 
 async def turn(hass, entity_id, action):
@@ -240,6 +275,7 @@ async def test_restoring_opt_in_at_scheduled_instant_does_not_send(hass, freezer
         hass,
         freezer,
         start=due,
+        pair=False,
         calendar=local - timedelta(hours=1),
         enabled=True,
     ) as (entry, entity_id, streams):
@@ -281,6 +317,24 @@ async def test_switch_on_aligns_clock_once_at_check_time_or_on_ordinary_day(
         await turn(hass, entity_id, "turn_off")
         assert hass.states.is_state(entity_id, "off")
         writer.write.assert_called_once_with(calendar_frame(local))
+
+
+@pytest.mark.parametrize("scheduled", [False, True])
+async def test_single_calendar_never_authorizes_automatic_change(
+    hass, freezer, scheduled
+):
+    start = BERLIN_SPRING - timedelta(seconds=1)
+    calendar = start.astimezone(ZoneInfo("Europe/Berlin")) - timedelta(hours=1)
+    async with configured_switch(
+        hass, freezer, start=start, calendar=calendar, pair=False, enabled=scheduled
+    ) as (entry, entity_id, streams):
+        if scheduled:
+            await fire_time(hass, freezer, BERLIN_SPRING)
+        else:
+            await turn(hass, entity_id, "turn_on")
+        assert entry.runtime_data.clock.last_check["result"] == "waiting_for_calendar"
+        streams[0][1].write.assert_not_called()
+        assert entry.runtime_data.clock.journal.record is None
 
 
 @pytest.mark.parametrize("stale_or_invalid", ["stale", "00000000", "ffffffff"])

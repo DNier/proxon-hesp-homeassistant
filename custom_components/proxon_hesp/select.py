@@ -30,15 +30,23 @@ class BdeMode(BdeControl, SelectEntity):
 
 
 class BdeEcoLevel(BdeControl, SelectEntity):
-    """The requested Eco Winter stage, never the controller override."""
+    """Operate on demand, with an independent indication of the saved choice."""
 
     _attr_options = ["2", "3"]
     _attr_icon = "mdi:fan"
 
     @property
     def current_option(self):
+        # HA derives relative commands from this value. An unknown option
+        # would wrap at the end of the range even when cycling is disabled.
         value = self._current_value()
         return str(value) if value is not None else None
+
+    @property
+    def extra_state_attributes(self):
+        if self.available:
+            return {"stored_level": self._runtime.eco_selection()}
+        return None
 
     async def async_select_option(self, option: str) -> None:
         if type(option) is not str or option not in self.options:

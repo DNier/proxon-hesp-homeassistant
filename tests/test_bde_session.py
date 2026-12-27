@@ -23,11 +23,16 @@ def wire(data):
     return body + checksum(body).to_bytes(2, "little")
 
 
-@pytest.fixture
-def panel(monkeypatch):
-    runtime = ProxonRuntime(None, "panel.test", 4196, p2_reference_display=True)
+@pytest.fixture(name="panel")
+async def panel_fixture(monkeypatch, hass, tmp_path):
+    monkeypatch.setattr(hass.config, "config_dir", str(tmp_path))
+    runtime = ProxonRuntime(hass, "panel.test", 4196, p2_reference_display=True)
     entry = SimpleNamespace(
         state=ConfigEntryState.LOADED,
+        entry_id="test_panel",
+        unique_id="panel",
+        title="Panel",
+        disabled_by=None,
         runtime_data=runtime,
         data={
             "host": runtime.host,
@@ -39,7 +44,8 @@ def panel(monkeypatch):
             const.BDE_CONTROL_OPTIONS["target"]: True,
         },
     )
-    runtime._bde_session.entry = entry
+    monkeypatch.setattr(hass.config_entries, "async_get_entry", lambda ident: entry)
+    await runtime._bde_session.open(entry)
     runtime.configure_bde_controls(frozenset({"target"}))
     runtime.connected = True
     writer = Mock()
@@ -83,11 +89,14 @@ def panel(monkeypatch):
         bde_session, "time", SimpleNamespace(monotonic=lambda: clock.now)
     )
 
-    def feed(at, data):
+    def feed(at, data, elapsed=0.001):
         clock.now = at
-        runtime._capture_data(data)
+        runtime._capture_data(data, at)
+        if elapsed is not None:
+            runtime._bde_session.processed(elapsed)
 
-    def simulate(end=8, *, before=None, after=None, missing=False):
+    def simulate(end=8, *, before=None, after=None, missing=False, processing=None):
+        processing = processing or {}
         for i in range(end * 98 + 2):
             turn, index = divmod(i, 98)
             at = 100 + (i // 2 * 100 + i % 2 * 80) / 1000
@@ -97,7 +106,7 @@ def panel(monkeypatch):
                 after()
             if turn == 5:
                 cycle[53] = wire("11800027020000080000a441")
-            feed(at, cycle[index])
+            feed(at, cycle[index], processing.get((turn, index), 0.001))
             if (
                 index == 0
                 and turn in (4, 5, 6)
@@ -112,19 +121,45 @@ def panel(monkeypatch):
                 if not (missing and turn == 6):
                     feed(at + 0.021, wire(direct[turn]))
 
-    return runtime, writer, entry, simulate
+    try:
+        yield runtime, writer, entry, simulate
+    finally:
+        await runtime._bde_session.close()
 
 
 async def begin(rt):
     task = asyncio.create_task(rt.async_bde_control("target", 20.5))
-    await asyncio.sleep(0)
+    async with asyncio.timeout(5):
+        while rt._bde_session._action is None:
+            if task.done():
+                await task
+                pytest.fail("No active panel transaction")
+            await asyncio.sleep(0)
     return task
+
+
+@pytest.mark.parametrize("turn", [4, 5, 6], ids=["read", "set", "readback"])
+@pytest.mark.parametrize("duration", [None, -1.0, float("nan"), 0.014, 0.020, 0.5])
+async def test_slow_or_missing_processing_sample_cannot_authorize_output(
+    panel, turn, duration
+):
+    rt, writer, _, simulate = panel
+    session = rt._bde_session
+    task = await begin(rt)
+    # Delay only the request preceding the trigger. Its simulated response
+    # still arrives exactly 20 ms later, with an empty socket and buffer.
+    simulate(processing={(turn - 1, 97): duration})
+    with pytest.raises(HomeAssistantError):
+        await task
+    assert writer.write.call_count == turn - 4
+    assert session.status == ("unconfirmed" if turn == 6 else "aborted")
+    assert session.blocked is (turn == 6)
 
 
 async def test_real_runtime_confirms_only_after_readback(panel):
     rt, writer, _, simulate = panel
     task = await begin(rt)
-    simulate()
+    simulate(processing={(4, 96): 0.020, (4, 97): 0.013999})
     await task
     sent = [args.args[0].hex() for args in writer.write.call_args_list]
     assert sent == [
@@ -267,3 +302,69 @@ async def test_no_delayed_or_out_of_context_settings(panel, reason):
     else:
         assert writer.write.call_count == 1 and writer.write.call_args.args[0][0] == 16
         assert rt._bde_session.status == "aborted"
+
+
+@pytest.mark.parametrize("reason", ["cancel", "io", "disconnect", "no-readback"])
+async def test_uncertain_set_blocks_panel_and_clock_even_after_reopen(panel, reason):
+    rt, writer, entry, simulate = panel
+    task = await begin(rt)
+    if reason == "io":
+        writer.write.side_effect = [None, ConnectionError()]
+    callbacks = {"cancel": task.cancel, "disconnect": lambda: rt._set_writer(None)}
+    simulate(after=callbacks.get(reason), missing=reason == "no-readback")
+    with pytest.raises(
+        asyncio.CancelledError if reason == "cancel" else HomeAssistantError
+    ):
+        await task
+    writer.write.reset_mock()
+    rt._set_writer(writer)
+    session = rt._bde_session
+    assert session.blocked and session.status == "unconfirmed"
+    op = session.diagnostics()["operation_id"]
+    assert op
+    await session.close()
+    session = rt._bde_session = bde_session.BdeSession(rt, True)
+    await session.open(entry)
+    rt.configure_bde_controls(frozenset({"target"}))
+    assert session.diagnostics()["operation_id"] == op
+    assert session.diagnostics()["missing_confirmation"] == (
+        "acknowledgement" if reason == "io" else "readback"
+    )
+    assert session.blocked and session.status == "unconfirmed"
+    for operation in (rt.sync_clock(), rt.async_bde_control("target", 20.5)):
+        with pytest.raises(HomeAssistantError) as error:
+            await operation
+        assert error.value.translation_key == "bde_control_blocked"
+    writer.write.assert_not_called()
+
+
+async def test_configuration_identity_change_during_pre_read_aborts(panel):
+    rt, writer, entry, simulate = panel
+    task = await begin(rt)
+    simulate(before=lambda: setattr(entry, "unique_id", "replacement"))
+    with pytest.raises(HomeAssistantError) as error:
+        await task
+    assert error.value.translation_key == "bde_control_aborted"
+    assert rt._bde_session.journal.record.status == "aborted"
+    assert writer.write.call_count == 1 and writer.write.call_args.args[0][0] == 16
+
+
+async def test_noop_preserves_history_and_never_reserves(panel):
+    rt, writer, _, _ = panel
+    await rt.async_bde_control("target", 21.0)
+    assert rt._bde_session.diagnostics()["already_current"] == "target"
+    assert rt._bde_session.journal.record is None
+    writer.write.assert_not_called()
+
+
+async def test_capture_is_continuous_across_a_control_operation(panel):
+    rt, _, _, simulate = panel
+    rt.capture.start()
+    try:
+        task = await begin(rt)
+        simulate()
+        await task
+        assert rt.capture.reason == "recording"
+        assert len(rt.capture.chunks) == 8 * 98 + 2 + 3
+    finally:
+        rt.capture.stop()

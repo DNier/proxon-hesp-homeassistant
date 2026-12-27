@@ -6,11 +6,11 @@ import pytest
 
 from custom_components.proxon_hesp import t300_clock_qualification as clock
 from custom_components.proxon_hesp import t300_commands as commands
-from tests.test_t300_clock_qualification import TARGET, WORDS, run, setup
+from tests.test_t300_clock_qualification import TARGET, WORDS, seed_clock, setup
 from tests.test_t300_commands import Port, controller
 
 
-@pytest.mark.parametrize("phase", ["preflight", "readback", "reconcile"])
+@pytest.mark.parametrize("phase", ["read", "reconcile"])
 @pytest.mark.parametrize("elapsed", [29.999, 30, 30.001])
 async def test_last_reply_must_meet_deadline(tmp_path, monkeypatch, phase, elapsed):
     # A transport callback can finish without yielding to asyncio's timer.
@@ -24,7 +24,7 @@ async def test_last_reply_must_meet_deadline(tmp_path, monkeypatch, phase, elaps
     monkeypatch.setattr(commands, "time", fake)
     command, guard, path = await setup(tmp_path)
     port = command.port
-    target = 4 if phase == "readback" else 2
+    target = 2
     late = elapsed >= 30
 
     def advance(function, address):
@@ -33,7 +33,7 @@ async def test_last_reply_must_meet_deadline(tmp_path, monkeypatch, phase, elaps
 
     port.hook = advance
     if phase == "reconcile":
-        token = await guard.arm(clock.minute_intent(WORDS, 32).guard_intent())
+        token = await seed_clock(guard)
         original = path.read_bytes()
         port.words.update(dict(enumerate(TARGET, 200)))
         action = command.reconcile_clock_minute(
@@ -50,24 +50,13 @@ async def test_last_reply_must_meet_deadline(tmp_path, monkeypatch, phase, elaps
             assert result.status == "explicitly_reconciled" and not result.acknowledged
             assert guard.pending is None
         assert port.writes == 0
-    elif phase == "preflight":
-        # At 29.999s the last H201 is also stale. Check the precise cause
-        # directly on the read primitive so a later gate cannot mask a bug.
+    else:
         if late:
             with pytest.raises(TimeoutError):
                 await clock.read_calendar(port, deadline=30)
         else:
             assert (await clock.read_calendar(port, deadline=30)).words == tuple(WORDS)
         assert not port.writes and guard.pending is None
-    else:
-        if late:
-            with pytest.raises(commands.CommandUnconfirmed):
-                await run(command)
-            assert guard.pending and command.inhibited
-        else:
-            result = await run(command)
-            assert result.status == "readback_verified" and not guard.pending
-        assert port.writes == 1
     assert port.calls[-1] == (3, 206)
     assert not command.operation_lock.locked()
 

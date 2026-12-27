@@ -11,12 +11,22 @@ from .const import (
     PROFILE_T300,
     T300_BLOCK_STRATEGIES,
 )
+from .endpoint import endpoint_in_use, endpoint_key, history_blocked, unambiguous
 from .t300_reference import read_strategy
 
 
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: ProxonConfigEntry
 ) -> dict:
+    # Report the reason for inhibition without exposing either network address.
+    endpoint = endpoint_key(entry.data)
+    endpoint_issues = {}
+    if history_blocked(hass, entry):
+        endpoint_issues["endpoint_history_blocked"] = True
+    if endpoint and not unambiguous(endpoint):
+        endpoint_issues["ambiguous_host"] = True
+    if endpoint and endpoint_in_use(hass, endpoint, exclude=entry):
+        endpoint_issues["endpoint_conflict"] = True
     if entry.data.get(CONF_PROFILE) == PROFILE_T300:
         try:
             strategy_info = {"read_strategy": read_strategy(entry.options)}
@@ -38,6 +48,7 @@ async def async_get_config_entry_diagnostics(
             return {
                 "profile": PROFILE_T300,
                 "runtime_available": False,
+                **endpoint_issues,
                 "entry_state": entry.state.value,
                 "read_only": None,
                 **strategy_info,
@@ -48,6 +59,7 @@ async def async_get_config_entry_diagnostics(
         result = {
             "profile": PROFILE_T300,
             "read_only": True,
+            **endpoint_issues,
             **strategy_info,
             "last_update_success": coordinator.last_update_success,
             "values": getattr(coordinator, "reported_values", coordinator.data),
@@ -82,5 +94,6 @@ async def async_get_config_entry_diagnostics(
         return result
     return {
         "profile": entry.data[CONF_PROFILE],
+        **endpoint_issues,
         **entry.runtime_data.diagnostics(),
     }

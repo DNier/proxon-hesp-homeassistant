@@ -12,11 +12,19 @@ Sie ändert weder direkt die Betriebsart noch sendet sie einen Luftstufenbefehl.
 Die korrigierte Uhrzeit kann jedoch dazu führen, dass das bestehende Zeitprogramm
 eine andere Luftstufe auswählt.
 
-Der Zeitabgleich hat eine eigene Freigabe und ist unabhängig von der
-[experimentellen P2-Bedienung](GETTING_STARTED.md#bedienteil-der-p2).
+Der Zeitabgleich setzt die ausdrücklich bestätigte
+[P2-Referenzkonfiguration](GETTING_STARTED.md#bedienteil-der-p2) voraus.
+Die Auswahl ist eine Angabe des Nutzers. Sie ersetzt keine automatische
+Prüfung der Hardware. Keines der vier BDE-Bedienrechte ist dafür nötig.
+Nach einem Wechsel der Gateway-Adresse oder des Ports muss zuerst das
+Referenzgerät erneut bestätigt werden. Beide Automatiken bleiben dabei aus.
+Sie müssen auch nach dem Abwählen und erneuten Auswählen des Profils
+einzeln freigegeben werden.
 Ein laufender Zeitabgleich sperrt eine gleichzeitige Bedienung über die
 vier P2-Entitäten. Während einer solchen Bedienung ist der Zeitabgleich
-ebenfalls gesperrt.
+ebenfalls gesperrt. Dasselbe gilt während laufender manueller oder
+ereignisgesteuerter Aufnahmen und bei ungeklärten Bedienaufträgen.
+Für die T300 gilt ein eigener [lesender Vergleich](T300.md#t300-uhr-mit-home-assistant-vergleichen).
 
 ## Datum und Uhrzeit anzeigen
 
@@ -32,6 +40,13 @@ kann sie deaktivieren. Neue Datumssensoren sind zunächst deaktiviert.
 Fehlende, veraltete Daten und Verbindungsabbrüche ergeben „Nicht verfügbar“.
 Die Anzeige bestätigt die Gerätewerte, nicht die Richtigkeit der eingestellten Uhr.
 
+Der optionale Sensor **Abweichung der Geräteuhr** vergleicht die angezeigte
+Kalenderminute beim Empfang mit der HA-Ortszeit. Bei +3 Minuten geht die
+P2 vor, bei −3 Minuten nach. Bei einer doppelt vorkommenden oder übersprungenen
+Ortsminute bleibt das Ergebnis offen. Den letzten eindeutigen Vergleich
+mit UTC-Zeitstempel findest du in der Diagnose unter `clock.last_comparison`.
+Bei einer ungültigen Kalendermeldung wird ein früherer Wert sofort ungültig.
+
 ## Verwendung
 
 1. Datum, Uhrzeit und Zeitzone von Home Assistant prüfen.
@@ -39,22 +54,95 @@ Die Anzeige bestätigt die Gerätewerte, nicht die Richtigkeit der eingestellten
    aktivieren. Die Schaltfläche ist zunächst deaktiviert und benötigt frische Kalenderdaten.
 3. Einmal drücken und Datum/Uhrzeit am BDE kontrollieren.
 
-Die Aktion sendet genau ein Kalendertelegramm über die bestehende Verbindung
+Bei übereinstimmender Minute bleibt die Uhr unverändert. Für eine Korrektur
+sendet die Aktion ein Kalendertelegramm über die bestehende Verbindung
 und wartet bis zu 20 Sekunden auf eine passende Kalenderantwort der Steuerung.
 Ein ACK allein reicht nicht. Das Attribut `status` wird bei passender Antwort
 `confirmed`; ohne erforderliche Korrektur lautet es `already_current`.
-Wegen eines möglichen Minutenwechsels wird auch die folgende Kalenderminute
-als Bestätigung akzeptiert. Das belegt keine dauerhafte Speicherung.
+Die Folgeminute zählt erst nach dem entsprechenden Minutenwechsel in HA.
+Der bereits vor dem Auftrag empfangene Wert zählt nie als Bestätigung.
+Springt die HA-Uhr zwischen Übergabe und Rückmeldung oder sind bereits
+20 Sekunden vergangen, bleibt der Auftrag auch bei passendem Wert unbestätigt.
+Eine erfolgreiche Rücklesung belegt keine dauerhafte Speicherung.
 Eine nur kurz passende Antwort genügt nicht, wenn danach auf derselben
 Verbindung ein abweichender oder ungültiger Kalender empfangen wird, bevor
-die Bestätigungsprüfung abgeschlossen ist.
+die Bestätigungsprüfung abgeschlossen ist. Die [Offline-Gegenproben](../tests/test_p2_clock_confirmation.py)
+decken auch eine geteilte Antwort, einen zu frühen Minutenwechsel und
+eine rückläufige Uhr ab. Ein später passender Wert allein hebt den
+Widerspruch innerhalb dieser Prüfung nicht auf.
 
 Ein fehlgeschlagener oder unterbrochener Versuch wird `unconfirmed`, gegebenenfalls
 mit einem Aktionsfehler. Vor einem erneuten Versuch am BDE prüfen: Eine fehlende
 Antwort beweist nicht, dass der Befehl wirkungslos war. Es gibt keine automatische
 Wiederholung oder Warteschlange. Nach einem Sendeversuch gilt eine Sperrzeit von
-30 Sekunden. Ein Verbindungsabbruch beendet die Bestätigungsprüfung; beim
-Wiederverbinden wird nichts erneut gesendet.
+30 Sekunden. Ein Verbindungsabbruch beendet die Bestätigungsprüfung.
+
+Vor der Übergabe wird der Auftrag im HA-Konfigurationsverzeichnis unter
+`proxon_hesp/clock-<Eintrags-ID>/latest.json` gesichert. Diese Datei mit
+dem Eintrag sichern und gemeinsam wiederherstellen. Bei einem Fehler im
+Journal oder einer geänderten Gerätezuordnung bleiben Schreibaktionen
+gesperrt. Ein unbestätigter Versuch übersteht einen HA-Neustart.
+
+Zwei neue, stimmige Kalenderwerte können die **manuelle Bedienung**
+wieder freigeben. Der alte Versuch behält den Status `unconfirmed`.
+Weicht die Uhr weiterhin ab, bleibt die **Automatik** gesperrt. In der
+Diagnose steht dann `resolved_passively: true` und `automatic_paused: true`.
+Das gilt auch bei einer weiteren Empfangspause oder am nächsten Tag.
+
+Die Automatik wird erst wieder möglich, wenn zwei frische Meldungen jeweils
+mit der angezeigten HA-Minute übereinstimmen oder ein neuer manueller
+Abgleich bestätigt ist. Ein vor dem Senden abgebrochener manueller Auftrag
+erhält die Sperre. Das Klären selbst löst keine Änderung aus. Für eine
+spätere Korrektur braucht es einen neuen Anlass und eine neue Prüfung.
+[Abbruch und Wiederanlauf](../tests/test_clock_journal_recovery.py)
+Unmittelbar vor dem Entsperren prüft die Integration erneut das Alter beider
+Messungen und den Verlauf der HA-Uhr. Bei einer Verzögerung von 30 Sekunden
+seit der ersten Messung oder einem Zeitsprung wartet sie auf zwei neue Werte.
+
+## Voraussetzungen für eine automatische Korrektur
+
+Zwei getrennte Empfangsblöcke müssen gültige Kalenderwerte enthalten.
+Mehrere Meldungen in einem Block zählen als eine Messung. Die angezeigte
+Minute darf gleich bleiben oder innerhalb des gesamten Blocks einmal um
+eine Minute vorlaufen. Bei einem Rücksprung oder einem größeren Sprung
+verwirft die Integration den ganzen Block, selbst wenn der letzte Wert
+wieder zur bisherigen Messung passt.
+[Offline-Gegenproben](../tests/test_p2_clock_continuity.py)
+
+Auch über mehrere Empfangsblöcke muss die Gerätezeit plausibel vorlaufen.
+Zwei Minutenwechsel binnen höchstens 60 Sekunden widersprechen den
+angezeigten Minuten. Dasselbe gilt, wenn fortlaufende Meldungen über
+mindestens 60 Sekunden dieselbe Minute zeigen (`stalled_calendar`).
+Nach einem Stillstand muss die Uhr erst wieder vorlaufen. Für die
+Automatik braucht es dann erneut zwei passende Empfangsblöcke.
+[Prüfung über mehrere Minuten](../tests/test_p2_clock_rollovers.py)
+
+Maßgeblich ist bei der P2 der Zeitpunkt, zu dem Home Assistant den
+Empfangsblock erhalten hat. Eine spätere Verarbeitung verlängert den
+Messabstand nicht. Wurden mehrere Zustellungen zusammengefasst, ein
+Kalendertelegramm auf mehrere Lesevorgänge verteilt oder alte Daten
+verspätet verarbeitet, kann die Anzeige weiter einen Kalenderwert zeigen.
+Für die Prüfung der Uhr zählt der Wert dann nicht (`uncertain_delivery`).
+Ein schon vor der Korrektur begonnener Datensatz kann diese nicht bestätigen.
+Liegen noch ungelesene Daten oder Teile einer Kalenderantwort vor,
+unterbleibt die Entscheidung (`pending_input`). Auch ein bereits gemeldetes
+Verbindungsende oder ein Lesefehler während der Sicherung verhindert
+das Senden.
+[Tests der Zustellung und Bestätigung](../tests/test_p2_clock_delivery.py)
+
+Die Messungen müssen mindestens vier Sekunden auseinanderliegen und beide
+jünger als 30 Sekunden sein. Ortszeit, verstrichene Zeit und Fortschritt der
+Geräteuhr müssen zusammenpassen. Für die Korrektur müssen beide Messungen
+eine Abweichung von mindestens zwei Minuten in derselben Richtung zeigen.
+Eine Minute Unterschied kann allein durch den Ablesezeitpunkt entstehen.
+Zeigen Gerät und HA Ortszeiten mit unterschiedlichem UTC-Versatz, bleibt
+die Differenz der Anzeigen sichtbar. Die automatische Korrektur unterbleibt
+(`offset_transition`). So liegen etwa bei der Umstellung im Frühjahr
+zwischen 01:59 und 03:00 tatsächlich nur 60 Sekunden.
+Ein solcher Vergleich hebt auch nach einem Neustart keine bestehende
+Sperre auf. Dafür müssen zwei neue, stimmige Kalenderwerte vorliegen.
+Zeitsprünge, eine instabile Verbindung oder widersprüchliche Daten verhindern
+die Korrektur. Alle Auslöser teilen sich dieselbe Auftragssperre.
 
 ## Sommer-/Winterzeit automatisch abgleichen
 
@@ -62,8 +150,9 @@ Am PROXON-Hauptgerät steht unter **Konfiguration** der Schalter
 **Sommer-/Winterzeit automatisch abgleichen**. Er ist standardmäßig aus und
 speichert die Einstellung pro Anlage. Beim Einschalten vergleicht die Integration
 einmalig die frisch empfangene Gerätezeit mit der lokalen HA-Zeit auf die Minute
-genau. Bei einer Abweichung korrigiert sie die Uhr sofort. Fehlen gültige, frische
-Kalenderdaten, bleibt der Schalter eingeschaltet und der Erstabgleich entfällt.
+genau. Bei eindeutiger Abweichung kann sie die Uhr sofort korrigieren.
+Fehlen die beiden passenden Werte, bleibt der Schalter eingeschaltet und
+der Erstabgleich entfällt.
 Ein HA-Neustart oder eine Wiederverbindung löst keinen Erstabgleich aus.
 
 Bei eingeschaltetem Schalter prüft die Integration um 04:15 Uhr in der
@@ -76,6 +165,8 @@ in der Diagnose sowie an der optionalen Schaltfläche **Gerätezeit abgleichen**
 Bei einer Unterbrechung zum Prüfzeitpunkt oder einem unbestätigten Abgleich
 wartet die Integration auf die nächste Zeitumstellung. Für eine schon länger
 abweichende Uhr kannst du den zuvor beschriebenen manuellen Abgleich nutzen.
+Der Erstabgleich und die Zeitumstellung teilen sich einen Versuch pro
+Ortsdatum, auch nach einem Neustart.
 
 ### Vorhandenen Blueprint verwenden
 
@@ -85,6 +176,69 @@ steht weiterhin zur Verfügung. Er benötigt die aktivierten Entitäten
 PROXON-Hauptgerät. Importiere die YAML-Datei unter **Einstellungen →
 Automatisierungen & Szenen → Blueprints** und wähle beide Entitäten beim
 Erstellen der Automation aus. Verwende je Anlage einen der beiden Wege.
+Der aktualisierte Blueprint prüft `blueprint_ready` an der Schaltfläche.
+Wenn die eingebaute Zeitumstellung aktiv ist oder das passende Messwertpaar
+fehlt, überspringt er die Aktion. Zuvor importierte Kopien separat aktualisieren.
+
+Auch bei älteren Importen prüft die Integration vor dem Senden selbst, ob
+beide Kalenderwerte, der Zeitversatz und der Termin um 04:15 Uhr passen.
+Diese Aufrufe teilen sich das Tageslimit mit dem eingebauten Abgleich.
+Nach einem unbestätigten Versuch wartet auch die Vorlage auf die Freigabe
+der Automatik. Der bisherige Status bleibt dabei sichtbar. Die aktualisierte
+Vorlage prüft in diesem Fall zusätzlich `automatic_paused` an der Schaltfläche.
+Die Schaltfläche behandelt nur
+einen HA-Aufruf mit Benutzerkennung ohne übergeordneten Kontext als manuell.
+Bei Automationen oder fehlender Zuordnung greifen die strengeren Prüfungen.
+Eigene Automationen, die bisher zu anderen Zeiten `button.press` verwendet
+haben, können so die Geräteuhr nicht mehr stellen. Ein direkt unter einem
+Benutzerkonto aufgerufener Dienst kann denselben Kontext wie eine Bedienung
+in der Oberfläche tragen. [Prüfung mit beiden Vorlagen](../tests/test_clock_button_automation.py)
+
+## Uhr nach Wiederverbindung abgleichen
+
+Der zweite Schalter ist unabhängig von der Zeitumstellung und zunächst aus.
+Seine Entität ist bei der ersten Einrichtung und beim Wechsel von 0.18.1
+standardmäßig deaktiviert. Zum Verwenden die Entität aktivieren und danach
+den Schalter einschalten. Prüfe vor dem Aktivieren insbesondere vorhandene
+Automationen, die alle Schalter einschalten.
+Einschalten, Starten von HA und das Öffnen einer TCP-Verbindung lösen keine
+Korrektur aus. Erst wenn nach dem Einschalten Empfang vorlag und anschließend
+mindestens fünf Minuten lang keine unterstützten Daten ankamen, beginnt mit
+dem ersten neuen Empfang eine Prüfung. Eine Pause allein bei den Kalenderwerten
+reicht dafür nicht. Die Integration kann aus einer Empfangspause keinen
+Stromausfall ableiten.
+
+Für diese Prüfung stehen höchstens 90 Sekunden zur Verfügung. Beide Kalenderwerte
+müssen nach der Pause über dieselbe Verbindung eintreffen. Wird die Verbindung
+erneut unterbrochen, endet die Prüfung. Pro Pause gibt es höchstens einen Versuch.
+
+Ein Abgleich nach einer Empfangspause belegt auch den automatischen
+Versuch für den Erstabgleich, die Zeitumstellung und Aufrufe über den
+Blueprint an diesem Ortsdatum. Das gilt auch bei fehlender Bestätigung
+und nach einem Neustart. So führt ein Versuch um 04:14 Uhr nicht kurz
+darauf zu einem zweiten um 04:15 Uhr. Bei älteren Einträgen ohne
+Tageskennzeichen berücksichtigt HA das gespeicherte lokale Zieldatum
+des Wiederanlaufs. Das bisherige Protokoll bleibt beim Lesen unverändert.
+
+Diese Tagesgrenze gilt vorsorglich auch dann, wenn der Wiederanlauf
+**vor** dem eigentlichen Zeitsprung stattfand. In diesem Fall die
+angezeigte Gerätezeit nach dem Sprung prüfen. Nach Klärung eines
+offenen Versuchs und Ablauf der Sperrzeit ist ein bewusster manueller
+Abgleich weiterhin möglich. Eine erneute, unabhängig beobachtete
+Empfangspause kann eine eigene Prüfung auslösen.
+
+### Stand der Prüfung
+
+Der [Offline-Vergleich](../tools/audit_p2_clock.py) fand in allen 313 teilweise
+überlappenden passiven Exporten mindestens ein zeitlich stimmiges Paar. Bei
+11.241 gültigen Kalendertelegrammen betrug der mittlere Abstand (Median)
+4,9 Sekunden. In 310 längeren Ereignisaufnahmen gab es ebenfalls keine
+fünfminütige Empfangspause. Die Aufnahmen belegen die Abstände im Normalbetrieb.
+Die Schwellen von fünf Minuten und 90 Sekunden sind vorläufige Entscheidungen
+für die Integration. Rückkehr nach einer Pause, Ausfälle, konkurrierende
+Auslöser und der Neustart nach unbestätigtem Auftrag wurden bisher
+[mit simuliertem Empfang](../tests/test_reconnect_clock.py) geprüft.
+Der Vergleich mit der tatsächlichen BDE-Anzeige steht noch aus.
 
 ## Umfang und Grenzen
 
@@ -97,12 +251,12 @@ verfügbar; der optionale kombinierte lokale Zeitwert bleibt ebenfalls erhalten.
 Interne Kalenderdaten und die Identität der Abgleichaktion ändern sich nicht.
 [Ersatzsensoren und Aktivierung beim Update](DATA_POINTS.md#readable-telemetry-and-entity-migration-0150).
 
-Die Funktion wurde an einer LT-ZIM V1.6 / PTC 4× V1.2 / BDE Comfort über den
+Der ursprüngliche manuelle Zeitabgleich wurde an einer LT-ZIM V1.6 / PTC 4× V1.2 / BDE Comfort über den
 ursprünglichen PTC-zur-Steuerung-Abgriff am Display bestätigt. Andere Revisionen
 sind nicht bestätigt. Die Korrektur verhindert keinen erneuten Zeitverlust nach
 einer vollständigen Spannungsunterbrechung.
 
-Empfang, Verbindungstest, Aufnahmen und Wiederverbindung bleiben passiv.
+Bei ausgeschalteten Automatiken bleibt auch der Wiederanlauf passiv.
 Keinen zweiten TCP-Mitschnitt gegen ein Gateway mit nur einem Client öffnen,
 während die Integration verbunden ist. Empfangsmitschnitte enthalten ausschließlich
 RX-Daten; gesendete Bytes und das letzte Ziel des Zeitabgleichs werden separat erfasst.

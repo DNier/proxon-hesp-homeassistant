@@ -12,6 +12,7 @@ DEFAULT_T300_UNIT_ID = 20
 CONF_T300_LEGIONELLA_CONTROL = "t300_legionella_control"
 CONF_T300_CLOCK_MINUTE_QUALIFICATION = "t300_clock_minute_qualification"
 CONF_T300_CONTROL_GUARD_CREATED = "t300_control_guard_created"
+CONF_T300_CONTROL_SETTINGS = "t300_control_settings"
 CONF_T300_READ_STRATEGY = "t300_read_strategy"
 CONF_T300_REFERENCE_STOPPED = "t300_reference_stopped"
 CONF_T300_REFERENCE_RECOVERY = "t300_reference_recovery"
@@ -26,9 +27,13 @@ T300_BLOCK_CONTROLS = {
     T300_READ_ESPHOME_COMBINED: "combined",
     T300_READ_ESPHOME_TARGET: "target_temperature",
     T300_READ_ESPHOME_D04: "legionella_config",
-    T300_READ_ESPHOME_CLOCK: "clock_minute_qualification",
 }
-T300_BLOCK_STRATEGIES = (T300_READ_ESPHOME_REFERENCE, *T300_BLOCK_CONTROLS)
+# Accept the legacy clock profile as a reader, never as a writer.
+T300_BLOCK_STRATEGIES = (
+    T300_READ_ESPHOME_REFERENCE,
+    T300_READ_ESPHOME_CLOCK,
+    *T300_BLOCK_CONTROLS,
+)
 PROBE_TIMEOUT = 20.0
 STALE_SECONDS = 30.0
 FAN_CURVE_TOLERANCE = 0.0001
@@ -37,7 +42,9 @@ CONF_CAPTURE_DURATION = "capture_duration"
 
 CONF_EVENT_CAPTURE = "event_capture_enabled"
 CONF_AUTO_CLOCK_SYNC = "auto_clock_sync"
+CONF_RECONNECT_CLOCK_SYNC = "reconnect_clock_sync"
 CONF_P2_REFERENCE_DISPLAY = "p2_reference_display"
+CONF_P2_BINDING = "p2_reference_binding"
 
 # Full payloads with independently observed MV-Abtau indications.
 DEFROST_VALVE_BIT = 7

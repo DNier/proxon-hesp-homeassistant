@@ -15,7 +15,24 @@ Other loads share this meter. These observations support the relay report
 but leave the high-temperature schedule, completed cycle and behavior on
 other firmware unverified.
 
-The bounded minute experiment does not qualify complete date/time control.
+The old +2 minute experiment has been retired. Clock access is read-only.
+
+## Individual permissions under Extended
+
+The options flow retains effective grants for the seven settings. With an
+edited selection, HA saves the extended reader and the exact list of approved
+settings. An older installation of 0.18.1 sees read-only access. Reinstalling
+the new version restores the saved selection. Clear it before a downgrade if
+these permissions should stay revoked. Keep the current guard and journal.
+
+**Grant all** selects the seven settings below once. It excludes the clock.
+An empty selection uses the existing reader without a writer. Each nonempty
+selection uses the combined transaction format with its own register allowlist.
+The recorder's `combined` marker describes this transaction format. Check
+`controls.allowed_capabilities` in the HA diagnostic for actual control access.
+Reconnection for reads is configured independently. The [offline checks](T300_CONTROL_QUALIFICATION.md)
+cover a suppressed echo, a change of permissions and a downgrade. Verification
+of individual permissions on a physical 0038 controller is still pending.
 
 ## Combined controls since 0.17.2b16
 
@@ -82,9 +99,12 @@ changes check firmware, F17 and H25 first. The port allows only H25 values
 0 and 1 for writes. No permission grants a clock action in this mode.
 Selecting the original read-only strategy keeps all writes disabled.
 
-Admission limits are local to the integration. A D04 request must be less
-than 30 seconds old and the preflight less than two seconds old at the SDK
-handoff, including time spent waiting for the port. An unresolved intent
+Admission limits are local to the integration. For all seven settings
+and earlier single-setting profiles, the request must be less than 30
+seconds old and the preflight less than two seconds old at the SDK
+handoff. Less than 200 ms may elapse from the final target read returning
+to the final check, including the usual 100 ms spacing and any wait for
+the port. This does not make the device read and write atomic. An unresolved intent
 survives a restart. If the owner changes before the device reply or readback,
 the pending change needs explicit reconciliation. The standard and combined
 profiles have separate field checks above. The dedicated D04-only reference
@@ -99,8 +119,8 @@ profile adds a target-temperature number based on the observed
 above used the combined profile. There is no calendar entity. Unknown values stay unavailable.
 Service calls do not optimistically change displayed state.
 
-The standard strategy binds a strict control owner only when D04 or the separate
-minute qualification option is explicitly enabled. With both options off, the
+The standard strategy binds a strict control owner only when D04 is
+explicitly enabled. With D04 off, the
 standard strategy keeps the 17-register read plan and entity identities. Existing marked
 history can still be loaded for an explicit, read-only reconciliation; setup
 never creates or resolves an intent through that path.
@@ -121,8 +141,9 @@ Reconnection never replays a command or resolves an uncertain command outcome.
 
 ## Durable intent and lifecycle
 
-Before invoking a writer, the command controller freshly checks software `0038`,
-F17 and the affected value, then persists a pending intent. This ledger is an
+Before changing a setting, HA checks software `0038` and F17, reserves the
+observed baseline in the journal and reads the affected value again. A
+changed baseline stops the request. This ledger is an
 append-only private file under the integration's own configuration directory,
 not an edit to HA's internal `.storage` files. It binds entry, local device
 identity, normalized endpoint and unit. File and directory synchronization must
@@ -186,18 +207,10 @@ not authorization.
    display confirmation. Any subsequent change back is a new explicit request,
    not an automatic reset. On an uncertain result, stop and retain the pending
    operation; reconnect/read/reconcile only explicitly.
-5. Date/time comes next, after all seven read fields match the device. A possible
-   first experiment is one minute field at a time away from an hour/day/DST
-   boundary. Its exact before value, desired value, direct address and FC06
-   hypothesis must be presented before a device write. The bounded prototype
-   below supplies an execution path that remains disabled by default. One
-   successful minute update would not
-   validate year/month/day ordering, atomicity or automatic summer time.
-6. Only after a direct clock-write procedure is established should the native
-   date/time entity become available. Verify complete calendar readback, weekday,
-   minute resolution, timezone, persistence and DST behavior independently. An
-   optional target-temperature test likewise needs an explicitly sourced and
-   accepted range; read plausibility bounds are not write limits.
+5. Compare all seven clock fields with the device and check natural minute
+   transitions. The old H201 action is unavailable. Before introducing a new
+   correction path, establish the update procedure, partial-update handling,
+   timezone rules, weekday mapping, persistence and DST behavior independently.
 
 After acceptance, release the approved extension normally and install it through
 Marketplace. Preserve existing entities and user metadata. Synthetic transport,
@@ -215,61 +228,24 @@ baseline for a later write. No target is saved with the raw device reply.
 
 ## Bounded H201 minute qualification
 
-`t300_clock_minute_qualification` is a separate, disabled-by-default option.
-Enabling D04 never grants this capability. No DateTime entity, automatic clock
-sync or general raw-register writer is offered.
+This section describes the migration of the former experiment. In 0.18.1
+`qualify_t300_clock_minute` could request a single +2 minute H201 change from
+an initial minute of 10–50. The service and option controls have been removed.
+The writer and journal refuse new H201 operations. The strict port rejects
+calendar writes to H200–206 in every mode.
 
-The response-only `qualify_t300_clock_minute` action requires the selected
-entry, exactly one representation of the current D06 display and a
-`target_minute` exactly two minutes larger. The before-minute must be 10–50.
+Existing `t300_clock_minute_qualification` flags grant no rights, including
+clock synchronization. A saved `esphome_reference_clock` profile retains
+its original seven blocks and stop policy. It has no writer, automatic
+calendar reads or additional manual counter request. In `standard` only a
+separate D04 grant can still activate a writer. Before downgrading, check old
+automations and stored flags because earlier versions may honor them again.
 
-- `expected_datetime` takes the local 24-hour display without an offset,
-  e.g. `"2026-01-02 16:13"`. HA discards seconds and derives the ISO weekday.
-- `expected_words` accepts the seven H200–206 values in order, e.g.
-  `[16, 13, 5, 2, 1, 26, 1]`. The example target minute is `15`.
-
-Both forms require a matching weekday, format 1 and valid, unambiguous
-local minutes for the current display and target. The service checks the
-current HA zone. The executor and journal retain the `Europe/Berlin`
-validation context. Neither zone is detected from the device. Bare dates
-and 24:00 are invalid, including in the read-only preview.
-
-The standard strategy reads the seven fields individually. In the D06
-reference variant each calendar observation uses two complete FC03 responses
-from H200 through H206. No fallback to individual reads is attempted. The
-read-only clock comparison requests a single block and never arms a command.
-The separate read-only reconciliation of a pending minute request requires
-two matching blocks and a firmware check on the current connection.
-
-The in-memory diagnostic `read_diagnostics.last_clock_check` describes the
-most recent preflight, readback or reconciliation pair. It compares each
-complete copy with the frozen expectation for that phase, even when the
-calendar fails decoding or the copies differ. A single copy leaves
+Current diagnostics retain `read_diagnostics.last_clock_check` for an
+explicit reconciliation. A complete copy is compared with the current
+display even when the calendar fails decoding. One copy leaves
 `copies_equal` null. Neither a field match nor two identical responses
-establish receipt of a write acknowledgement. The comparison never supplies
-preflight values or resolves an operation. It adds no requests.
-
-The same strict owner, operation lock and global durable guard cover D04 and
-this action. The executor freshly reads firmware and F17, then all seven words
-twice and requires identical copies matching the selected before-image. After
-the pending intent is durable, lifecycle, policy, capture and freshness gates
-are checked again. The beginning of the last actual **H201** read request must
-be at most two seconds old before arming and at dispatch; a fresher H206 response
-does not replace this check. In the block profile, the full preflight from
-firmware and F17 through both blocks must also remain under two seconds at
-arming and at the final SDK handoff. The standard profile retains its original
-single-word timing. A slow durable save can leave a pending intent without
-sending a frame. HA identifies the read-only reconciliation action for the
-pending capability, including when a later request concerns a different setting.
-
-Exactly one FC06 may target **holding register 201**. There is no retry,
-reconnect, rollback, FC16, calendar-field write, H206 write or GLT-address
-translation. The 30-second transaction deadline includes waiting for the owner
-lock, reads, write and at most three complete double-calendar readbacks. Local
-durability work is drained on cancellation even if that exceeds the deadline;
-no late device write follows it. A matching ACK and full target readback must
-preserve H200 and H202–206 exactly. Natural minute advancement can make this
-deliberately strict experiment unconfirmed; it is not guessed away.
+establish receipt of a write acknowledgement.
 
 Lost ACKs, Busy responses, changed preserved fields, readback failures,
 cancellation and unresolved persistence failures retain global inhibition for
@@ -283,20 +259,19 @@ guard to downgrade. Rollback requires a decoder-compatible build, or explicitly
 disabled controls with the complete history preserved for operator investigation;
 read-only recovery does not resolve an uncertain write.
 
-Only `reconcile_t300_clock_minute`, naming the pending operation and the
-current D06 display in either form above, can clear that clock uncertainty
-after fresh complete double reads. Any valid minute is allowed for this
-read-only comparison. It requires no writer, F17 permission or enabled write
-option and records `acknowledged=false`. Both successful actions return
-`expected_before` from the original intent and `observed_after` from the
-verified readback as local YYYY-MM-DD HH:MM alongside the original words.
-A later observation may differ from the requested minute.
-Setup and polling never reconcile automatically. The generic single-register
-reconciliation action cannot resolve a clock intent.
+Only `reconcile_t300_clock_minute` can resolve an old H201 operation.
+Provide the pending operation ID and exactly one current display value,
+either `expected_datetime` (local 24-hour time, e.g. `"2026-01-02 16:13"`)
+or seven `expected_words` in H200–206 order (e.g. `[16, 13, 5, 2, 1, 26, 1]`).
+Use a valid weekday, format 1 and a minute that is unambiguous in the HA
+zone and `Europe/Berlin`. The display can have advanced since the request.
 
-Any first physical experiment still needs a separately agreed test release,
-exact before-image, target, time window and display confirmation. Success on
-H201 would qualify only that bounded observation. Full native DateTime remains
-open until calendar update order, partial-update handling, minute advancement,
-timezone and persistence are accepted independently. No DST-setting register
-has been established.
+Reconciliation requires a firmware check on the current connection and
+two complete matching observations. Each uses seven individual reads in
+the standard profile or one block in the reference profiles. No writer
+or F17 permission is required. The result retains `acknowledged=false`
+and `write_attempted=false`. It reports `expected_before` from the original
+intent and `observed_after` from the verified readback in local
+YYYY-MM-DD HH:MM. Setup, polling, clock preview and generic register
+reconciliation never resolve clock intents. Full calendar correction and
+DST handling still require independent device acceptance.

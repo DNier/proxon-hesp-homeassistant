@@ -160,10 +160,32 @@ async def async_setup_t300_sensors(
 ) -> None:
     """Expose the T300 sensor allowlist without HESP entities or room children."""
     descriptions = SENSOR_DESCRIPTIONS
+    snapshots = []
     if read_strategy(entry.options) in T300_BLOCK_STRATEGIES:
         descriptions = (*descriptions, *REFERENCE_SENSOR_DESCRIPTIONS)
+        for key, unit in (
+            ("clock_observed_local", None),
+            ("clock_difference_at_check", UnitOfTime.MINUTES),
+        ):
+            snapshots.append(
+                T300ClockSnapshot(
+                    entry,
+                    SensorEntityDescription(
+                        key=key,
+                        translation_key=f"t300_{key}",
+                        icon="mdi:clock-check-outline",
+                        native_unit_of_measurement=unit,
+                        entity_category=EntityCategory.DIAGNOSTIC,
+                        entity_registry_enabled_default=False,
+                    ),
+                )
+            )
     async_add_entities(
-        [*(T300Sensor(entry, item) for item in descriptions), T300HeatingEnd(entry)]
+        [
+            *(T300Sensor(entry, item) for item in descriptions),
+            *snapshots,
+            T300HeatingEnd(entry),
+        ]
     )
 
 
@@ -226,6 +248,24 @@ class T300Sensor(T300Entity, SensorEntity):
     @property
     def native_value(self) -> Any:
         return self._value
+
+
+class T300ClockSnapshot(T300Sensor):
+    """Historical result of an explicit D06 comparison, never a polling clock."""
+
+    @property
+    def _value(self):
+        sample = self.coordinator.last_clock_comparison
+        return sample[self.entity_description.key] if sample else None
+
+    @property
+    def extra_state_attributes(self):
+        sample = self.coordinator.last_clock_comparison or {}
+        return {
+            "checked_at_utc": sample.get("checked_at_utc"),
+            "assumed_timezone": sample.get("assumed_timezone"),
+            "last_check_status": self.coordinator.last_clock_status,
+        }
 
 
 class T300BinarySensor(T300Entity, BinarySensorEntity):

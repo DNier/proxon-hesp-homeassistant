@@ -5,7 +5,11 @@ import hashlib
 import pytest
 
 from custom_components.proxon_hesp.hesp import bde_window
-from custom_components.proxon_hesp.hesp.bde_window import BdeWindow
+from custom_components.proxon_hesp.hesp.bde_timing import BdeTiming
+from custom_components.proxon_hesp.hesp.bde_window import (
+    MIN_ISOLATED_RECEIVES,
+    BdeWindow,
+)
 from custom_components.proxon_hesp.hesp.checksum import checksum
 
 
@@ -323,3 +327,164 @@ def test_pre_read_does_not_relax_subsequent_write_slot(qualified, cycle):
     assert not qualified.ready
     with pytest.raises(ValueError, match="qualified"):
         qualified.expect(ACK[:8])
+
+
+def test_minimum_isolated_run_is_necessary_but_not_sufficient(cycle):
+    sample = BdeTiming()
+    # Meet the independent 16 s requirement but deliberately combine
+    # packets before the first of four consecutive isolated triggers.
+    for i in range(0, 98, 2):
+        sample.feed(cycle[i] + cycle[i + 1], _time(i))
+    for i in range(98, 392):
+        sample.feed(cycle[i % 98], _time(i))
+        assert not sample.candidates
+    assert sample.longest == MIN_ISOLATED_RECEIVES - 1 == 294
+    sample.feed(cycle[0], _time(392))
+    assert sample.longest == 295 and sample.candidates == 1
+    assert not sample.candidates_with_fast_processing
+    assert sample.non_single == 49
+    assert sample.triggers == 4
+    sample = BdeTiming()
+    for i in range(393):
+        sample.feed(cycle[i % 98], 100 + i * 0.05)
+    assert sample.longest == 393 and not sample.candidates
+
+
+@pytest.mark.parametrize("delay", [0.013999, 0.014, 0.019])
+def test_candidate_distinguishes_receiver_delay_from_wire_timing(cycle, delay):
+    sample = BdeTiming()
+    for i in range(393):
+        sample.feed(cycle[i % 98], _time(i))
+        sample.processed(delay if i == 391 else 0.001)
+    stats = sample.diagnostics()
+    assert stats["timing_candidates"] == 1
+    assert stats["candidates_with_fast_processing"] == int(delay < 0.014)
+
+
+@pytest.mark.parametrize("delay", [None, 0.014, 0.013999])
+def test_adjacent_candidates_need_adjacent_local_samples(cycle, delay):
+    sample = BdeTiming()
+    # Five consecutive candidates. With no measurement or slow processing
+    # before the middle one only two consecutive fast ones survive.
+    for i in range(8 * 98 + 1):
+        sample.feed(cycle[i % 98], _time(i))
+        processing = delay if i == 6 * 98 - 1 else 0.001
+        if processing is not None:
+            sample.processed(processing)
+    stats = sample.diagnostics()
+    fast = delay is not None and delay < 0.014
+    assert stats["timing_candidates"] == stats["longest_candidate_run"] == 5
+    assert stats["candidates_with_fast_processing"] == (5 if fast else 4)
+    assert stats["longest_fast_candidate_run"] == (5 if fast else 2)
+
+
+@pytest.mark.parametrize(
+    ("lead_wait", "processing", "trigger_wait", "fast"),
+    [
+        (0.0, 0.001, 0.001499, True),
+        (0.0, 0.001, 0.0015, False),
+        (0.005, 0.009, 0.0, False),
+        (0.005, 0.008999, 0.0, True),
+    ],
+)
+def test_reader_delay_and_processing_share_the_slot_budget(
+    cycle, lead_wait, processing, trigger_wait, fast
+):
+    sample = BdeTiming()
+    for i in range(393):
+        wait = {391: lead_wait, 392: trigger_wait}.get(i, 0.0)
+        sample.feed(cycle[i % 98], _time(i) + wait, delivered_at=_time(i))
+        sample.processed(processing if i == 391 else 0.001)
+    stats = sample.diagnostics()
+    assert stats["delivery_samples"] == 393
+    assert stats["max_dispatch_delay_ms"] == pytest.approx(
+        1000 * max(lead_wait, trigger_wait)
+    )
+    assert stats["timing_candidates"] == 1
+    assert stats["candidates_late_on_dispatch"] == int(trigger_wait >= 0.0015)
+    assert stats["candidates_with_fast_processing"] == int(fast)
+    assert stats["longest_fast_candidate_run"] == int(fast)
+
+
+@pytest.mark.parametrize("difference", ["unknown", "backwards", "dispatch", "delivery"])
+def test_only_consistent_observations_can_qualify_a_slot(cycle, difference):
+    sample = BdeTiming()
+    for i in range(392):
+        sample.feed(cycle[i % 98], _time(i), delivered_at=_time(i))
+        sample.processed(0.001)
+    t = _time(392)
+    if difference == "unknown":
+        sample.feed(TRIGGER, t, ambiguous=True)
+    elif difference == "backwards":
+        sample.feed(TRIGGER, t, delivered_at=t + 0.01)
+    elif difference == "delivery":
+        sample.feed(TRIGGER, t, delivered_at=t - 0.007)
+    else:
+        sample.feed(TRIGGER, t + 0.005, delivered_at=t)
+    stats = sample.diagnostics()
+    assert stats["window_resets"] == 1
+    assert stats["ambiguous_deliveries"] == int(difference in ("unknown", "backwards"))
+    assert stats["timing_candidates"] == stats["candidates_with_fast_processing"] == 0
+
+
+def test_old_timeline_does_not_invent_reader_latency():
+    sample = BdeTiming()
+    sample.feed(TRIGGER, 100)
+    stats = sample.diagnostics()
+    assert stats["delivery_samples"] == stats["ambiguous_deliveries"] == 0
+    assert stats["max_dispatch_delay_ms"] is None
+
+
+@pytest.mark.parametrize("boundary", ["bundle", "interrupt", "gap", "lead", "corrupt"])
+def test_candidate_runs_do_not_span_a_discontinuity(cycle, boundary):
+    sample = BdeTiming()
+    for i in range(6 * 98):
+        sample.feed(cycle[i % 98], _time(i))
+        sample.processed(0.001)
+    assert sample.candidates == 2
+    i = 6 * 98
+    if boundary == "interrupt":
+        sample.interrupt()
+    if boundary == "bundle":
+        sample.feed(cycle[0] + cycle[1], _time(i))
+        i += 2
+    if boundary == "corrupt":
+        sample.feed(cycle[0][:-1] + bytes([cycle[0][-1] ^ 1]), _time(i))
+        i += 1
+    while sample.candidates < 4 and i < 13 * 98:
+        offset = 0.5 if boundary == "gap" else 0.0
+        if boundary == "lead" and i == 6 * 98:
+            offset = 0.008
+        sample.feed(cycle[i % 98], _time(i) + offset)
+        sample.processed(0.001)
+        i += 1
+    stats = sample.diagnostics()
+    assert stats["timing_candidates"] == stats["candidates_with_fast_processing"] == 4
+    assert stats["longest_candidate_run"] == stats["longest_fast_candidate_run"] == 2
+
+
+@pytest.mark.parametrize("event", ["bundle", "interrupt", "split", "gap", "corrupt"])
+def test_discontinuities_do_not_lend_previous_windows(cycle, event):
+    survey = BdeTiming()
+    for i in range(392):
+        survey.feed(cycle[i % 98], _time(i))
+    if event == "bundle":
+        survey.feed(cycle[0] + cycle[1], _time(392))
+    if event == "interrupt":
+        survey.interrupt()
+        survey.feed(cycle[0], _time(392))
+    if event == "split":
+        survey.feed(cycle[0][:5], _time(392))
+        survey.feed(cycle[0][5:], _time(392) + 0.001)
+    if event == "gap":
+        survey.processed(0.401)
+        survey.feed(cycle[0], _time(392) + 0.5)
+        stats = survey.diagnostics()
+        assert stats["gaps_over_350ms"] == 1
+        assert stats["processing_over_350ms"] == 1
+        assert stats["max_processing_before_gap_ms"] == 401
+        assert stats["max_gap_ms"] == 520
+    if event == "corrupt":
+        survey.feed(cycle[0][:-1] + bytes([cycle[0][-1] ^ 1]), _time(392))
+    assert survey.candidates == 0
+    assert survey.diagnostics()["window_resets"] == int(event in ("gap", "corrupt"))

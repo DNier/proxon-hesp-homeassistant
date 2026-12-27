@@ -20,18 +20,17 @@ from pathlib import Path
 from homeassistant.const import CONF_HOST, CONF_PORT
 
 from .const import (
-    CONF_T300_CLOCK_MINUTE_QUALIFICATION,
     CONF_T300_CONTROL_GUARD_CREATED,
     CONF_T300_LEGIONELLA_CONTROL,
-    CONF_T300_READ_STRATEGY,
     CONF_UNIT_ID,
     DEFAULT_T300_UNIT_ID,
     DOMAIN,
     T300_BLOCK_CONTROLS,
+    T300_READ_ESPHOME_REFERENCE,
     T300_READ_ESPHOME_TARGET,
 )
 from .t300_commands import WritePolicy
-from .t300_settings import SETTINGS
+from .t300_permissions import configured_permissions, runtime_strategy
 from .t300_strict_port import StrictPortConfig, T300StrictPort
 from .t300_write_guard import T300WriteGuard, WriteGuardError
 from .t300_write_plan import WriteRange
@@ -106,12 +105,12 @@ def _sync_directories(path):
         path = path.parent
 
 
-def _marker(path, expected, sync=False):
+def _read_marker(path, *, expected, sync):
     """Read only this integration's marker; never repair or move corruption."""
     try:
         fd = os.open(path, _flags(os.O_RDONLY))
     except FileNotFoundError:
-        return False
+        return None
     try:
         before = os.fstat(fd)
         if (
@@ -136,7 +135,7 @@ def _marker(path, expected, sync=False):
             _fail("invalid_t300_control_marker")
         if (
             type(value) is not dict
-            or value != expected
+            or (expected is not None and value != expected)
             or type(value.get("format")) is not int
             or value.get("guard_created") is not True
             or type(value.get("binding")) is not dict
@@ -146,9 +145,31 @@ def _marker(path, expected, sync=False):
         if sync:
             os.fsync(fd)
             _sync_directories(path.parent.resolve())
-        return True
+        return value
     finally:
         os.close(fd)
+
+
+def _marker(path, expected, sync=False):
+    return (
+        expected is not None
+        and _read_marker(path, expected=expected, sync=sync) is not None
+    )
+
+
+def stored_binding(path, entry_id):
+    """Inspect an earlier owner's marker without touching its port or options."""
+    from .t300_write_guard import _binding as validate_binding
+
+    marker = _read_marker(path, expected=None, sync=False)
+    if marker is None or marker != {
+        "format": 1,
+        "entry_id": entry_id,
+        "binding": marker["binding"],
+        "guard_created": True,
+    }:
+        _fail("t300_control_marker_mismatch")
+    return validate_binding(marker["binding"])
 
 
 def _exists(path):
@@ -214,31 +235,34 @@ def _binding(entry, config):
 
 def _opted_in(entry, policy) -> str | None:
     """Validate the selected permissions and return the port's reference mode."""
-    strategy = entry.options.get(CONF_T300_READ_STRATEGY)
+    try:
+        strategy = runtime_strategy(entry.options)
+    except ValueError:
+        _fail("invalid_t300_control_policy")
+    if strategy == T300_READ_ESPHOME_REFERENCE:
+        _fail("t300_control_opt_in_required")
     control = T300_BLOCK_CONTROLS.get(strategy)
     if control == "combined":
         from .t300_connection import MENU_B_0038
 
-        # Selecting the combined profile grants exactly its seven settings.
-        # Neither the old D04 toggle nor any stored clock permission applies.
-        if (
-            policy.allowed_capabilities != SETTINGS.keys()
-            or policy.temperature_range != MENU_B_0038
+        try:
+            selected = configured_permissions(entry.options).settings
+        except ValueError:
+            _fail("invalid_t300_control_policy")
+        # Menu B is the only control whose policy carries temperature limits.
+        if policy.allowed_capabilities != selected or policy.temperature_range != (
+            MENU_B_0038 if "target_temperature" in selected else None
         ):
             _fail("invalid_t300_control_policy")
         return control
 
-    options = {
-        "legionella_config": CONF_T300_LEGIONELLA_CONTROL,
-        "clock_minute_qualification": CONF_T300_CLOCK_MINUTE_QUALIFICATION,
-    }
     for capability in policy.allowed_capabilities:
         if capability == "target_temperature":
             if strategy != T300_READ_ESPHOME_TARGET:
                 _fail("t300_control_opt_in_required")
         elif (
-            capability not in options
-            or entry.options.get(options[capability]) is not True
+            capability != "legionella_config"
+            or entry.options.get(CONF_T300_LEGIONELLA_CONTROL) is not True
         ):
             _fail("t300_control_opt_in_required")
     if control and policy.allowed_capabilities != {control}:
@@ -412,6 +436,9 @@ async def async_prepare_control_owner(hass, entry, policy):
                 entry.data[CONF_PORT],
                 entry.data.get(CONF_UNIT_ID, DEFAULT_T300_UNIT_ID),
                 reference_control=reference_control,
+                allowed_settings=policy.allowed_capabilities
+                if reference_control == "combined"
+                else None,
             )
             binding = _binding(entry, config)
             marker_path = Path(

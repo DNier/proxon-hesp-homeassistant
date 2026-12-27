@@ -10,7 +10,14 @@ from homeassistant.helpers.event import async_track_time_change
 from homeassistant.util import dt as dt_util
 
 from .bde_controls import BdeControl, setup_bde_controls
-from .const import CONF_AUTO_CLOCK_SYNC, CONF_PROFILE, DOMAIN, PROFILE, PROFILE_T300
+from .const import (
+    CONF_AUTO_CLOCK_SYNC,
+    CONF_PROFILE,
+    CONF_RECONNECT_CLOCK_SYNC,
+    DOMAIN,
+    PROFILE,
+    PROFILE_T300,
+)
 
 _LOGGER = logging.getLogger(__name__)
 _CHECK_HOUR = 4
@@ -24,7 +31,9 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
         await async_setup_t300_switches(hass, entry, async_add_entities)
         return
-    async_add_entities([AutomaticClockSyncSwitch(entry)])
+    async_add_entities(
+        [AutomaticClockSyncSwitch(entry), ReconnectClockSyncSwitch(entry)]
+    )
     if entry.data.get(CONF_PROFILE) == PROFILE:
         setup_bde_controls(entry, async_add_entities, {"boost": BdeBoost})
 
@@ -65,6 +74,9 @@ class AutomaticClockSyncSwitch(SwitchEntity):
     async def async_added_to_hass(self):
         self._enabled_after = dt_util.utcnow()
         self.async_on_remove(
+            self._runtime.listen_diagnostics(self.async_write_ha_state)
+        )
+        self.async_on_remove(
             async_track_time_change(
                 self.hass,
                 self._async_check,
@@ -76,6 +88,10 @@ class AutomaticClockSyncSwitch(SwitchEntity):
 
     async def async_will_remove_from_hass(self):
         self._enabled_after = None
+
+    @property
+    def available(self):
+        return self._runtime.clock.control_available
 
     @property
     def is_on(self) -> bool:
@@ -92,7 +108,7 @@ class AutomaticClockSyncSwitch(SwitchEntity):
                 "Initial clock correction skipped: no fresh device calendar"
             )
             return
-        await self._async_align(dt_util.as_local(enabled_at).date())
+        await self._async_align(dt_util.as_local(enabled_at).date(), "initial")
 
     async def async_turn_off(self, **kwargs):
         if self.is_on:
@@ -147,11 +163,64 @@ class AutomaticClockSyncSwitch(SwitchEntity):
         if abs(lag - shift) > _CLOCK_TOLERANCE:
             return
 
-        await self._async_align(local.date())
+        await self._async_align(local.date(), "dst")
 
-    async def _async_align(self, day: date) -> None:
+    async def _async_align(self, day: date, source: str) -> None:
         self._last_attempt = day
         try:
-            await self._runtime.sync_clock()
+            await self._runtime.sync_clock(source=source)
         except HomeAssistantError as err:
             _LOGGER.warning("Automatic device time correction failed: %s", err)
+
+
+class ReconnectClockSyncSwitch(SwitchEntity):
+    """Observe future gaps only. Changing the option never sends a frame."""
+
+    # Existing switch.turn_on actions targeting "all" must not opt in on upgrade.
+    _attr_entity_registry_enabled_default = False
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_translation_key = CONF_RECONNECT_CLOCK_SYNC
+    _attr_icon = "mdi:clock-sync-outline"
+
+    def __init__(self, entry):
+        self._entry = entry
+        self._clock = entry.runtime_data.clock
+        self._attr_unique_id = f"{entry.unique_id}_{CONF_RECONNECT_CLOCK_SYNC}"
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, entry.unique_id)})
+
+    async def async_added_to_hass(self):
+        self.async_on_remove(self._entry.runtime_data.listen_diagnostics(self._refresh))
+        self._clock.arm(self.available and self.is_on)
+
+    @property
+    def available(self):
+        return self._clock.control_available
+
+    def _refresh(self):
+        self._clock.arm(self.available and self.is_on)
+        self.async_write_ha_state()
+
+    async def async_will_remove_from_hass(self):
+        self._clock.arm(False)
+
+    @property
+    def is_on(self) -> bool:
+        return self._entry.options.get(CONF_RECONNECT_CLOCK_SYNC) is True
+
+    def _set(self, enabled):
+        if self.is_on is enabled:
+            return
+        self.hass.config_entries.async_update_entry(
+            self._entry,
+            options={**self._entry.options, CONF_RECONNECT_CLOCK_SYNC: enabled},
+        )
+        self._clock.arm(enabled)
+        self.async_write_ha_state()
+
+    async def async_turn_on(self, **kwargs):
+        self._set(True)
+
+    async def async_turn_off(self, **kwargs):
+        self._set(False)

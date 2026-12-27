@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "PROXON HESP einrichten",
-        "description": "Die HESP-Einrichtung empfängt nur. Die P2-Bedienung ist standardmäßig gesperrt. Ein Wechsel der HESP-Gateway-Adresse oder des Ports löscht die P2-Bedienfreigaben. Das ausdrücklich gewählte T300-Profil liest bekannte Modbus-Register. T300-Gateway vorab auf transparentes RTU über TCP, 19200 Baud, 8E1 einstellen. Keine anderen Clients am gleichen Gateway betreiben. Ein Gerätetypwechsel braucht einen neuen Eintrag.",
+        "description": "Die HESP-Einrichtung empfängt nur. Die P2-Bedienung ist standardmäßig gesperrt. Beim Wechsel der HESP-Gateway-Adresse oder des Ports werden die P2-Referenzauswahl, Bedienrechte und automatischen Zeitabgleiche zurückgesetzt. Das ausdrücklich gewählte T300-Profil liest bekannte Modbus-Register. T300-Gateway vorab auf transparentes RTU über TCP, 19200 Baud, 8E1 einstellen. Keine anderen Clients am gleichen Gateway betreiben. Ein Gerätetypwechsel braucht einen neuen Eintrag.",
         "data": {
           "host": "Host",
           "port": "Port",
@@ -15,9 +15,16 @@
           "profile": "HESP oder separat angeschlossene T300 mit Software 0038 auswählen; keine Netzwerksuche."
         }
       },
+      "p2_capture_backup": {
+        "title": "P2-Aufnahmen sichern",
+        "description": "Beim Wechsel der Adresse oder des Ports gehen die bisherigen Mitschnitte, Ereignisfenster und der laufende Empfangspuffer aus dem Arbeitsspeicher verloren. Lade zuerst die Diagnosedaten des bisherigen Eintrags herunter und prüfe die Datei. Bei einer neuen Aufnahme erscheint diese Frage erneut. Ohne Bestätigung kehrst du zu den bisherigen Einstellungen zurück.",
+        "data": {
+          "saved": "Ich habe die benötigten Aufnahmen gesichert und möchte den Anschluss wechseln."
+        }
+      },
       "reconfigure": {
         "title": "PROXON HESP einrichten",
-        "description": "Die HESP-Einrichtung empfängt nur. Die P2-Bedienung ist standardmäßig gesperrt. Ein Wechsel der HESP-Gateway-Adresse oder des Ports löscht die P2-Bedienfreigaben. Das ausdrücklich gewählte T300-Profil liest bekannte Modbus-Register. T300-Gateway vorab auf transparentes RTU über TCP, 19200 Baud, 8E1 einstellen. Keine anderen Clients am gleichen Gateway betreiben. Ein Gerätetypwechsel braucht einen neuen Eintrag.",
+        "description": "Die HESP-Einrichtung empfängt nur. Die P2-Bedienung ist standardmäßig gesperrt. Beim Wechsel der HESP-Gateway-Adresse oder des Ports werden die P2-Referenzauswahl, Bedienrechte und automatischen Zeitabgleiche zurückgesetzt. Das ausdrücklich gewählte T300-Profil liest bekannte Modbus-Register. T300-Gateway vorab auf transparentes RTU über TCP, 19200 Baud, 8E1 einstellen. Keine anderen Clients am gleichen Gateway betreiben. Ein Gerätetypwechsel braucht einen neuen Eintrag.",
         "data": {
           "host": "Host",
           "port": "Port",
@@ -34,10 +41,17 @@
       "cannot_connect": "Verbindung fehlgeschlagen.",
       "no_supported_data": "Keine unterstützten HESP-Daten oder T300-V3.8-Antworten erhalten.",
       "invalid_input": "Host und Name dürfen nicht leer sein.",
+      "p2_capture_active": "Eine P2-Aufnahme läuft. Stoppe den manuellen Mitschnitt oder warte, bis das Ereignisfenster abgeschlossen ist.",
+      "p2_binding_locked": "Die P2 hat einen laufenden Auftrag oder ein Auftragsprotokoll, das den Anschlusswechsel verhindert. Prüfe den bisherigen Eintrag, den Anschluss und die Hinweise unter Reparaturen. Erhalte die Protokolle.",
       "profile_change_not_supported": "Für einen anderen Gerätetyp einen neuen Integrationseintrag anlegen.",
-      "t300_acquisition_active": "Der T300-Mitschnitt läuft. Nach dessen Abschluss erneut versuchen."
+      "t300_acquisition_active": "Der T300-Mitschnitt läuft. Nach dessen Abschluss erneut versuchen.",
+      "t300_binding_changed": "Der T300-Eintrag hat sich während der Prüfung geändert. Öffne den Dialog erneut.",
+      "t300_binding_locked": "Die vorgeschlagene Verbindung passt nicht zum T300-Auftragsjournal oder das Journal lässt sich nicht prüfen. Verwende die ursprüngliche Adresse, den Port und die Modbus-Geräte-ID. Behalte das Journal und die Markierung.",
+      "t300_revoke_before_move": "Entziehe zuerst die T300-Bedienrechte. Für einen anderen Anschluss müssen die Rechte neu vergeben werden."
     },
     "abort": {
+      "endpoint_history": "Ein offener Auftrag eines früheren Eintrags oder ein unlesbares Protokoll verhindert die eindeutige Zuordnung. Prüfe den ursprünglichen Eintrag und die vollständige Sicherung. Erhalte alle Auftragsprotokolle.",
+      "already_in_progress": "Dieses Gateway wird bereits in einem anderen Dialog eingerichtet.",
       "already_configured": "Bereits eingerichtet.",
       "reconfigure_successful": "Verbindung aktualisiert."
     }
@@ -52,6 +66,93 @@
       },
       "fan_level": {
         "name": "Angeforderte Luftstufe"
+      },
+      "bde_command_status": {
+        "name": "BDE-Auftragsstatus",
+        "state": {
+          "idle": "Kein Auftrag",
+          "preparing": "Voraussetzungen werden geprüft",
+          "confirming": "Bestätigung ausstehend",
+          "confirmed": "Bestätigt",
+          "aborted": "Vor der Änderung abgebrochen",
+          "unconfirmed": "Wirkung ungeklärt",
+          "reconciled": "Aktueller Zustand abgeglichen",
+          "storage_error": "Auftragsspeicher prüfen",
+          "binding_error": "Gerätezuordnung prüfen",
+          "unchanged": "Bereits eingestellt",
+          "refused": "Auftrag abgelehnt"
+        },
+        "state_attributes": {
+          "setting": {
+            "name": "Einstellung",
+            "state": {
+              "boost": "Intensivlüftung",
+              "mode": "Betriebsart",
+              "target": "Zentrale Solltemperatur",
+              "eco_level": "Feste Eco-Luftstufe"
+            }
+          },
+          "conflict": {
+            "name": "Abweichung bei",
+            "state": {
+              "mode": "Betriebsart",
+              "level": "Angeforderte Luftstufe",
+              "stage": "Reglerstatus der Lüftung",
+              "drive": "Lüfteransteuerung",
+              "target": "Zentrale Solltemperatur",
+              "room": "Raumtemperatur",
+              "valves": "Ventilstatus",
+              "boost": "Intensivlüftung",
+              "duration": "Dauer der Intensivlüftung",
+              "eco_level": "Gespeicherte Eco-Stufe",
+              "rpm": "Verdichterdrehzahl"
+            }
+          }
+        }
+      },
+      "bde_eco_selection": {
+        "name": "Gespeicherte Eco-Auswahl",
+        "state": {
+          "2": "Feste Stufe 2",
+          "3": "Feste Stufe 3"
+        }
+      },
+      "fan_level_comparison": {
+        "name": "Luftstufenvergleich",
+        "state": {
+          "matching": "Anforderung und Regler stimmen überein",
+          "different": "Anforderung und Regler weichen ab"
+        },
+        "state_attributes": {
+          "requested_level": {
+            "name": "Angeforderte Stufe"
+          },
+          "controller_level": {
+            "name": "Reglerstufe"
+          }
+        }
+      },
+      "bde_boost_timer": {
+        "name": "Intensivlüftung · Zeitstatus",
+        "state": {
+          "off": "Aus",
+          "active_unknown": "Aktiv · Restzeit unbekannt",
+          "active_estimated": "Aktiv · Restzeit geschätzt"
+        },
+        "state_attributes": {
+          "remaining_minutes": {
+            "name": "Geschätzte Restzeit in Minuten"
+          },
+          "preset_readback_minutes": {
+            "name": "Zuletzt zurückgelesene Vorwahl in Minuten"
+          },
+          "duration_at_start_minutes": {
+            "name": "Vorwahl beim Start in Minuten"
+          }
+        }
+      },
+      "bde_boost_remaining": {
+        "name": "Intensivlüftung · Restzeit (Schätzung)"
       },
       "bde_operating_display": {
         "name": "BDE-Betriebsanzeige",
@@ -291,6 +392,9 @@
           "ready": "Aufnahme bereit"
         }
       },
+      "device_clock_difference": {
+        "name": "Abweichung der Geräteuhr"
+      },
       "device_datetime": {
         "name": "Gerätedatum und -uhrzeit (lokal)"
       },
@@ -351,6 +455,12 @@
       "t300_fan_percent": {
         "name": "Gemeldete Lüfterleistung"
       },
+      "t300_clock_observed_local": {
+        "name": "Gerätezeit bei letzter Prüfung"
+      },
+      "t300_clock_difference_at_check": {
+        "name": "Uhrabweichung bei letzter Prüfung"
+      },
       "t300_software": {
         "name": "Softwareversion"
       }
@@ -373,6 +483,9 @@
       }
     },
     "switch": {
+      "reconnect_clock_sync": {
+        "name": "Uhr nach Wiederverbindung abgleichen"
+      },
       "auto_clock_sync": {
         "name": "Sommer-/Winterzeit automatisch abgleichen"
       },
@@ -415,13 +528,13 @@
         "name": "Elektrischer Heizbetrieb erkannt"
       },
       "experimental_0208_bit_8": {
-        "name": "Experimentell: Status 0x0208 Bit 8"
+        "name": "Rohwert 0x0208 · Bit 8"
       },
       "experimental_0208_bit_9": {
-        "name": "Experimentell: Status 0x0208 Bit 9"
+        "name": "Rohwert 0x0208 · Bit 9"
       },
       "experimental_0208_bit_28": {
-        "name": "Experimentell: Status 0x0208 Bit 28"
+        "name": "Rohwert 0x0208 · Bit 28"
       },
       "heat_cool_valve": {
         "name": "MV-Heizen/Kühlen"
@@ -497,7 +610,12 @@
         }
       },
       "bde_control_eco_level": {
-        "name": "BDE-Luftstufe in Eco Winter",
+        "name": "Angeforderte BDE-Stufe in Eco Winter",
+        "state_attributes": {
+          "stored_level": {
+            "name": "Gespeicherte Stufe"
+          }
+        },
         "state": {
           "2": "Stufe 2",
           "3": "Stufe 3"
@@ -519,102 +637,69 @@
         },
         "data_description": {
           "capture_duration": "30–600 Sekunden; Standard: 120.",
-          "event_capture_enabled": "Puffert bis zu 180 Sekunden vor und nach einem Verdichterstart/-stopp oder einem Wechsel des experimentellen Statusbits 28 (0x0208). Behält automatisch die vier neuesten Aufnahmen; ältere werden ersetzt. Nur im Arbeitsspeicher; Neustart verwirft sie.",
-          "p2_reference_display": "Für PROXON P2 mit LT-ZIM V1.6 und BDE Comfort aktivieren. Setzt das Gerätemodell auf PROXON P2 (HESP) und gibt die Auswertung der oberen grünen LED, den belegten Kühlbetrieb in Komfort und eine Luftstufen-Zuordnung in Eco Winter frei.",
+          "event_capture_enabled": "Puffert bis zu 180 Sekunden vor und nach Verdichterstart, Verdichterstopp oder einem Wechsel von Bit 28 (0x0208). Die vier neuesten Aufnahmen bleiben beim Neuladen desselben Anschlusses im Arbeitsspeicher. Vor einem HA-Neustart herunterladen.",
+          "p2_reference_display": "Für PROXON P2 mit LT-ZIM V1.6 und BDE Comfort aktivieren. Setzt das Gerätemodell auf PROXON P2 (HESP) und gibt die Auswertung der oberen grünen LED, den belegten Kühlbetrieb in Komfort und eine Luftstufen-Zuordnung in Eco Winter frei. Die Schaltfläche für den Zeitabgleich wird damit auch für bestehende Automationen wieder nutzbar.",
           "outdoor_temperature_sensor": "Unabhängigen, möglichst schattigen Außenfühler in °C oder °F wählen. Für den Vergleich die Diagnose „Frischluftabweichung“ am Gerät aktivieren. Leeren beendet den Vergleich.",
           "configure_bde_controls": "Öffnet die einzelnen Freigaben für die P2 im nächsten Schritt. Ohne Auswahl bleiben sie unverändert. Das Abwählen der P2-Anzeige löscht alle Bedienfreigaben."
         }
       },
       "t300": {
-        "title": "T300 · Lesen und Bedienung",
-        "description": "Basis liefert die wichtigsten Messwerte. Erweitert ergänzt Heizstab-Soll, Display-Standby, PV-Vorrang, Legionellenfunktion und die Diagnose nach Lesepausen. Beide Leseprofile sperren die Bedienung.",
+        "title": "T300 · Lesen und bedienen",
+        "description": "Basis zeigt die wichtigsten Messwerte. Erweitert ergänzt weitere Messwerte und die Diagnose nach Lesepausen. Dort kannst du sieben Einstellungen einzeln oder gemeinsam zur Bedienung freigeben. Beim Wechsel zur Basis entfallen diese Freigaben.",
         "data": {
-          "t300_read_strategy": "Zugriff auf den Speicher",
+          "t300_read_strategy": "Leseprofil",
           "t300_reference_reset": "Gespeicherte Lesesperre zurücksetzen"
         },
         "data_description": {
           "t300_reference_reset": "Nur nach Klärung der Ursache. Profil beibehalten. Der Eintrag bleibt deaktiviert."
         }
       },
-      "t300_read": {
-        "title": "Erweitert lesen",
-        "description": "Die T300 liefert alle 30 Sekunden sieben Messblöcke. Schreibbefehle bleiben gesperrt.",
+      "t300_restore_readonly": {
+        "title": "T300 · Lesebetrieb wiederherstellen",
+        "description": "Die gespeicherten Bedienrechte und das Profil passen nicht zusammen. Das kann nach einem Profilwechsel in einer älteren Version vorkommen. Bei Bestätigung bleibt das passende Leseprofil Basis oder Erweitert erhalten. Alle Bedienrechte werden entfernt. Eine bestehende Lesesperre und das Auftragsjournal bleiben erhalten. Ist der Eintrag aktiviert und liegt keine Lesesperre vor, lädt Home Assistant ihn danach neu. Anschließend kannst du die Rechte einzeln neu vergeben.",
         "data": {
+          "confirm": "Bedienrechte entfernen und nur Lesen einrichten"
+        }
+      },
+      "t300_read": {
+        "title": "Erweitert · Bedienrechte",
+        "description": "Wähle die Funktionen, die Home Assistant und deine Automationen bedienen dürfen. Ohne Auswahl bleiben alle sieben Einstellungen gesperrt. Prüfe geänderte Rechte im nächsten Schritt. Das Speichern verstellt keinen Gerätewert.",
+        "data": {
+          "t300_control_settings": "Freigegebene Einstellungen",
+          "t300_select_all": "Alle freigeben",
           "t300_reference_recovery": "Bei Verbindungsfehlern erneut verbinden"
         },
         "data_description": {
-          "t300_reference_recovery": "Im laufenden Betrieb wartet Home Assistant zwischen 30 Sekunden und 5 Minuten. Ohne diese Option endet das Lesen nach drei aufeinanderfolgenden Fehlzyklen. Eine gespeicherte Sperre bleibt bestehen."
+          "t300_reference_recovery": "Im laufenden Betrieb wartet Home Assistant zwischen 30 Sekunden und 5 Minuten. Ohne diese Option endet das Lesen nach drei aufeinanderfolgenden Fehlzyklen. Eine gespeicherte Sperre bleibt bestehen.",
+          "t300_select_all": "Wählt beim Fortfahren alle sieben Einstellungen aus. Die Uhr bleibt davon unberührt."
         }
       },
       "t300_controls": {
-        "title": "Bedienung freigeben",
-        "description": "Du erhältst vier Schalter für Betrieb, BOOST, PV-Vorrang und Legionellenfunktion sowie drei Eingabefelder für Warmwasser-Soll, Heizstab-Soll und Display-Standby. Prüfe bestehende Automationen. Die Geräteuhr bleibt gesperrt. Nur Leseversuche werden automatisch wiederholt.",
+        "title": "T300 · Bedienrechte prüfen",
+        "description": "**Bisher → nach dem Speichern**  \n✓ freigegeben · – gesperrt\n\n{operation_enabled} A · Betriebsfreigabe  \n{target_temperature} B · Warmwasser-Solltemperatur  \n{boost_configured} C · BOOST  \n{heat_rod_target} D01 · Heizstab-Solltemperatur  \n{display_standby} D03 · Display-Standby  \n{legionella_config} D04 · Legionellenfunktion  \n{pv_priority_configured} D05 · PV-Vorrang\n\nPrüfe bestehende Automationen. D04 kann den Hochtemperaturbetrieb aktivieren. Verlauf und Auftragsprotokoll bleiben erhalten.",
         "data": {
-          "confirm": "Alle sieben Einstellungen freigeben"
-        },
-        "data_description": {
-          "confirm": "D04 kann die Hochtemperaturfunktion aktivieren. Prüfe die erste Änderung am Gerät."
-        }
-      },
-      "t300_single": {
-        "title": "Einzelfreigaben",
-        "description": "Für gezielte Einzeltests. Die ersten drei Varianten verwenden die erweiterten Messwerte.",
-        "data": {
-          "t300_read_strategy": "Sonderprofil"
-        }
-      },
-      "t300_target": {
-        "title": "Einzelfreigabe bestätigen",
-        "description": "Menü B erlaubt 20 bis 55 °C. Prüfe bestehende Automationen und kontrolliere die erste Änderung am Gerät.",
-        "data": {
-          "confirm": "Warmwasser-Solltemperatur bedienen (Menü B)"
+          "confirm": "Gezeigte Bedienrechte übernehmen"
         }
       },
       "t300_permissions": {
-        "title": "Basis · Einzelne Funktionen",
-        "description": "Ohne Freigaben bleibt die Basis auf Lesen beschränkt.",
+        "title": "Basis · Bisherige Freigaben",
+        "description": "Wähle nur die Rechte aus, die du entziehen möchtest. Ohne Auswahl bleiben deine bisherigen Freigaben erhalten. Neue Freigaben gibt es im erweiterten Leseprofil.",
         "data": {
-          "t300_legionella_control": "Legionellenfunktion bedienen (D04)",
-          "t300_clock_minute_qualification": "Minutenprüfung erlauben (D06, +2 min)"
-        },
-        "data_description": {
-          "t300_legionella_control": "Das Einschalten kann die Hochtemperaturfunktion der T300 aktivieren.",
-          "t300_clock_minute_qualification": "Ein manueller Test stellt die Uhr um zwei Minuten vor. Er setzt einen aktuellen Kalenderabgleich, das 24-Stunden-Format und die Freigabe am Gerät voraus."
-        }
-      },
-      "t300_d04": {
-        "title": "Einzelfreigabe bestätigen",
-        "description": "Das Einschalten kann die Hochtemperaturfunktion der T300 aktivieren.",
-        "data": {
-          "t300_legionella_control": "Legionellenfunktion bedienen (D04)"
-        }
-      },
-      "t300_clock": {
-        "title": "Einzelfreigabe bestätigen",
-        "description": "Ein manueller Test stellt die Uhr um zwei Minuten vor. Er setzt einen aktuellen Kalenderabgleich, das 24-Stunden-Format und die Freigabe am Gerät voraus.",
-        "data": {
-          "t300_clock_minute_qualification": "Minutenprüfung erlauben (D06, +2 min)"
-        }
-      },
-      "t300_revoke": {
-        "title": "Zur Basis ohne Bedienung wechseln",
-        "description": "Für die Basis sind noch Einzelfreigaben gespeichert. Der Wechsel löscht diese Freigaben. Der Verlauf und die Auftragshistorie bleiben erhalten.",
-        "data": {
-          "confirm": "Gespeicherte Freigaben für D04 und D06 entfernen"
+          "remove_legionella": "Bedienung der Legionellenfunktion (D04) entziehen"
         }
       },
       "bde_controls": {
         "title": "P2 · BDE-Bedienung (experimentell)",
-        "description": "Nur für P2 mit LT-ZIM V1.6 und BDE Comfort. Jede Auswahl erlaubt echte Befehle über die jeweilige Entität, auch aus Automationen. Das Speichern sendet nichts. Häkchen entfernen, um die jeweilige Freigabe zu widerrufen. Bedienung nur bei Verdichterstillstand. Außer für die Solltemperatur muss das Soll bei 21,0 °C liegen. Bei gesperrtem Schalter die Intensivlüftung am BDE beenden.",
+        "description": "Nur für P2 mit LT-ZIM V1.6 und BDE Comfort. Freigegebene Luftstufe, Solltemperatur und Intensivlüftung können auch durch Automationen geändert werden. Der Betriebsartwechsel bleibt gesperrt. Das Speichern sendet nichts. Häkchen entfernen, um die jeweilige Freigabe zu widerrufen. Bedienung nur bei Verdichterstillstand. Außer für die Solltemperatur muss das Soll bei 21,0 °C liegen. Bei gesperrtem Schalter die Intensivlüftung am BDE beenden.",
         "data": {
-          "bde_control_mode": "Betriebsart ändern (Komfort ↔ Eco Winter)",
+          "bde_control_mode": "Betriebsart (Wechsel derzeit gesperrt)",
           "bde_control_eco_level": "Feste Luftstufe ändern (Eco Winter, 2 oder 3)",
           "bde_control_target": "Zentrale Solltemperatur ändern (Komfort, 20,5 oder 21,0 °C)",
           "bde_control_boost": "Intensivlüftung schalten (Komfort, 30 Minuten)"
         },
         "data_description": {
-          "bde_control_mode": "Nur bei angeforderter Stufe 3 und ausgeschalteter Intensivlüftung. Vor der Rückkehr aus Eco Winter zuerst wieder Stufe 3 wählen.",
-          "bde_control_eco_level": "Zeigt die angeforderte Stufe in Eco Winter. Der Regler kann zeitweise eine andere Stufe verwenden.",
+          "bde_control_mode": "Die Auswahl behält deine Berechtigung und die Anzeige für Komfort und Eco Winter bei. Bitte wechsle am BDE, bis der Erhalt beider Freigaben geklärt ist.",
+          "bde_control_eco_level": "Das Auswahlfeld zeigt die angeforderte Stufe. Die gespeicherte Stufe erscheint separat nach aktueller Bestätigung vom BDE.",
           "bde_control_boost": "Am BDE müssen bereits 30 Minuten eingestellt sein. Die Dauer bleibt unverändert.",
           "bde_control_target": "Nur bei einer gemessenen Raumtemperatur von 20,5 bis 22 °C."
         }
@@ -625,15 +710,14 @@
       "invalid_input": "Bitte einen gültigen Wert eingeben.",
       "t300_acquisition_active": "Der T300-Mitschnitt läuft. Nach dessen Abschluss erneut versuchen.",
       "t300_reference_reset_requires_disabled": "Nur bei gespeichertem Lesestopp zurücksetzen. Eintrag deaktivieren und Profil unverändert lassen.",
-      "t300_d04_permission_required": "Aktiviere die Bedienung von D04 oder wähle die reine Lesestrategie.",
-      "t300_clock_permission_required": "Aktiviere die Minutenprüfung oder wähle das reine Leseprofil.",
       "invalid_outdoor_temperature_sensor": "Wähle einen unabhängigen, aktivierten Temperatursensor in °C oder °F.",
       "confirmation_required": "Bitte die Auswahl ausdrücklich bestätigen.",
-      "select_permission": "Wähle eine Einzelfreigabe aus.",
-      "bde_reference_required": "Für die Bedienung zuerst die P2-Anzeige auswählen."
+      "bde_reference_required": "Für die Bedienung zuerst die P2-Anzeige auswählen.",
+      "t300_reference_stopped": "Home Assistant hat das Lesen der T300 gestoppt. Kläre zuerst die Ursache. Setze die Lesesperre im deaktivierten Eintrag zurück und behalte dabei das Profil bei."
     },
     "abort": {
-      "options_changed": "Der Eintrag hat sich inzwischen geändert. Öffne die Optionen erneut."
+      "options_changed": "Der Eintrag hat sich inzwischen geändert. Öffne die Optionen erneut.",
+      "invalid_t300_options": "Die gespeicherten T300-Optionen sind ungültig. Alle Einstellungen bleiben unverändert. Prüfe das Leseprofil und die bisherigen Freigaben."
     }
   },
   "config_subentries": {
@@ -689,11 +773,54 @@
         "invalid_room": "Namen, mindestens einen externen Schalter und gültige Einstellungen angeben.",
         "missing_source": "Eine ausgewählte Entität existiert nicht mehr. Eine vorhandene Entität auswählen.",
         "source_in_use": "Ein Schalter oder Leistungssensor ist bereits einem anderen Raum zugeordnet.",
+        "room_changed": "Der Heizraum wurde zwischenzeitlich geändert oder entfernt. Prüfe die vorhandenen Räume und öffne die Einstellungen bei Bedarf erneut.",
         "reconfigure_successful": "Raumeinstellungen aktualisiert."
       }
     }
   },
   "services": {
+    "require_bde_result": {
+      "name": "BDE-Auftrag für Folgeaktion prüfen",
+      "description": "Lässt die Automation nur weiterlaufen, wenn der vorherige Bedienschritt in diesem Lauf bestätigt wurde oder bereits erfüllt war. Prüft nur den bestehenden Empfang. Direkt hinter die Bedienaktion setzen.",
+      "fields": {
+        "control": {
+          "name": "BDE-Bedienelement",
+          "description": "Wähle genau das Bedienelement aus dem vorherigen Schritt."
+        },
+        "expected": {
+          "name": "Erwarteter Wert",
+          "description": "Der angeforderte Wert. Verwende für die zentrale Temperatur Grad Celsius."
+        }
+      }
+    },
+    "get_p2_receive_timing": {
+      "name": "Empfangszeiten der P2 anzeigen",
+      "description": "Zeigt Administratoren Verbindungsstatus, Empfangszeiten und die letzten zehn vollständig beobachteten Minuten. Prüft zudem, ob Zeitfenster und Messwerte zuletzt gemeinsam zum Ein- oder Ausschalten der Intensivlüftung passten. Die Aktion ruft keine Daten von der Anlage ab und startet keine Aufnahme. Die Werte geben keine Bedienung frei.",
+      "fields": {
+        "config_entry_id": {
+          "name": "P2",
+          "description": "Geladenen HESP-Eintrag mit ausgewählter P2-Anzeige wählen."
+        }
+      }
+    },
+    "reconcile_bde_eco_level": {
+      "name": "Gespeicherte Eco-Winter-Stufe abgleichen",
+      "description": "Nach einer unklaren Änderung die feste Auswahl am BDE mit frischen Eco-Winter-Meldungen vergleichen. Nur für Administratoren. Die Anlage erhält keine Anfrage.",
+      "fields": {
+        "config_entry_id": {
+          "name": "P2",
+          "description": "Betroffener HESP-Eintrag."
+        },
+        "operation_id": {
+          "name": "Auftrags-ID",
+          "description": "Die ID aus dem aktuellen Reparaturhinweis übernehmen."
+        },
+        "fixed_level": {
+          "name": "Feste Stufe",
+          "description": "Gespeicherte Auswahl im Luftstufenmenü am BDE ablesen. Bei Auto oder unklarer Auswahl die Aktion nicht ausführen."
+        }
+      }
+    },
     "mark_observation": {
       "name": "Diagnosebeobachtung markieren",
       "description": "Speichert einen beobachteten Zustand in der laufenden manuellen Aufnahme. Sendet keine Anlagenbefehle. Die Beobachtung wird nicht automatisch bestätigt und ist im Diagnoseexport enthalten.",
@@ -728,7 +855,7 @@
     },
     "start_t300_acquisition": {
       "name": "T300-Lesediagnose starten",
-      "description": "Begrenzte Registerquittungen im vorhandenen T300-Zugang erfassen und als Journal speichern. Es werden ausschließlich Lesefunktionen verwendet.",
+      "description": "Speichert die regulären Leseantworten der T300 in einer Datei. Nur im Profil Basis kannst du zusätzliche Register abfragen. Im Profil Erweitert bleibt die Bedienung über Home Assistant während der Aufnahme gesperrt.",
       "fields": {
         "config_entry_id": {
           "name": "Integrationseintrag",
@@ -739,8 +866,8 @@
           "description": "60 bis 172800 Sekunden; die Erfassung endet auch bei Erreichen der Datenlimits."
         },
         "candidates": {
-          "name": "Zusätzliche Registerkandidaten",
-          "description": "Nur ausdrücklich gewählte Gruppen ergänzen den 17er-Leseplan. Neue Einstellungsgruppen werden stündlich, neue Mess-/Zählergruppen alle 60 bis 300 Sekunden gelesen. Bestehende Gruppen behalten ihren dokumentierten Abstand. Ergebnisse bleiben ungeprüfte Registerdiagnose."
+          "name": "Zusätzliche Registergruppen (nur Basis)",
+          "description": "Leer lassen, um nur die regulären Abfragen zu erfassen. Jede Auswahl löst zusätzliche Leseanfragen aus. Die Rohwerte dienen dem Vergleich mit dem Display. Zuordnung und Einheit können offen sein."
         },
         "replace": {
           "name": "Neue Erfassung beginnen",
@@ -782,7 +909,7 @@
     },
     "reconcile_t300_command": {
       "name": "Offenen T300-Befehl lesend abgleichen",
-      "description": "Gib die Vorgangs-ID und genau eine aktuelle Anzeige ein. Im reinen Referenzprofil wartet HA auf die nächste reguläre Abfrage. Der Abgleich schreibt nichts und bestätigt nur den abgelesenen Wert.",
+      "description": "Gib die Vorgangs-ID und genau eine aktuelle Anzeige ein. Im Profil Erweitert ohne Bedienrechte wartet Home Assistant auf die nächste reguläre Abfrage. Mit Bedienrechten liest die Aktion den Wert gesondert. Sie bestätigt nur den abgelesenen Wert und schreibt nichts.",
       "fields": {
         "config_entry_id": {
           "name": "Integrationseintrag"
@@ -807,7 +934,7 @@
     },
     "read_t300_counter_words": {
       "name": "T300 · Zählerregister einmal ablesen",
-      "description": "Liest I47 bis I56 einmal im reinen Referenzprofil. Liefert Rohwerte zum Vergleich mit der Systeminfo. Zuordnung und Einheiten sind offen.",
+      "description": "Liest I47 bis I56 einmal im Profil Erweitert ohne Bedienrechte. Ausgenommen ist das frühere D06-Einzelprofil. Die Rohwerte dienen zum Vergleich mit der Systeminfo. Zuordnung und Einheiten sind offen.",
       "fields": {
         "config_entry_id": {
           "name": "Integrationseintrag",
@@ -817,7 +944,7 @@
     },
     "read_t300_clock": {
       "name": "T300 · Datum und Uhrzeit ablesen",
-      "description": "Liest D06 einmal über die bestehende Verbindung. Zeigt den möglichen Zeitversatz und welche Datums- und Uhrzeitfelder von Home Assistant abweichen. Die Geräteuhr bleibt unverändert.",
+      "description": "Liest D06 im Profil Erweitert einmal über die bestehende Verbindung. Zeigt den möglichen Zeitversatz und welche Datums- und Uhrzeitfelder von Home Assistant abweichen. Die Geräteuhr bleibt unverändert.",
       "fields": {
         "config_entry_id": {
           "name": "Integrationseintrag",
@@ -829,30 +956,9 @@
         }
       }
     },
-    "qualify_t300_clock_minute": {
-      "name": "T300-Uhr einmalig um 2 Minuten vorstellen",
-      "description": "Nur mit separater Freigabe. Gib den aktuellen Stand der T300 und die Zielminute ein. HA prüft die Anzeige zweimal und versucht einmal, die Minute zu ändern. Keine automatische Wiederholung oder Rückstellung. Bleibt das Ergebnis unklar, ist vor weiteren Änderungen ein Leseabgleich nötig.",
-      "fields": {
-        "config_entry_id": {
-          "name": "Integrationseintrag"
-        },
-        "expected_datetime": {
-          "name": "Aktuelles Datum und Uhrzeit der T300",
-          "description": "Übernimm Datum und Uhrzeit aus D06 im 24-Stunden-Format. HA berechnet den Wochentag und ignoriert Sekunden. Lass die Rohwerte leer."
-        },
-        "expected_words": {
-          "name": "Alternativ die sieben Rohwerte",
-          "description": "Übernimm die Liste „words“ aus der aktuellen T300-Uhrablesung und lass das Datumsfeld leer. Beispiel [16, 13, 5, 2, 1, 26, 1]."
-        },
-        "target_minute": {
-          "name": "Zielminute",
-          "description": "Genau zwei Minuten nach der angezeigten Minute. Bei 16:13 gib 15 ein. Die Ausgangsminute muss zwischen 10 und 50 liegen."
-        }
-      }
-    },
     "reconcile_t300_clock_minute": {
       "name": "Offene T300-Minutenprüfung lesend abgleichen",
-      "description": "Vergleicht die Geräteuhr zweimal mit dem erwarteten Stand und schließt bei Übereinstimmung den angegebenen Auftrag im HA-Journal ab. Das funktioniert auch im reinen Referenzprofil. Die Uhr bleibt unverändert. Eine fehlende Schreibbestätigung bleibt als solche vermerkt.",
+      "description": "Vergleicht die Geräteuhr zweimal mit dem erwarteten Stand und schließt bei Übereinstimmung den angegebenen Auftrag im HA-Journal ab. Das funktioniert auch im Profil Erweitert ohne Bedienrechte. Die Uhr bleibt unverändert. Eine fehlende Schreibbestätigung bleibt als solche vermerkt.",
       "fields": {
         "config_entry_id": {
           "name": "Integrationseintrag"
@@ -873,6 +979,9 @@
     }
   },
   "exceptions": {
+    "p2_timing_unavailable": {
+      "message": "Für die Empfangszeiten muss die P2-Anzeige im geladenen HESP-Eintrag ausgewählt sein und zum laufenden Empfänger passen."
+    },
     "entry_not_found": {
       "message": "Der PROXON-Integrationseintrag wurde nicht gefunden."
     },
@@ -907,13 +1016,13 @@
       "message": "Ein separater T300-Eintrag ist erforderlich."
     },
     "t300_counter_read_unavailable": {
-      "message": "Zum Ablesen der Zählerregister muss das reine Referenzprofil aktuelle Daten liefern. Während eines Mitschnitts ist der Abruf gesperrt."
+      "message": "Die Zählerabfrage benötigt aktuelle Daten im Profil Erweitert ohne Bedienrechte. Sie ist während eines Mitschnitts und im früheren D06-Einzelprofil gesperrt."
     },
     "t300_counter_read_failed": {
       "message": "Es liegen keine vollständigen Zählerdaten mit gültigen Zeitangaben vor. Der Abruf wurde nicht wiederholt."
     },
     "t300_clock_read_unavailable": {
-      "message": "Die Uhr lässt sich nur bei laufendem Referenzprofil mit aktuellen Daten und ohne Mitschnitt ablesen."
+      "message": "Die Uhr lässt sich nur im Profil Erweitert mit aktuellen Daten und bestätigter Software 0038 ablesen. Während eines Mitschnitts ist der Abruf gesperrt."
     },
     "t300_clock_read_failed": {
       "message": "Die T300 hat keine eindeutig lesbare Uhrzeit im 24-Stunden-Format geliefert. Die Uhr wurde nicht verstellt."
@@ -966,9 +1075,6 @@
     "t300_clock_minute_boundary": {
       "message": "Der Minutenwechsel liegt zu nah am Abruf. Home Assistant hat keine Änderung gesendet. Prüfe die Uhrzeit erneut."
     },
-    "t300_clock_invalid_request": {
-      "message": "Prüfe Datum und Uhrzeit im 24-Stunden-Format. Die Ausgangsminute muss zwischen 10 und 50 liegen, die Zielminute genau zwei Minuten später."
-    },
     "t300_preflight_expired": {
       "message": "Das Zeitfenster für die Änderung ist abgelaufen. Home Assistant hat keine Änderung gesendet. Prüfe den aktuellen Wert am Gerät."
     },
@@ -988,7 +1094,7 @@
       "message": "Der Leseabgleich ist fehlgeschlagen. Prüfe Vorgangs-ID, aktuelle Anzeige und Verbindung. HA hat keinen Schreibbefehl gesendet."
     },
     "t300_reference_read_only": {
-      "message": "Bei einer Aufnahme im Referenzprofil sind keine zusätzlichen Registergruppen möglich."
+      "message": "Im Profil Erweitert die zusätzlichen Registergruppen leer lassen. Die Aufnahme erfasst die sieben regulären Leseblöcke."
     },
     "t300_invalid_clock_preview": {
       "message": "Wähle für die Vorschau ein Datum ab dem Jahr 2000 und eine eindeutige Uhrzeit in {zone}. Bei der Zeitumstellung kann eine Ortszeit fehlen oder doppelt vorkommen."
@@ -996,8 +1102,20 @@
     "t300_invalid_clock_display": {
       "message": "Gib die aktuelle T300-Anzeige ab dem Jahr 2000 im 24-Stunden-Format ein. Die Uhrzeit muss in {zone} eindeutig sein."
     },
+    "bde_result_missing": {
+      "message": "Für diesen Schritt fehlt eine gültige Bestätigung aus demselben Lauf oder das BDE meldet inzwischen einen anderen Wert. Die Folgeaktion entfällt. Prüfe den BDE-Auftragsstatus."
+    },
     "bde_control_unavailable": {
       "message": "Prüfe die Bedienfreigabe und die aktuellen Werte deiner P2. Diese Einstellung ist momentan gesperrt."
+    },
+    "bde_control_eco_unknown": {
+      "message": "Die gespeicherte Eco-Stufe ist unklar oder weicht von der Anforderung ab. Prüfe die Auswahl am BDE. Home Assistant hat nichts gesendet."
+    },
+    "bde_control_panel_conflict": {
+      "message": "Die BDE-Antwort und der letzte Anlagenstand ergeben kein eindeutiges Bild. Warte auf die nächste Meldung und prüfe die Einstellung am BDE. Home Assistant hat nichts gesendet."
+    },
+    "bde_control_mode_preservation": {
+      "message": "Wechsle die Betriebsart am BDE und prüfe dort die Freigaben für Wärmeelemente und aktive Kühlung. Ob beide beim Wechsel erhalten bleiben, ist ungeklärt. Home Assistant hat nichts gesendet."
     },
     "bde_control_invalid": {
       "message": "Dieser Wert ist für die BDE-Bedienung nicht freigegeben."
@@ -1006,19 +1124,38 @@
       "message": "Die BDE-Bedienung ist belegt oder gesperrt. Es wurde kein weiterer Befehl gestartet."
     },
     "bde_control_aborted": {
-      "message": "Zeitfenster oder Gerätezustand passten nicht. Es wurde kein Stellbefehl gesendet."
+      "message": "Zeitfenster oder Gerätezustand passten nicht. Es wurde kein Stellbefehl gesendet. Der BDE-Auftragsstatus zeigt erkannte Abweichungen."
     },
     "bde_control_unconfirmed": {
-      "message": "Die Änderung ist unbestätigt und kann bereits wirksam sein. Bitte zuerst die Anzeige am BDE prüfen."
+      "message": "Die Änderung kann wirksam sein. Weitere Befehle sind bis zur Klärung gesperrt. Hinweise findest du unter Reparaturen."
+    },
+    "bde_control_blocked": {
+      "message": "Die P2-Bedienung ist gesperrt. Hinweise findest du unter Reparaturen."
+    },
+    "bde_control_storage": {
+      "message": "Home Assistant konnte den P2-Auftrag nicht sicher speichern. Bitte Speicher und BDE prüfen."
+    },
+    "bde_control_mismatch": {
+      "message": "Prüfe Auftrags-ID, gespeicherte Eco-Winter-Stufe und Empfang. Bei ausgeschalteter Intensivlüftung muss die Auswahl zur aktuellen Anforderung passen."
     }
   },
   "selector": {
+    "bde_expected": {
+      "options": {
+        "2": "Eco-Stufe 2",
+        "3": "Eco-Stufe 3",
+        "on": "Intensivlüftung ein",
+        "off": "Intensivlüftung aus",
+        "comfort": "Komfort",
+        "eco_winter": "Eco Winter",
+        "20.5": "20,5 °C",
+        "21.0": "21,0 °C"
+      }
+    },
     "t300_read_strategy": {
       "options": {
-        "standard": "Nur lesen · Basis",
-        "esphome_reference_2026_5": "Nur lesen · Erweitert",
-        "esphome_reference_combined": "Lesen und bedienen · 7 Einstellungen",
-        "individual": "Einzelfreigaben …"
+        "standard": "Basis",
+        "esphome_reference_2026_5": "Erweitert"
       }
     },
     "t300_d04_display": {
@@ -1033,13 +1170,60 @@
         "t300_v38_modbus": "T300 Warmwasser (Modbus, Software 0038)"
       }
     },
-    "t300_single": {
+    "t300_control_settings": {
       "options": {
-        "esphome_reference_menu_b": "Nur Warmwasser-Solltemperatur (Menü B)",
-        "esphome_reference_d04": "Nur Legionellenfunktion (D04)",
-        "esphome_reference_clock": "Nur Minutenprüfung (D06)",
-        "standard": "Basis mit D04 oder D06"
+        "operation_enabled": "A · Betriebsfreigabe",
+        "target_temperature": "B · Warmwasser-Solltemperatur",
+        "boost_configured": "C · BOOST",
+        "heat_rod_target": "D01 · Heizstab-Solltemperatur",
+        "display_standby": "D03 · Display-Standby",
+        "legionella_config": "D04 · Legionellenfunktion",
+        "pv_priority_configured": "D05 · PV-Vorrang"
       }
+    },
+    "t300_acquisition_groups": {
+      "options": {
+        "legionella_config": "H25 · D04, Legionellenfunktion",
+        "clock": "H200–206 · D06, Uhr und Datum zweimal lesen",
+        "auxiliary_temperature": "I17 · Möglicher Zusatzfühler T9",
+        "valve_diagnostic": "I22 · Rohwert mit unklarer Zuordnung",
+        "defrost_diagnostic": "I19 · Möglicher P19-Wert",
+        "defrost_counter": "I65 · Vergleich mit Anzeige S6",
+        "legionella_elapsed": "I59–60 · Zählerpaar zweimal lesen",
+        "valve_temperature_candidate": "I29 · Zuordnung T14 oder P14 offen",
+        "d_settings": "H3, 6, 9–12 · Menü D",
+        "pv_settings": "H88–91 · PV-Einstellungen",
+        "fan_settings": "H4, 5, 50, 92 · Lüftereinstellungen",
+        "thermal_settings": "H26–31, 35, 52, 65 · Temperaturregelung",
+        "defrost_pressure_settings": "H33–34 · Abtaugrenzen",
+        "interface_settings": "H24, 51, 81 · Filter, Anzeige und USB",
+        "serial_settings": "H36–38 · Modbus-Einstellungen",
+        "unassigned_heat_e": "I23 · Rohwert mit unklarer Zuordnung",
+        "alternate_target": "I79 · Vergleich mit Sollwert in Menü B",
+        "heater_counter": "I48 · Rohwert ohne bestätigte Einheit"
+      }
+    }
+  },
+  "issues": {
+    "endpoint_history": {
+      "title": "Bedienung für {name} gesperrt",
+      "description": "Ein offener Auftrag eines früheren Eintrags oder ein unlesbares Protokoll verhindert die eindeutige Zuordnung. Prüfe den ursprünglichen Eintrag und die vollständige Sicherung. Erhalte alle Auftragsprotokolle."
+    },
+    "bde_control_storage": {
+      "title": "P2-Bedienung für {name} gesperrt",
+      "description": "Das Auftragsprotokoll der P2 kann nicht sicher gelesen oder gespeichert werden. Prüfe freien Speicher, Zugriffsrechte und die letzte vollständige Sicherung. Erhalte das Protokoll und prüfe die Anzeige am BDE."
+    },
+    "bde_control_binding": {
+      "title": "P2-Bedienung für {name} gesperrt",
+      "description": "Eine ungeklärte Änderung gehört zu einer anderen Gerätezuordnung. Stelle für den Abgleich den ursprünglichen Eintrag und die ursprüngliche Gateway-Adresse wieder her."
+    },
+    "bde_control_eco_level": {
+      "title": "P2-Bedienung für {name} gesperrt",
+      "description": "Home Assistant wartet auf eine direkte Meldung der gespeicherten Eco-Stufe und drei passende Zyklen. Bleibt die Sperre bestehen, lies in Eco Winter die gespeicherte Auswahl im Luftstufenmenü am BDE ab. Bei fester 2 oder 3 und ausgeschalteter Intensivlüftung kann ein Administrator die Aktion proxon_hesp.reconcile_bde_eco_level mit der Auftrags-ID {operation_id} ausführen. Die Aktion sendet nichts."
+    },
+    "bde_control_waiting": {
+      "title": "P2-Bedienung für {name} gesperrt",
+      "description": "Die letzte Änderung blieb unbestätigt. Der BDE-Auftragsstatus zeigt die betroffene Einstellung. Prüfe BDE und Empfang. Home Assistant wartet auf drei übereinstimmende P2-Zyklen. Für Solltemperatur und Intensivlüftung ist Komfort erforderlich. Der Befehl wird nicht wiederholt."
     }
   }
 }

@@ -1,6 +1,7 @@
 """Entry-scoped T300 setup with explicitly selected control profiles."""
 
 import asyncio
+import copy
 import hashlib
 import ipaddress
 import re
@@ -17,6 +18,7 @@ from .const import (
     CONF_PROFILE,
     CONF_T300_CLOCK_MINUTE_QUALIFICATION,
     CONF_T300_CONTROL_GUARD_CREATED,
+    CONF_T300_CONTROL_SETTINGS,
     CONF_T300_LEGIONELLA_CONTROL,
     CONF_T300_REFERENCE_STOPPED,
     CONF_UNIT_ID,
@@ -24,10 +26,12 @@ from .const import (
     PROFILE_T300,
     T300_BLOCK_CONTROLS,
     T300_BLOCK_STRATEGIES,
+    T300_READ_ESPHOME_REFERENCE,
 )
 from .hesp.transport import NoSupportedData
 from .t300 import T300Coordinator, _ReadingNotAllowed
 from .t300_commands import WritePolicy
+from .t300_permissions import configured_permissions, runtime_strategy
 from .t300_reference import (
     REFERENCE_SPACING_SECONDS,
     REFERENCE_TIMEOUT_SECONDS,
@@ -52,9 +56,10 @@ PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR]
 def _platforms(coordinator):
     capabilities = getattr(coordinator, "control_capabilities", ())
     platforms = list(PLATFORMS)
-    if "legionella_config" in capabilities:
+    kinds = {SETTINGS[key].kind for key in capabilities if key in SETTINGS}
+    if "flag" in kinds:
         platforms.append(Platform.SWITCH)
-    if "target_temperature" in capabilities:
+    if kinds & {"temperature", "minutes"}:
         platforms.append(Platform.NUMBER)
     return platforms
 
@@ -149,6 +154,104 @@ async def async_probe_t300(
         raise NoSupportedData("No supported T300 V3.8 read response")
 
 
+class _SetupStopping(ConfigEntryError):
+    """HA stopped setup without a device or configuration fault."""
+
+
+class _OptionsReplaced(ConfigEntryNotReady):
+    """Retry a cleanly retired setup with the latest reviewed options."""
+
+
+class _SetupRevision:
+    """Bind the owner to this entry until its update listener takes over."""
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        self.hass = hass
+        self.entry = entry
+        self.endpoint = entry.unique_id, entry.title, dict(entry.data)
+        self.data_revision = entry.data
+        self.revision = entry.options
+        self.options = copy.deepcopy(dict(entry.options))
+        self.published = None
+
+    def guard_created(self):
+        # The only option HA may add internally while preparing this owner.
+        key = CONF_T300_CONTROL_GUARD_CREATED
+        if self.options.get(key) is not True:
+            self.options[key] = True
+            if self.entry.options == self.options:
+                self.revision = self.entry.options
+
+    def check(self):
+        entry = self.entry
+        if (
+            entry.disabled_by is not None
+            or self.hass.config_entries.async_get_entry(entry.entry_id) is not entry
+            or entry.state is not ConfigEntryState.SETUP_IN_PROGRESS
+            or self.endpoint != (entry.unique_id, entry.title, dict(entry.data))
+            or (self.published is not None and entry.runtime_data is not self.published)
+        ):
+            raise ConfigEntryError("T300 setup binding changed")
+        if self.hass.is_stopping:
+            raise _SetupStopping("T300 setup interrupted by HA shutdown")
+        # A configuration edited and restored during setup has a new
+        # identity. A coordinator bound to the old one cannot accept commands.
+        replaced = (
+            entry.data is not self.data_revision or entry.options is not self.revision
+        )
+        if not replaced and entry.options == self.options:
+            return
+        # A saved change of rights is not a communication failure. Do not
+        # clear a stop, transfer a journal or switch readers on a stale setup.
+        guard = CONF_T300_CONTROL_GUARD_CREATED
+        if (
+            replaced
+            and entry.options.get(guard) is self.options.get(guard)
+            and entry.options.get(CONF_T300_REFERENCE_STOPPED, False) is False
+        ):
+            try:
+                current = configured_permissions(entry.options).settings
+                previous = configured_permissions(self.options).settings
+            except ValueError as err:
+                raise ConfigEntryError("Invalid T300 permissions") from err
+            # An old enabled flag can be dormant in an extended reader.
+            # Only the explicit seven-setting selection may add rights.
+            if (
+                entry.options == self.options
+                or current < previous
+                or CONF_T300_CONTROL_SETTINGS in entry.options
+            ):
+                raise _OptionsReplaced("T300 configuration replaced during setup")
+        raise ConfigEntryError("T300 configuration changed during setup")
+
+    async def publish(self, coordinator):
+        try:
+            await coordinator.async_config_entry_first_refresh()
+        except ConfigEntryNotReady as err:
+            # HA wraps a lifecycle refusal between two blocks. Never
+            # reclassify a failed response as a permissions change.
+            if isinstance(err.__cause__, _ReadingNotAllowed):
+                self.check()
+            raise
+        self.check()
+        self.entry.runtime_data = self.published = coordinator
+        entries = self.hass.config_entries
+        await entries.async_forward_entry_setups(self.entry, _platforms(coordinator))
+        try:
+            self.check()
+        except _OptionsReplaced:
+            # HA now owns the platforms. Revoke immediately and let HA
+            # unload them under its setup lock before opening the next link.
+            coordinator.closing = True
+            if coordinator.commands is not None:
+                coordinator.commands.close()
+            entries.async_schedule_reload(self.entry.entry_id)
+            return
+        self.entry.async_on_unload(
+            self.entry.add_update_listener(async_update_t300_entry)
+        )
+
+
 async def async_setup_t300_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Keep the shared reader default; an opted-in owner handles all T300 I/O."""
     stopped = entry.options.get(CONF_T300_REFERENCE_STOPPED, False)
@@ -159,9 +262,9 @@ async def async_setup_t300_entry(hass: HomeAssistant, entry: ConfigEntry) -> boo
             "T300 reference reading is stopped; disable the entry and explicitly reset"
         )
     try:
-        strategy = read_strategy(entry.options)
+        strategy = runtime_strategy(entry.options)
     except ValueError as err:
-        raise ConfigEntryError("Invalid T300 read strategy") from err
+        raise ConfigEntryError("Invalid T300 read strategy or permissions") from err
     if strategy in T300_BLOCK_STRATEGIES:
         control = T300_BLOCK_CONTROLS.get(strategy)
         if (
@@ -169,11 +272,6 @@ async def async_setup_t300_entry(hass: HomeAssistant, entry: ConfigEntry) -> boo
             and entry.options.get(CONF_T300_LEGIONELLA_CONTROL) is not True
         ):
             raise ConfigEntryError("D04 control requires explicit permission")
-        if (
-            control == "clock_minute_qualification"
-            and entry.options.get(CONF_T300_CLOCK_MINUTE_QUALIFICATION) is not True
-        ):
-            raise ConfigEntryError("D06 qualification requires explicit permission")
         return await _async_setup_reference_entry(hass, entry, control=control)
 
     from .t300_control_setup import (
@@ -182,43 +280,15 @@ async def async_setup_t300_entry(hass: HomeAssistant, entry: ConfigEntry) -> boo
         async_prepare_control_owner,
     )
 
-    controls = {
-        "legionella_config": entry.options.get(CONF_T300_LEGIONELLA_CONTROL, False),
-        "clock_minute_qualification": entry.options.get(
-            CONF_T300_CLOCK_MINUTE_QUALIFICATION, False
-        ),
-    }
-    if any(type(value) is not bool for value in controls.values()):
+    d04 = entry.options.get(CONF_T300_LEGIONELLA_CONTROL, False)
+    legacy_clock = entry.options.get(CONF_T300_CLOCK_MINUTE_QUALIFICATION, False)
+    if type(d04) is not bool or type(legacy_clock) is not bool:
         raise UpdateFailed("Invalid T300 control configuration")
-    capabilities = frozenset(key for key, enabled in controls.items() if enabled)
     policy = WritePolicy(
-        enabled=bool(capabilities),
-        allowed_capabilities=capabilities,
+        enabled=d04,
+        allowed_capabilities=frozenset({"legionella_config"}) if d04 else frozenset(),
     )
-    endpoint = entry.unique_id, entry.title, dict(entry.data)
-
-    def options_current():
-        try:
-            same_strategy = read_strategy(entry.options) == strategy
-        except ValueError:
-            return False
-        return (
-            same_strategy
-            and not hass.is_stopping
-            and entry.disabled_by is None
-            and entry.options.get(CONF_T300_REFERENCE_STOPPED, False) is False
-            and endpoint == (entry.unique_id, entry.title, dict(entry.data))
-            and controls
-            == {
-                "legionella_config": entry.options.get(
-                    CONF_T300_LEGIONELLA_CONTROL, False
-                ),
-                "clock_minute_qualification": entry.options.get(
-                    CONF_T300_CLOCK_MINUTE_QUALIFICATION, False
-                ),
-            }
-        )
-
+    setup = _SetupRevision(hass, entry)
     try:
         owner = await async_prepare_control_owner(hass, entry, policy)
         readonly_guard = (
@@ -229,8 +299,12 @@ async def async_setup_t300_entry(hass: HomeAssistant, entry: ConfigEntry) -> boo
     coordinator = None
     unit = None
     try:
-        if not options_current():
-            raise UpdateFailed("T300 control configuration changed during setup")
+        if (
+            owner is not None
+            and entry.options.get(CONF_T300_CONTROL_GUARD_CREATED) is True
+        ):
+            setup.guard_created()
+        setup.check()
         if owner is None:
             unit = async_get_unit(
                 hass,
@@ -242,21 +316,14 @@ async def async_setup_t300_entry(hass: HomeAssistant, entry: ConfigEntry) -> boo
         else:
             await owner.async_start()
             unit = owner.port
-        if not options_current():
-            raise UpdateFailed("T300 control configuration changed during setup")
+        setup.check()
         coordinator = T300Coordinator(hass, entry, unit)
         coordinator.control_owner = owner
         if owner is not None:
             coordinator.prepare_controls(owner.guard, owner.policy)
         elif readonly_guard is not None:
             coordinator.prepare_readonly_reconciliation(readonly_guard)
-        await coordinator.async_config_entry_first_refresh()
-        if not options_current():
-            raise UpdateFailed("T300 control configuration changed during setup")
-        entry.runtime_data = coordinator
-        await hass.config_entries.async_forward_entry_setups(
-            entry, _platforms(coordinator)
-        )
+        await setup.publish(coordinator)
     except BaseException as err:
         if coordinator is not None:
             coordinator.closing = True
@@ -269,12 +336,7 @@ async def async_setup_t300_entry(hass: HomeAssistant, entry: ConfigEntry) -> boo
         if isinstance(err, ValueError):
             raise UpdateFailed("Invalid T300 connection configuration") from err
         raise
-    entry.async_on_unload(entry.add_update_listener(async_update_t300_entry))
     return True
-
-
-class _SetupStopping(ConfigEntryError):
-    """HA stopped setup without a device or configuration fault."""
 
 
 async def _async_setup_reference_entry(
@@ -295,32 +357,20 @@ async def _async_setup_reference_entry(
         T300StrictPort,
     )
 
-    options = dict(entry.options)
-    initial = entry.unique_id, entry.title, dict(entry.data), options
+    setup = _SetupRevision(hass, entry)
+    options = setup.options
     coordinator = None
     unit = None
     owner = None
-    published = False
     opening = False
 
-    def ensure_current():
-        if (
-            entry.disabled_by is not None
-            or hass.config_entries.async_get_entry(entry.entry_id) is not entry
-            or entry.state is not ConfigEntryState.SETUP_IN_PROGRESS
-            or initial
-            != (entry.unique_id, entry.title, dict(entry.data), dict(entry.options))
-            or (published and getattr(entry, "runtime_data", None) is not coordinator)
-        ):
-            raise ConfigEntryError("T300 reference setup changed; reader stopped")
-        if hass.is_stopping:
-            raise _SetupStopping("T300 setup interrupted by HA shutdown")
-
     try:
-        ensure_current()
+        setup.check()
         if control is not None:
             capabilities = (
-                frozenset(SETTINGS) if control == "combined" else frozenset({control})
+                configured_permissions(options).settings
+                if control == "combined"
+                else frozenset({control})
             )
             policy = WritePolicy(
                 enabled=True,
@@ -332,11 +382,10 @@ async def _async_setup_reference_entry(
             owner = await async_prepare_control_owner(hass, entry, policy)
             unit = owner.port
             guard = owner.guard
-            # Creating the journal can set this one internal marker on first use.
-            options[CONF_T300_CONTROL_GUARD_CREATED] = True
+            setup.guard_created()
         else:
             guard = await async_load_control_guard(hass, entry)
-            ensure_current()
+            setup.check()
             unit = T300StrictPort(
                 StrictPortConfig(
                     entry.data[CONF_HOST].strip().lower(),
@@ -346,35 +395,23 @@ async def _async_setup_reference_entry(
                     message_spacing_seconds=REFERENCE_SPACING_SECONDS,
                 ),
                 reference_read_only=True,
+                counter_snapshot_allowed=read_strategy(options)
+                == T300_READ_ESPHOME_REFERENCE,
             )
-        ensure_current()
+        setup.check()
         opening = True
         if owner is None:
             await unit.start()
         else:
             await owner.async_start()
         opening = False
-        ensure_current()
+        setup.check()
         coordinator = T300Coordinator(hass, entry, unit)
         coordinator.control_owner = owner
         coordinator.reference_guard = guard
         if owner is not None:
             coordinator.prepare_controls(guard, owner.policy)
-        try:
-            await coordinator.async_config_entry_first_refresh()
-        except ConfigEntryNotReady as error:
-            # HA wraps a lifecycle refusal between two blocks. Only reclassify
-            # that refusal, never an actual failed response during shutdown.
-            if isinstance(error.__cause__, _ReadingNotAllowed) and hass.is_stopping:
-                ensure_current()
-            raise
-        ensure_current()
-        entry.runtime_data = coordinator
-        published = True
-        await hass.config_entries.async_forward_entry_setups(
-            entry, _platforms(coordinator)
-        )
-        ensure_current()
+        await setup.publish(coordinator)
     except BaseException as err:
         if coordinator is not None:
             coordinator.closing = True
@@ -388,13 +425,15 @@ async def _async_setup_reference_entry(
                 in {"timeout", "connection_error", "connection_not_open"}
             )
             or (
-                not published
+                setup.published is None
                 and coordinator is not None
                 and coordinator.reference_retry_pending
             )
         ) and not (unit.cleanup_failed or unit.callback_failed)
         latch_error = None
-        interrupted = isinstance(err, (asyncio.CancelledError, _SetupStopping))
+        interrupted = isinstance(
+            err, (asyncio.CancelledError, _SetupStopping, _OptionsReplaced)
+        )
         if not retry_connect and not interrupted:
             try:
                 _latch_reference_stop(hass, entry)
@@ -422,7 +461,7 @@ async def _async_setup_reference_entry(
                 "T300 reference setup stopped; stop marker could not be saved"
             ) from latch_error
         if retry_connect:
-            ensure_current()
+            setup.check()
             if not opening:
                 raise ConfigEntryNotReady("T300 first read unavailable") from err
             raise ConfigEntryNotReady(
@@ -432,7 +471,6 @@ async def _async_setup_reference_entry(
         raise ConfigEntryError(
             "T300 reference setup stopped; explicit retry required"
         ) from err
-    entry.async_on_unload(entry.add_update_listener(async_update_t300_entry))
     return True
 
 
@@ -481,6 +519,8 @@ async def async_unload_t300_entry(hass: HomeAssistant, entry: ConfigEntry) -> bo
     if commands is not None:
         commands.close()
     async with entry.runtime_data.operation_lock:
+        if entry.runtime_data.reference_read_only:
+            entry.runtime_data.retire_reference_readbacks()
         await entry.runtime_data.acquisition.stop("entry_unload")
     unloaded = await hass.config_entries.async_unload_platforms(
         entry, _platforms(entry.runtime_data)

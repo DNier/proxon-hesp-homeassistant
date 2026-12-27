@@ -15,6 +15,7 @@ from custom_components.proxon_hesp.t300_write_guard import (
     T300WriteGuard,
     WriteGuardError,
 )
+from tests.test_t300_clock_qualification import seed_clock
 
 BINDING = {
     "profile": "t300_v38_modbus",
@@ -81,7 +82,7 @@ async def test_bad_reload_never_discards_a_known_pending(
     initial = guard(path)
     await initial.initialize()
     header = path.read_bytes()
-    token = await initial.arm(intent)
+    token = await seed_clock(initial) if intent is CLOCK else await initial.arm(intent)
     marker_ok = True
     loaded = guard(path, require_existing=True, marker_valid=lambda: marker_ok)
     await loaded.initialize()
@@ -124,7 +125,7 @@ async def test_reload_can_adopt_a_complete_append_only_over_the_same_prefix(
     path = tmp_path / "writes.jsonl"
     previous = guard(path)
     await previous.initialize()
-    token = await previous.arm(CLOCK)
+    token = await seed_clock(previous)
     other = guard(path, require_existing=True)
     await other.initialize()
     await other.resolve(
@@ -154,7 +155,7 @@ async def test_marker_recovery_readopts_identical_ledger_only_explicitly(
     marker_ok = True
     owner = guard(path, marker_valid=lambda: marker_ok)
     await owner.initialize()
-    token = await owner.arm(intent)
+    token = await seed_clock(owner) if intent is CLOCK else await owner.arm(intent)
     commands = T300Commands(Reader(), asyncio.Lock(), WritePolicy(), write_guard=owner)
     marker_ok = False
     with pytest.raises(WriteGuardError, match="guard_marker_missing"):

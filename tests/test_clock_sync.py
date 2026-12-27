@@ -1,22 +1,30 @@
 """Explicit one-shot calendar write, confirmation and failure boundaries."""
 
 import asyncio
+import time
 from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 from zoneinfo import ZoneInfo
 
 import pytest
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.core import Context
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.proxon_hesp.const import DOMAIN, PROFILE
+from custom_components.proxon_hesp.const import (
+    CONF_P2_REFERENCE_DISPLAY,
+    DOMAIN,
+    PROFILE,
+)
 from custom_components.proxon_hesp.coordinator import ProxonRuntime
 from custom_components.proxon_hesp.hesp.calendar import calendar_frame
 from custom_components.proxon_hesp.hesp.checksum import checksum
 from custom_components.proxon_hesp.hesp.decoder import Reading
+from custom_components.proxon_hesp.hesp.transport import ReceiptReader
 
-UNSET = bytes.fromhex("2240002e030000080cc022022bcb")
+OLD = bytes.fromhex("2240002e03000008329b262f5880")
 TARGET = bytes.fromhex("1180002e03000008999b262fba84")
 
 
@@ -36,12 +44,12 @@ def test_encoder_matches_recorded_successful_write():
 
 @pytest.mark.parametrize("next_minute", [False, True])
 async def test_button_uses_existing_connection_and_waits_for_calendar(
-    hass, freezer, next_minute
+    hass, freezer, hass_admin_user, next_minute
 ):
-    freezer.move_to("2026-09-23T12:25:00+00:00")
+    freezer.move_to("2026-09-23T12:25:55+00:00")
     await hass.config.async_set_time_zone("Europe/Berlin")
-    reader = asyncio.StreamReader()
-    reader.feed_data(UNSET)
+    reader = ReceiptReader()
+    reader.feed_data(OLD)
     writer = MagicMock()
     writer.is_closing.return_value = False
     writer.drain = AsyncMock()
@@ -51,6 +59,7 @@ async def test_button_uses_existing_connection_and_waits_for_calendar(
     entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id="clock-unit",
+        options={CONF_P2_REFERENCE_DISPLAY: True},
         title="PROXON",
         data={"host": "gateway.test", "port": 4196, "profile": PROFILE},
     )
@@ -59,21 +68,28 @@ async def test_button_uses_existing_connection_and_waits_for_calendar(
     button = registry.async_get_or_create(
         "button", DOMAIN, "clock-unit_clock_sync", config_entry=entry, disabled_by=None
     )
-    with patch("asyncio.open_connection", return_value=(reader, writer)) as connect:
+    with patch(
+        "custom_components.proxon_hesp.hesp.transport.open_stream",
+        return_value=(reader, writer),
+    ) as connect:
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
         writer.write.assert_not_called()
         task = asyncio.create_task(
             hass.services.async_call(
-                "button", "press", {"entity_id": button.entity_id}, blocking=True
+                "button",
+                "press",
+                {"entity_id": button.entity_id},
+                blocking=True,
+                context=Context(user_id=hass_admin_user.id),
             )
         )
-        await written.wait()
+        await asyncio.wait_for(written.wait(), 2)
         writer.write.assert_called_once_with(TARGET)
         connect.assert_called_once()
         # An ACK and an unchanged raw calendar must not confirm the command.
         body = bytes.fromhex("2340002e03000000")
-        reader.feed_data(body + checksum(body).to_bytes(2, "little") + UNSET)
+        reader.feed_data(body + checksum(body).to_bytes(2, "little") + OLD)
         for _ in range(10):
             await asyncio.sleep(0)
         assert not task.done()
@@ -81,7 +97,7 @@ async def test_button_uses_existing_connection_and_waits_for_calendar(
         assert entry.runtime_data.diagnostics()["clock_bytes_attempted"] == 14
         assert entry.runtime_data.diagnostics()["clock_bytes_confirmed"] == 0
         # The final calendar receipt in a single read supersedes a transient match.
-        reader.feed_data(response(TARGET[8:12]) + UNSET)
+        reader.feed_data(response(TARGET[8:12]) + OLD)
         for _ in range(10):
             await asyncio.sleep(0)
         assert not task.done()
@@ -89,6 +105,11 @@ async def test_button_uses_existing_connection_and_waits_for_calendar(
         payload = (int.from_bytes(TARGET[8:12], "little") + int(next_minute)).to_bytes(
             4, "little"
         )
+        if next_minute:
+            assert not entry.runtime_data.clock.confirmable(
+                int.from_bytes(payload, "little")
+            )
+            freezer.move_to("2026-09-23T12:26:01+00:00")
         reader.feed_data(response(payload))
         await task
         assert entry.runtime_data.clock_sync_status == "confirmed"
@@ -99,21 +120,59 @@ async def test_button_uses_existing_connection_and_waits_for_calendar(
         writer.close.assert_called_once()
 
 
-def runtime(hass):
-    import time
+async def runtime(hass, calendar=OLD):
 
-    r = ProxonRuntime(hass, "gateway.test", 4196)
+    r = ProxonRuntime(hass, "gateway.test", 4196, p2_reference_display=True)
     r.connected = True
-    r.values["uptime"] = (Reading("uptime", 35831820), time.monotonic())
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        state=ConfigEntryState.LOADED,
+        unique_id="unit-clock",
+        options={CONF_P2_REFERENCE_DISPLAY: True},
+        data={"profile": PROFILE, "host": r.host, "port": r.port},
+    )
+    entry.add_to_hass(hass)
+    entry.runtime_data = r
+    await r.clock.open(entry)
+    now = time.monotonic()
+    r.values.update((item.key, (item, now)) for item in r.decoder.feed(calendar))
+    r.clock.received(now, True, True)
     r.writer = MagicMock()
     r.writer.is_closing.return_value = False
     r.writer.drain = AsyncMock()
     return r
 
 
+async def test_unchanged_ahead_value_cannot_confirm_even_after_minute_rollover(
+    hass, freezer
+):
+    freezer.move_to("2026-09-23T12:25:55+00:00")
+    await hass.config.async_set_time_zone("Europe/Berlin")
+    ahead = int.from_bytes(TARGET[8:12], "little") + 1
+    r = await runtime(hass, response(ahead.to_bytes(4, "little")))
+    written = asyncio.Event()
+    r.writer.write.side_effect = lambda _: written.set()
+    task = asyncio.create_task(r.sync_clock())
+    await asyncio.wait_for(written.wait(), 2)
+    assert not r.clock.confirmable(ahead)
+    freezer.move_to("2026-09-23T12:26:01+00:00")
+    assert not r.clock.confirmable(ahead)
+    r._set_writer(None)
+    with pytest.raises(HomeAssistantError):
+        await task
+    assert r.clock_bytes_confirmed == 0
+
+
+async def test_invalid_calendar_does_not_authorize_manual_correction(hass):
+    r = await runtime(hass, bytes.fromhex("2240002e030000080cc022022bcb"))
+    with pytest.raises(HomeAssistantError, match="invalid_calendar"):
+        await r.sync_clock()
+    r.writer.write.assert_not_called()
+
+
 @pytest.mark.parametrize("condition", ["disconnected", "stale", "closing"])
 async def test_unavailable_does_not_send(hass, condition):
-    r = runtime(hass)
+    r = await runtime(hass)
     if condition == "disconnected":
         r.connected = False
     elif condition == "stale":
@@ -129,11 +188,7 @@ async def test_unavailable_does_not_send(hass, condition):
 async def test_already_current_does_not_send(hass, freezer):
     freezer.move_to("2026-09-23T12:25:00+00:00")
     await hass.config.async_set_time_zone("Europe/Berlin")
-    r = runtime(hass)
-    r.values["uptime"] = (
-        Reading("uptime", int.from_bytes(TARGET[8:12], "little")),
-        r.values["uptime"][1],
-    )
+    r = await runtime(hass, response(TARGET[8:12]))
     await r.sync_clock()
     assert r.clock_sync_status == "already_current"
     r.writer.write.assert_not_called()
@@ -142,14 +197,14 @@ async def test_already_current_does_not_send(hass, freezer):
 async def test_calendar_is_rechecked_after_writer_drain(hass, freezer):
     freezer.move_to("2026-09-23T12:25:00+00:00")
     await hass.config.async_set_time_zone("Europe/Berlin")
-    r = runtime(hass)
+    r = await runtime(hass)
     started = asyncio.Event()
     drained = asyncio.Event()
     r.writer.write.side_effect = lambda _: started.set()
     r.writer.drain.side_effect = drained.wait
 
     task = asyncio.create_task(r.sync_clock())
-    await started.wait()
+    await asyncio.wait_for(started.wait(), 2)
     previous = r.values["uptime"]
     r.values["uptime"] = (
         Reading("uptime", int.from_bytes(TARGET[8:12], "little")),
@@ -168,10 +223,10 @@ async def test_calendar_is_rechecked_after_writer_drain(hass, freezer):
 
 @pytest.mark.parametrize("same_chunk", [True, False], ids=["same-read", "during-drain"])
 async def test_invalid_calendar_after_matching_receipt_cannot_confirm(hass, same_chunk):
-    await hass.config.async_set_time_zone("Europe/Berlin")
     local = datetime(2026, 9, 23, 14, 25, tzinfo=ZoneInfo("Europe/Berlin"))
-    reader = asyncio.StreamReader()
-    reader.feed_data(UNSET)
+    await hass.config.async_set_time_zone("Europe/Berlin")
+    reader = ReceiptReader()
+    reader.feed_data(OLD)
     writer = MagicMock()
     writer.is_closing.return_value = False
     drained = asyncio.Event()
@@ -182,14 +237,20 @@ async def test_invalid_calendar_after_matching_receipt_cannot_confirm(hass, same
     entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id="invalid-clock-unit",
+        options={CONF_P2_REFERENCE_DISPLAY: True},
         title="PROXON",
         data={"host": "gateway.test", "port": 4196, "profile": PROFILE},
     )
     entry.add_to_hass(hass)
     timeout = asyncio.timeout
     with (
-        patch("asyncio.open_connection", return_value=(reader, writer)),
-        patch("custom_components.proxon_hesp.coordinator.datetime") as clock,
+        patch(
+            "custom_components.proxon_hesp.hesp.transport.open_stream",
+            return_value=(reader, writer),
+        ),
+        patch(
+            "custom_components.proxon_hesp.p2_clock.datetime", wraps=datetime
+        ) as clock,
     ):
         clock.now.side_effect = lambda zone: local.astimezone(zone)
         assert await hass.config_entries.async_setup(entry.entry_id)
@@ -201,7 +262,7 @@ async def test_invalid_calendar_after_matching_receipt_cannot_confirm(hass, same
         ):
             task = asyncio.create_task(r.sync_clock())
             try:
-                await written.wait()
+                await asyncio.wait_for(written.wait(), 2)
                 matching = response(TARGET[8:12])
                 invalid = response(bytes.fromhex("ffffffff"))
                 if same_chunk:
@@ -244,7 +305,7 @@ async def test_invalid_calendar_after_matching_receipt_cannot_confirm(hass, same
     "failure", ["timeout", "disconnect", "cancel", "drain", "write"]
 )
 async def test_failures_never_retry_and_release_pending(hass, failure):
-    r = runtime(hass)
+    r = await runtime(hass)
     writer = r.writer
     written = asyncio.Event()
 
@@ -262,7 +323,7 @@ async def test_failures_never_retry_and_release_pending(hass, failure):
         side_effect=lambda _: timeout(0.02 if failure == "timeout" else 10),
     ):
         task = asyncio.create_task(r.sync_clock())
-        await written.wait()
+        await asyncio.wait_for(written.wait(), 2)
         if failure == "disconnect":
             r._set_writer(None)
         elif failure == "cancel":
@@ -286,11 +347,11 @@ async def test_failures_never_retry_and_release_pending(hass, failure):
 
 
 async def test_double_press_is_rejected_without_queue(hass):
-    r = runtime(hass)
+    r = await runtime(hass)
     written = asyncio.Event()
     r.writer.write.side_effect = lambda _: written.set()
     task = asyncio.create_task(r.sync_clock())
-    await written.wait()
+    await asyncio.wait_for(written.wait(), 2)
     with pytest.raises(HomeAssistantError, match="already in progress"):
         await r.sync_clock()
     r._set_writer(None)

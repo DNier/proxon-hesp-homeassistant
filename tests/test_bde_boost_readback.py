@@ -21,7 +21,11 @@ from custom_components.proxon_hesp.hesp.decoder import (
     Reading,
     decode_bde_boost,
 )
-from custom_components.proxon_hesp.hesp.transport import NoSupportedData, probe
+from custom_components.proxon_hesp.hesp.transport import (
+    NoSupportedData,
+    ReceiptReader,
+    probe,
+)
 from tests.test_intensive_ventilation import OFF, ON, checked_frame
 from tools.replay_diagnosis import replay
 
@@ -118,7 +122,10 @@ async def test_reply_only_cannot_validate_gateway():
     reader.feed_data(DIRECT_ON * 3)
     writer = MagicMock()
     writer.wait_closed = AsyncMock()
-    with patch("asyncio.open_connection", return_value=(reader, writer)):
+    with patch(
+        "custom_components.proxon_hesp.hesp.transport.open_stream",
+        return_value=(reader, writer),
+    ):
         with pytest.raises(NoSupportedData):
             await probe("gateway.test", 4196, timeout=0.02)
     writer.write.assert_not_called()
@@ -126,7 +133,7 @@ async def test_reply_only_cannot_validate_gateway():
 
 
 async def test_real_ha_diagnostics_separate_from_sensor_and_transport(hass, frames):
-    reader = asyncio.StreamReader()
+    reader = ReceiptReader()
     reader.feed_data(frames["0xe1"] + OFF)
     writer = MagicMock()
     writer.wait_closed = AsyncMock()
@@ -138,7 +145,10 @@ async def test_real_ha_diagnostics_separate_from_sensor_and_transport(hass, fram
         options={CONF_P2_REFERENCE_DISPLAY: True},
     )
     entry.add_to_hass(hass)
-    with patch("asyncio.open_connection", return_value=(reader, writer)):
+    with patch(
+        "custom_components.proxon_hesp.hesp.transport.open_stream",
+        return_value=(reader, writer),
+    ):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
         runtime = entry.runtime_data

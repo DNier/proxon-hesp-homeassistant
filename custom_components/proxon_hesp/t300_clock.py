@@ -13,6 +13,8 @@ from math import ceil, floor
 from typing import Literal
 from zoneinfo import ZoneInfo
 
+from .clock_observation import unique_local
+
 
 class ClockDisplayError(ValueError):
     """A complete D06 reply that cannot identify a unique local minute."""
@@ -141,12 +143,14 @@ def _compare_display(clock: T300Clock, start_utc: datetime) -> dict:
     host = clock.observed_at_local.replace(second=0, microsecond=0)
     if start_utc < host.astimezone(UTC):
         return {"status": "ha_minute_changed", "differences": None}
+    if not unique_local(host, host.tzinfo):
+        return {"status": "ambiguous_host_minute", "differences": None}
 
     device = clock.device_minute
     differences = _differences(device, host, "ha")
     if not differences:
         return {"status": "same_minute", "differences": {}}
-    behind = device.astimezone(UTC) < host.astimezone(UTC)
+    behind = device.replace(tzinfo=None) < host.replace(tzinfo=None)
     return {
         "status": "device_behind" if behind else "device_ahead",
         "differences": differences,
@@ -163,6 +167,14 @@ def describe_clock(
 ) -> dict:
     """Describe one observation without assuming a device second or a write order."""
     clock = decode_clock(words, timezone=timezone, observed_at=end)
+    return describe_observation(clock, start, preview_minute=preview_minute)
+
+
+def describe_observation(
+    clock: T300Clock, start: datetime, *, preview_minute: datetime | None = None
+) -> dict:
+    """Keep the target preview and the HA comparison on the same D06 reading."""
+    timezone = clock.observed_at_local.tzinfo
     if start.utcoffset() is None:
         raise ValueError("invalid_clock_interval")
     start_utc = start.astimezone(UTC)
@@ -195,4 +207,12 @@ def describe_clock(
             "iso_weekday": preview_minute.isoweekday(),
             "differences": _differences(clock.device_minute, preview_minute, "target"),
         }
+    status = result["display_comparison"]["status"]
+    # A signed difference of the displayed minutes, not elapsed UTC time.
+    # An unambiguous D06 value alone cannot disambiguate a repeated HA hour.
+    result["device_minus_ha_minutes"] = None
+    if status in ("same_minute", "device_behind", "device_ahead"):
+        host = clock.observed_at_local.replace(tzinfo=None, second=0, microsecond=0)
+        delta = clock.device_minute.replace(tzinfo=None) - host
+        result["device_minus_ha_minutes"] = int(delta.total_seconds() // 60)
     return result

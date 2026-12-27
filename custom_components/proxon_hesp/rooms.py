@@ -103,7 +103,7 @@ async def async_setup_rooms(hass, entry, add_entities, platform):
             if identity in entities:
                 entity = entities[identity]
                 entity.room = room
-                if entity.hass:
+                if entity.can_refresh:
                     entity.bind_sources()
                     entity.async_write_ha_state()
             else:
@@ -191,6 +191,7 @@ class RoomEntity(Entity):
         self.room = room
         self.key = key
         self._unsubscribe_sources = None
+        self._bound_ids = None
         self._attr_unique_id = f"{room_device_id(entry, room)}_{key}"
         self._attr_translation_key = f"room_{key}"
         self._attr_device_info = DeviceInfo(
@@ -211,29 +212,49 @@ class RoomEntity(Entity):
             async_track_time_interval(self.hass, self.refresh, timedelta(seconds=30))
         )
 
+    @property
+    def can_refresh(self):
+        # HA may queue callbacks before disabling or removing an entity. Its
+        # cached registry entry and hass reference can outlive that change.
+        if self._bound_ids is None or self.registry_entry is None:
+            return False
+        current = er.async_get(self.hass).async_get(self.entity_id)
+        return bool(
+            current and not current.disabled and current.id == self.registry_entry.id
+        )
+
     @callback
     def registry_changed(self, event):
-        self.bind_sources()
-        self.async_write_ha_state()
+        if self.room.get("entity_refs") and self.can_refresh and self.bind_sources():
+            self.async_write_ha_state()
 
     @callback
     def unbind_sources(self):
+        self._bound_ids = None
         if self._unsubscribe_sources:
             self._unsubscribe_sources()
             self._unsubscribe_sources = None
 
     @callback
     def bind_sources(self):
+        """Rebind only if the resolved identities changed, including deletion."""
+        resolved = tuple(
+            resolve(self.hass, self.room, value) for value in source_ids(self.room)
+        )
+        if resolved == self._bound_ids:
+            return False
         self.unbind_sources()
-        ids = [resolve(self.hass, self.room, value) for value in source_ids(self.room)]
-        if ids := [value for value in ids if value]:
+        self._bound_ids = resolved
+        if ids := [value for value in resolved if value]:
             self._unsubscribe_sources = async_track_state_change_event(
                 self.hass, ids, self.refresh
             )
+        return True
 
     @callback
     def refresh(self, _event):
-        self.async_write_ha_state()
+        if self.can_refresh:
+            self.async_write_ha_state()
 
     def source_state(self, entity_id):
         resolved = resolve(self.hass, self.room, entity_id)
