@@ -1406,9 +1406,17 @@ def _check_action_upgrade(baseline, actions, stage):
         "get_p2_receive_timing",
         "reconcile_bde_eco_level",
         "read_bde_permissions",
+        "read_bde_mode",
+        "read_bde_boost_preset",
         "read_bde_eco_level",
         "set_bde_mode",
+        "sync_t300_clock",
     }
+    clock = actions["sync_t300_clock"]["fields"]
+    assert set(clock) == {"config_entry_id", "confirm"}
+    assert all(field["required"] for field in clock.values())
+    assert "boolean" in clock["confirm"]["selector"]
+    assert "default" not in clock["confirm"]
     eco = actions["reconcile_bde_eco_level"]["fields"]["fixed_level"]
     assert eco["selector"]["select"]["options"] == ["1", "2", "3", "4"]
     form = actions["set_bde_mode"]["fields"]

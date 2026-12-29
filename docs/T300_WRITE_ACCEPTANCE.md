@@ -15,7 +15,9 @@ Other loads share this meter. These observations support the relay report
 but leave the high-temperature schedule, completed cycle and behavior on
 other firmware unverified.
 
-The old +2 minute experiment has been retired. Clock access is read-only.
+The old +2 minute experiment has been retired. Automatic clock checks only
+read the device. A separate [manual correction](T300.md#t300-uhr-auf-ha-zeit-stellen)
+requires explicit confirmation by an administrator.
 
 ## Individual permissions in the T300 options
 
@@ -40,7 +42,7 @@ Version 0.17.2 ships the combined profile as a stable option for software 0038.
 Selecting `esphome_reference_combined` explicitly enables four switches and
 three numbers. The [seven settings](T300.md#gemeinsames-bedienprofil) share
 one connection, one operation lock and one pending-command journal. No
-stored option grants an H201 write in this profile. A profile change neither
+stored option grants a clock write in this profile. A profile change neither
 sends commands nor resolves earlier ones.
 
 Before each change, the owner checks I81, H39 and the relevant regular
@@ -217,9 +219,9 @@ not authorization.
    not an automatic reset. On an uncertain result, stop and retain the pending
    operation; reconnect/read/reconcile only explicitly.
 5. Compare all seven clock fields with the device and check natural minute
-   transitions. The old H201 action is unavailable. Before introducing a new
-   correction path, establish the update procedure, partial-update handling,
-   timezone rules, weekday mapping, persistence and DST behavior independently.
+   transitions. The old H201 action is unavailable. For the new manual action,
+   verify each write path, the handling of partial updates, timezone rules,
+   weekday mapping, persistence and DST behavior independently.
 
 After acceptance, release the approved extension normally and install it through
 Marketplace. Preserve existing entities and user metadata. Synthetic transport,
@@ -242,8 +244,20 @@ baseline for a later write. No target is saved with the raw device reply.
 This section describes the migration of the former experiment. In 0.18.1
 `qualify_t300_clock_minute` could request a single +2 minute H201 change from
 an initial minute of 10–50. The service and option controls have been removed.
-The writer and journal refuse new H201 operations. The strict port rejects
-calendar writes to H200–206 in every mode.
+The retired action cannot create new intents.
+
+From 1.0.0rc2, administrators can explicitly confirm a one-time correction
+with `proxon_hesp.sync_t300_clock` on the combined connection for software
+0038. Home Assistant uses its current local time in `Europe/Berlin`. The
+date and weekday must match and the tank must use the 24-hour format.
+The action writes only the differing fields in a single request. It uses
+FC06 for H200 (hour) or H201 (minute) and FC16 for both registers together.
+It never writes the date or retries a write. H200 writes and the combined
+FC16 request still need verification on a physical tank.
+
+The general writer still rejects calendar addresses. A verified correction
+requires an acknowledgement and two complete matching H200–206 readbacks.
+An outstanding request blocks further writes.
 
 Existing `t300_clock_minute_qualification` flags grant no rights, including
 clock synchronization. A saved `esphome_reference_clock` profile retains
@@ -270,7 +284,7 @@ guard to downgrade. Rollback requires a decoder-compatible build, or explicitly
 disabled controls with the complete history preserved for operator investigation;
 read-only recovery does not resolve an uncertain write.
 
-Only `reconcile_t300_clock_minute` can resolve an old H201 operation.
+Only `reconcile_t300_clock_minute` can resolve a pending D06 operation.
 Provide the pending operation ID and exactly one current display value,
 either `expected_datetime` (local 24-hour time, e.g. `"2026-01-02 16:13"`)
 or seven `expected_words` in H200–206 order (e.g. `[16, 13, 5, 2, 1, 26, 1]`).

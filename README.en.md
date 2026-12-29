@@ -7,11 +7,14 @@ the system.
 
 This is an independent community project. [Deutsche Hauptdokumentation](README.md)
 
-**1.0.0rc1 is a pre-release for the P2 with BDE and the T300 with
-software 0038.** Keep your existing entries when upgrading from 0.24.0
+**1.0.0rc2 is a pre-release for the P2 with BDE and the T300 with
+software 0038.** Two [manual panel queries](docs/BDE_READBACKS.md)
+let you compare the operating mode and inspect the boost preset.
+Keep your existing entries when upgrading from 0.24.0
 or rolling back. Export P2 recordings before restarting Home Assistant.
 Permissions remain individually selectable. Set the intensive ventilation
-preset on the BDE. T300 clock checks are read-only.
+preset on the BDE. Administrators can [set the T300 hour and minute](docs/T300.md#t300-uhr-auf-ha-zeit-stellen)
+to local Home Assistant time with a separate confirmation.
 
 Check the [release notes](RELEASE_NOTES.md) for your installed version.
 
@@ -239,7 +242,11 @@ enable **Check clock after a reading gap** or **Check clock at daylight saving c
 independently. Either [check](docs/T300.md#uhr-automatisch-prüfen) enables
 additional readings. Two optional sensors show
 the last reliable [clock comparison](docs/T300.md#t300-uhr-mit-home-assistant-vergleichen)
-since the entry was loaded. The T300 clock cannot be set from HA.
+since the entry was loaded. An administrator can separately
+[correct the hour and minute](docs/T300.md#t300-uhr-auf-ha-zeit-stellen)
+with `proxon_hesp.sync_t300_clock` when the date and weekday match.
+The hour write and the combined write still need verification on a physical
+tank. Automatic checks stay read-only.
 The [individual grants](docs/T300_CONTROL_QUALIFICATION.md) have been tested
 offline. Verification of this selection on a physical tank is pending.
 See [control and acceptance limits](docs/T300_WRITE_ACCEPTANCE.md).

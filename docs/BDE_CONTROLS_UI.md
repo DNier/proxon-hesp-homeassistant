@@ -205,6 +205,16 @@ A single direct reply triggers an immediate comparison and expires after
 command status for the outcome of an operation. Room thermostats and
 schedules remain independent.
 
+## Checking the mode and boost preset
+
+With the relevant control enabled and permission to use its entity,
+choose the P2 entry for either [one-shot query](BDE_READBACKS.md).
+`proxon_hesp.read_bde_mode` compares the regular mode with the direct
+word from the panel. `proxon_hesp.read_bde_boost_preset` reads the saved
+preset in Comfort without starting a run. Both use the shared connection
+and require a safe window. Neither action can change a setting, settle a
+pending write or start automatic polling.
+
 ## Intensive ventilation timer
 
 **Intensive ventilation and preset (Comfort)** uses the existing switch

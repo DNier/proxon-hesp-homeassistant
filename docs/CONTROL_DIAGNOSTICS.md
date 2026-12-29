@@ -13,12 +13,12 @@ belegt weder eine Gerätefunktion noch eine Schreibfreigabe.
 | P2 Bedienung | [Fünf einzeln freigegebene Funktionen](P2_CONTROL_QUALIFICATION.md), Sperren und gesonderter Abgleich für Eco | Der Versuchsstatus bleibt bis zur Abnahme am Gerät sichtbar. Ein Wechsel ohne gesicherten Erhalt der Freigaben ist gesperrt. |
 | T300 I47 bis I56 | [Einmalige Rohwortabfrage](T300.md) ausschließlich im vorgesehenen Leseprofil | Keine Entität, Einheit oder Berechnung aus diesen unbestätigten Zählern. |
 | T300 I59 und I60 | [Beobachteter Übertrag](T300_REGISTER_MATRIX.md) im vollständigen Leseblock. Die Diagnose berechnet die Zeit aus beiden Wörtern. | Der Zweck bleibt offen. Daraus entsteht keine Anzeige für Energieverbrauch, Hygiene oder einen Wartungstermin. |
-| T300 D06 | [Uhrenvergleich und Abgleich offener Minutenaufträge](T300_CONTROL_QUALIFICATION.md#024--uhr-getrennt-freigeben) | Der frühere Minuten-Schreibtest ist stillgelegt. Ein Altauftrag erfordert den ausdrücklichen Leseabgleich. |
+| T300 D06 | [Uhrenvergleich und manuelle Korrektur](T300.md#t300-uhr-auf-ha-zeit-stellen) | Das Schreiben der Stunde und die gemeinsame Änderung beider Werte sind am Gerät noch ungeprüft. Offene Aufträge erfordern den ausdrücklichen Leseabgleich. |
 
 ## Welche Aktionen greifen auf das Gerät zu?
 
 Alle Namen in der Tabelle gehören zur Kategorie `proxon_hesp`. Die Tabelle
-beschreibt die 15 eigenen Aktionen der Integration. Für die Bedienelemente
+beschreibt die 18 eigenen Aktionen der Integration. Für die Bedienelemente
 wie Schalter und Zahlenfelder gelten die separaten Freigaben der
 [P2](BDE_CONTROLS_UI.md) und der [T300](T300.md#t300-bedienen-oder-prüfen).
 
@@ -26,6 +26,8 @@ wie Schalter und Zahlenfelder gelten die separaten Freigaben der
 |---|---|
 | `mark_observation`, `start_event_capture` | Markierung oder Aufnahme für den laufenden P2-Empfang. Keine Geräteabfrage. |
 | `get_p2_receive_timing` | Zeigt den bisherigen P2-Empfang. Optional misst `observe_readiness` 15 Sekunden lang die [lokale Wartezeit](DIAGNOSTICS.md#empfangszeiten-der-p2). `observe_boost_sequence` vergleicht 45 Sekunden lang zusätzlich die [Zeitfenster der Intensivlüftung](DIAGNOSTICS.md#vier-zeitfenster-für-die-intensivlüftung). Nur für Administratoren, ohne Geräteabfrage. |
+| `read_bde_mode` | Vergleicht einmal die BDE-Antwort mit der Betriebsart im laufenden Empfang. Ändert weder Modus noch Freigaben. |
+| `read_bde_boost_preset` | Liest in Komfort einmal die Vorwahl. Startet keine Lüftung und verändert keinen Timer. |
 | `read_bde_eco_level` | Liest in Eco Winter oder Eco Sommer einmal die gespeicherte Wahl am BDE und zeigt Anforderung und Reglerstufe separat. Sendet keinen Stellbefehl und hebt keine Sperre auf. |
 | `read_bde_permissions` | Fragt in Komfort beide Freigaben einmalig ab. Kann einen offenen Wärmeelementauftrag abgleichen. Sendet keinen Stellbefehl. |
 | `set_bde_mode` | Prüft die Felder der Zielbetriebsart. Kann mit eigener Berechtigung die Wärmeelementfreigabe in Komfort ändern. Bei ungeklärtem Wechsel oder abweichender Kühlwahl entfällt der gesamte Auftrag. |
@@ -35,8 +37,9 @@ wie Schalter und Zahlenfelder gelten die separaten Freigaben der
 | `stop_t300_acquisition`, `read_t300_acquisition` | Beendet die Aufzeichnung oder liefert vorhandene Datensätze. Keine zusätzliche Geräteabfrage. |
 | `read_t300_counter_words` | Liest I47 bis I56 einmalig am Gerät. Das Ergebnis enthält Rohwörter ohne bestätigte Einheit. |
 | `read_t300_clock` | Liest den Gerätekalender. Auch ein Vergleich mit einer vorgegebenen Uhrzeit bleibt lesend. |
+| `sync_t300_clock` | Ein Administrator kann nach ausdrücklicher Bestätigung Stunde und Minute auf HA-Ortszeit stellen. Datum und Wochentag müssen stimmen. [Voraussetzungen und Rücklesung](T300.md#t300-uhr-auf-ha-zeit-stellen) |
 | `reconcile_t300_command` | Klärt einen offenen Auftrag mit der Vorgangs-ID und dem abgelesenen Wert. Im erweiterten Leseprofil wartet HA auf die reguläre Abfrage. Mit aktiver Bedienung können zusätzliche Leseabfragen erfolgen. |
-| `reconcile_t300_clock_minute` | Liest zur Klärung eines früheren Minutenauftrags den Kalender erneut. Es erfolgt keine Rückstellung. |
+| `reconcile_t300_clock_minute` | Liest zur Klärung eines offenen Uhrauftrags den vollständigen Kalender zweimal. Es erfolgt keine Rückstellung. |
 
 Beim Wechsel von 0.18.1 die frühere Aktion `qualify_t300_clock_minute` aus
 Automationen entfernen. Die beiden Aktionen zum Uhrenvergleich und zur

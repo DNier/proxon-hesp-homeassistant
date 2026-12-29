@@ -9,11 +9,15 @@ Das Projekt wird unabhängig von Zimmermann entwickelt. Der Hersteller
 unterstützt die [externe HESP-Auswertung](docs/MANUFACTURER_INFORMATION.md)
 nicht. [English overview](README.en.md)
 
-**1.0.0rc1 ist eine Vorabversion für die P2 mit BDE und die T300 mit
-Software 0038.** Für den [Wechsel von 0.24.0 und zurück](docs/CONTROL_UPGRADE.md#wechsel-zwischen-0240-und-100rc1)
+**1.0.0rc2 ist eine Vorabversion für die P2 mit BDE und die T300 mit
+Software 0038.** In HA kannst du jetzt die [Betriebsart am BDE
+abfragen](docs/GETTING_STARTED.md#betriebsart-am-bde-vergleichen) und die
+[Vorwahl der Intensivlüftung lesen](docs/GETTING_STARTED.md#zeit-der-intensivlüftung-anzeigen).
+Für den [bisherigen Wechsel zwischen 0.24.0 und RC1](docs/CONTROL_UPGRADE.md#wechsel-zwischen-0240-und-100rc1)
 behalte die vorhandenen Einträge. Exportiere P2-Aufnahmen vor dem Neustart.
 Die Bedienrechte bleiben einzeln wählbar. Die Vorwahl der Intensivlüftung
-änderst du am BDE. Die T300-Uhr lässt sich in HA nur vergleichen.
+änderst du am BDE. Für die T300 gibt es eine manuelle
+[Korrektur von Stunde und Minute nach HA-Zeit](docs/T300.md#t300-uhr-auf-ha-zeit-stellen).
 
 Die [Versionshinweise](RELEASE_NOTES.md) zeigen, welche Funktionen
 deine installierte Version enthält.
@@ -168,7 +172,10 @@ lassen sich **Uhr nach Lesepause prüfen** und **Uhr bei Zeitumstellung prüfen*
 einzeln einschalten. Jede dieser [Prüfungen](docs/T300.md#uhr-automatisch-prüfen)
 aktiviert auch die zusätzlichen Messwerte. Zwei optionale Sensoren zeigen
 den [letzten eindeutigen Uhrvergleich](docs/T300.md#t300-uhr-mit-home-assistant-vergleichen)
-seit dem Laden des Eintrags. Die T300-Uhr lässt sich darüber nicht verstellen.
+seit dem Laden des Eintrags. Die automatischen Prüfungen bleiben rein lesend.
+Mit `proxon_hesp.sync_t300_clock` können Administratoren Stunde und Minute
+einmalig korrigieren, wenn Datum und Wochentag stimmen. Das Schreiben der
+Stunde und die gemeinsame Änderung beider Werte sind am Gerät noch ungeprüft.
 [Hinweise zum Versionswechsel](docs/GETTING_STARTED.md#updates-und-bestehende-installationen) ·
 [Technische Abnahmegrenzen (Englisch)](docs/T300_WRITE_ACCEPTANCE.md) ·
 [Umfang und Einrichtung](docs/T300.md)

@@ -213,6 +213,17 @@ read_t300_clock:
     preview_datetime:
       selector:
         datetime:
+sync_t300_clock:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: proxon_hesp
+    confirm:
+      required: true
+      selector:
+        boolean:
 reconcile_t300_clock_minute:
   fields:
     config_entry_id:
@@ -230,6 +241,20 @@ reconcile_t300_clock_minute:
     expected_words:
       selector:
         object:
+read_bde_mode:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: proxon_hesp
+read_bde_boost_preset:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: proxon_hesp
 read_bde_eco_level:
   fields:
     config_entry_id:

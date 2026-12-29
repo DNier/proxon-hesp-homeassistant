@@ -2,8 +2,8 @@
 
 Only explicit control setup constructs this controller. Passing the default
 native ModbusUnit directly fails before I/O; the strict owner requires a
-completed exclusive setup handover and a durable write guard. D06 calendar
-access is read-only, including reconciliation of previously pending commands.
+completed exclusive setup handover and a durable write guard. The explicit HA
+clock action can correct H201 only. Reconciliation remains read-only.
 """
 
 import asyncio
@@ -11,21 +11,24 @@ import re
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Protocol
 
 from .t300_clock_qualification import (
-    CAPABILITY as CLOCK_MINUTE,
-)
-from .t300_clock_qualification import (
+    BERLIN,
     MAX_SECONDS,
     CalendarObservation,
     ClockCheck,
     ClockMinuteResult,
     before_deadline,
     calendar_words,
+    clock_time_intent,
     read_block_calendar,
     read_calendar,
+)
+from .t300_clock_qualification import (
+    CAPABILITY as CLOCK_MINUTE,
 )
 from .t300_settings import SETTINGS
 
@@ -35,6 +38,7 @@ if TYPE_CHECKING:
 from .t300_write_plan import (
     SingleRegisterIntent,
     WriteRange,
+    propose_clock,
     propose_d04,
     propose_target_temperature,
 )
@@ -973,6 +977,138 @@ class T300Commands:
             trace=trace,
         )
 
+    async def sync_clock(self, now: Callable[[], datetime]) -> ClockMinuteResult:
+        """Set HA local time to the minute, retaining the device date and format."""
+        generation = self._generation
+        guard = self.write_guard
+        write = getattr(self.port, "write_clock_once", None)
+        if (
+            self._reference_control != "combined"
+            or not self.policy.enabled
+            or not self.policy.allowed_capabilities
+            or self.inhibited
+            or guard is None
+            or not callable(write)
+            or self.port.single_frame_writes_verified is not True
+            or self.operation_lock.locked()
+        ):
+            raise CommandRejected("t300_write_readiness_unavailable")
+
+        deadline = time.monotonic() + MAX_SECONDS
+        operation_id = None
+
+        def check_current():
+            self._lifecycle_gate(generation)
+            self._check_clock_request()
+            pending = guard.pending
+            if (
+                not self._can_write()
+                or not guard.ready
+                or self._unconfirmed is not None
+                or (pending["operation_id"] if pending else None) != operation_id
+                or time.monotonic() >= deadline
+            ):
+                raise CommandRejected("t300_write_readiness_unavailable")
+
+        def ha_words():
+            proposal = propose_clock(now(), timezone=BERLIN, before_format=1)
+            return tuple(value for _, value in proposal.readback_expectation)
+
+        check_source = _source_check(self.port, "t300_source_changed", check_current)
+        async with self.operation_lock:
+            check_current()
+            await before_deadline(self._preflight(check_source), deadline)
+            target = ha_words()
+            before = await self._clock_observation(
+                deadline, check_source, ClockCheck("before", target, None)
+            )
+            if ha_words() != target:
+                raise CommandRejected("clock_minute_boundary")
+            if before.words == target:
+                return self._confirmed(
+                    ClockMinuteResult(
+                        "unchanged",
+                        target[1],
+                        before.words,
+                        before.words,
+                        False,
+                        False,
+                        before_observation=before,
+                        after_observations=(before,),
+                    )
+                )
+            if before.words[2:] != target[2:]:
+                raise CommandRejected("t300_clock_calendar_differs")
+            plan = clock_time_intent(before.words, *target[:2])
+            attempted = acknowledged = False
+            after = None
+
+            def check_minute():
+                check_source()
+                if (
+                    ha_words() != target
+                    or time.monotonic_ns() - before.requests[-1].end_monotonic_ns
+                    > 2_000_000_000
+                ):
+                    raise CommandRejected("t300_setting_preflight_expired")
+
+            def dispatch():
+                nonlocal attempted
+                check_minute()
+                if attempted:
+                    raise CommandRejected("t300_command_intent_revoked")
+                attempted = True
+
+            check_minute()
+            operation_id = await guard.arm(plan.guard_intent())
+            try:
+                await before_deadline(write(plan, before_dispatch=dispatch), deadline)
+                acknowledged = True
+                check_source()
+                after = await self._clock_observation(
+                    deadline, check_source, ClockCheck("after", target, operation_id)
+                )
+                if not attempted or after.words != target or ha_words() != target:
+                    raise ValueError("clock_readback_mismatch")
+                await guard.resolve(
+                    operation_id,
+                    {
+                        "after_words": list(after.words),
+                        "acknowledged": True,
+                        "error_code": None,
+                    },
+                )
+            except Exception as exc:
+                result = ClockMinuteResult(
+                    "unconfirmed",
+                    plan.requested_raw,
+                    before.words,
+                    after.words if after else None,
+                    attempted,
+                    acknowledged,
+                    _error_code(exc),
+                    operation_id,
+                    address=plan.address,
+                    before_observation=before,
+                    after_observations=(after,) if after else (),
+                )
+                self._unconfirmed = self.last_result = result
+                raise CommandUnconfirmed(result) from exc
+            return self._confirmed(
+                ClockMinuteResult(
+                    "verified",
+                    plan.requested_raw,
+                    before.words,
+                    after.words,
+                    True,
+                    True,
+                    operation_id=operation_id,
+                    address=plan.address,
+                    before_observation=before,
+                    after_observations=(after,),
+                )
+            )
+
     async def reconcile_clock_minute(
         self, *, expected_words: list[int], expected_operation_id: str
     ) -> ClockMinuteResult:
@@ -1087,6 +1223,7 @@ async def reconcile_clock_readback(
             False,
             "explicit_read_reconciliation",
             expected_operation_id,
+            address=intent["address"],
             after_observations=(observed,),
         )
         check_current()

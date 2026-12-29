@@ -434,9 +434,16 @@ Schreibfreigabe entstehen dadurch nicht.
 
 Die frühere [Minutenprüfung (Englisch)](T300_WRITE_ACCEPTANCE.md#bounded-h201-minute-qualification)
 ist stillgelegt. Die Aktion `proxon_hesp.qualify_t300_clock_minute` entfällt.
-Die Integration kann weder neue D06-Aufträge anlegen noch über den
-[Gerätezugriff](../custom_components/proxon_hesp/t300_strict_port.py)
-H200 bis H206 schreiben. Alte Optionswerte haben keine Wirkung auf die Uhr.
+Ab 1.0.0rc2 erlaubt eine [neue manuelle Aktion](T300.md#t300-uhr-auf-ha-zeit-stellen)
+im kombinierten Bedienprofil die Korrektur von Stunde und Minute nach HA-Ortszeit.
+Datum und Wochentag müssen stimmen. Für H200 per FC06 und für H200 und H201
+gemeinsam per FC16 steht der Gerätenachweis aus. Der allgemeine Schreibzugriff
+auf Kalenderregister bleibt gesperrt.
+
+Bei einem weiteren Displayvergleich stimmten zwei Ablesungen von D06 mit
+H201 überein. Der sichtbare Wechsel lag zwischen der letzten Lesung der
+alten und der ersten Lesung der nächsten Minute. Ein fester Versatz von
+einer Minute zwischen Register und Display lässt sich daraus nicht ableiten. Alte Optionswerte haben keine Wirkung auf die Uhr.
 Das bisherige D06-Einzelprofil bleibt bei sieben Leseblöcken ohne zusätzlichen
 Zählerabruf. Im Basisprofil bleibt eine vorhandene D04-Berechtigung unabhängig
 davon wirksam. Beim Rückweg zu 0.18.1 können unveränderte D06-Altoptionen
@@ -565,13 +572,13 @@ Auch die erste fehlgeschlagene Prüfung hat einen eigenen Status.
 Bei verschiedenen UTC-Versätzen zeigt die Diagnose `offset_transition`.
 Die Differenz in angezeigten Minuten allein belegt dann keine Gangabweichung.
 
-**Vor einer späteren Freigabe zur Synchronisierung**
+**Offene Nachweise zur Uhrkorrektur**
 
 - Erst Stunde, Minute, Wochentag, Tag, Monat, Jahr und Anzeigeformat gegen
   D06 prüfen, auch bei einem natürlichen Minutenwechsel. [H206 (Englisch)](T300_REGISTER_INVENTORY.md#d06-clock-read-only-candidates)
   ist als Format vorgesehen. Sekunden und ein Sommerzeitregister sind unbelegt.
-- Vor der manuellen HA-Korrektur Schreibverfahren und Umgang mit Teiländerungen
-  klären. Vollständigen Kalender, Wochentag, unverändertes Format und
+- Die drei Schreibfälle und den Umgang mit Teiländerungen getrennt
+  prüfen. Vollständigen Kalender, Wochentag, unverändertes Format und
   Speicherung am Gerät prüfen. Tageswechsel, Zeitumstellung, unklare Ortszeit,
   Verbindungsabbruch und Neustart zuerst offline abdecken.
 - Optionale Automatik bei Zeitumstellung und nach längerer Lesepause getrennt prüfen.
@@ -630,7 +637,7 @@ Zehntelwerte auch nach einer Rückstellung nicht mehr laden.
 Offene Aufträge sperren weitere Änderungen über Neustart und Profilwechsel
 hinweg. Den [lesenden Abgleich](T300.md#offene-aufträge-im-leseprofil-klären)
 mit Vorgangs-ID und aktueller Displayanzeige erhalten. Für die sieben
-Einstellungen gilt `proxon_hesp.reconcile_t300_command`, für alte D06-Aufträge
+Einstellungen gilt `proxon_hesp.reconcile_t300_command`, für offene D06-Aufträge
 `proxon_hesp.reconcile_t300_clock_minute` mit zwei vollständigen, passenden
 Kalenderlesungen. Der Abgleich ersetzt kein fehlendes Echo. Keine automatische
 Wiederholung oder Rückstellung. Das aktuelle Journal auch beim Rückweg

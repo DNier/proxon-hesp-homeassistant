@@ -43,8 +43,10 @@ from .hesp.bde_timing import PASSIVE_TICK_SECONDS, BdeTiming
 from .hesp.bde_transaction import (
     TIMEOUT,
     BdeTransaction,
+    BoostPresetRead,
     EcoSelectionRead,
     FeedbackMismatch,
+    ModeRead,
 )
 from .hesp.bde_window import (
     CYCLE_START,
@@ -59,6 +61,7 @@ from .hesp.decoder import (
     BDE_DURATION_KEY,
     BDE_FAN_POINTS,
     BDE_MODE_KEY,
+    BDE_MODES,
     BDE_TARGET_KEY,
     ECO_LEVELS,
     ECO_MODES,
@@ -1081,6 +1084,46 @@ class BdeSession:
         self._result = None
         return await self._execute("eco_level", None, context, read_only=True)
 
+    async def read_mode(self, context: Context) -> dict:
+        """Read 0191 under the mode grant, without planning a mode change."""
+        self._result = None
+        return await self._execute("mode", None, context, read_only=True)
+
+    async def read_boost_preset(self, context: Context) -> dict:
+        """Use the boost switch's grant and entity permissions for a single GET."""
+        self._result = None
+        return await self._execute("boost", None, context, read_only=True)
+
+    def _baseline(self, key: str, read_only: bool):
+        if read_only and key == "boost":
+            return self._preset_active()
+        if read_only and key == "mode":
+            mode = self.runtime.control_input("operating_mode")
+            return (
+                mode.value
+                if mode and bde_operating_conditions(self.runtime, key)
+                else None
+            )
+        return bde_current_value(self.runtime, key)
+
+    def _preset_active(self) -> bool | None:
+        """A duration GET needs the Comfort run state, never a write baseline."""
+        mode = self.runtime.control_input("operating_mode")
+        request = self.runtime.control_input("fan_level")
+        boost = self.runtime.control_input("intensive_ventilation")
+        if (
+            mode
+            and mode.value == "comfort"
+            and boost
+            and type(boost.value) is bool
+            and request
+            and type(request.value) is int
+            and request.value == (4 if boost.value else 3)
+            and bde_operating_conditions(self.runtime, "boost")
+        ):
+            return boost.value
+        return None
+
     def _eco_inputs(self) -> tuple[str, int] | None:
         mode = self.runtime.control_input("operating_mode")
         request = self.runtime.control_input("fan_level")
@@ -1116,6 +1159,8 @@ class BdeSession:
                 ):
                     raise ValueError("Invalid fixed Eco level")
                 action = None
+            elif read_only and key in ("boost", "mode"):
+                action = None
             elif key == "duration":
                 if not bde_preset.P2_PRESET_VERIFIED or not known_preset(value):
                     raise ValueError("Duration not verified on this panel")
@@ -1143,7 +1188,7 @@ class BdeSession:
                 raise _error("busy")
         if not revision.matches(self.entry):
             raise _error("unavailable")
-        current = bde_current_value(self.runtime, key)
+        current = self._baseline(key, read_only)
         if key == "ptc":
             if not heat_ready(self.runtime) or self._fan_conflict(key, value):
                 raise _error("unavailable")
@@ -1166,6 +1211,10 @@ class BdeSession:
                 )
         elif current is None:
             raise _error("unavailable")
+        elif key == "mode" and read_only:
+            action = ModeRead(current, time.monotonic())
+        elif key == "boost" and read_only:
+            action = BoostPresetRead(current, time.monotonic())
         self._refusal = None
         if (
             key == "eco_level"
@@ -1183,7 +1232,7 @@ class BdeSession:
         # contains no PTC or cooling field. The recorded 0191/020A changes
         # have no independent before/after record of either stored option.
         # Check before reserving the journal or requesting any readback.
-        if key == "mode":
+        if key == "mode" and not read_only:
             try:
                 plan_change(
                     PanelSettings(current),
@@ -1282,7 +1331,7 @@ class BdeSession:
                         and (key != "eco_level" or self._eco_inputs() == inputs)
                         and (
                             isinstance(action, EcoSelectionRead)
-                            or bde_current_value(self.runtime, key) == current
+                            or self._baseline(key, read_only) == current
                         )
                         and not (
                             key == "eco_level"
@@ -1306,6 +1355,36 @@ class BdeSession:
                     or self._unprocessed_input()
                 ):
                     raise _error("aborted")
+                if isinstance(action, ModeRead):
+                    raw = action.raw_selection
+                    direct = BDE_MODES.get(raw)
+                    if (
+                        raw is None
+                        or self._baseline(key, read_only) != current
+                        or direct is not None
+                        and direct != current
+                    ):
+                        raise _error("aborted")
+                    return {"mode": current, "raw_0191": raw, "readback_mode": direct}
+                if isinstance(action, BoostPresetRead):
+                    status = self.runtime.boost_status() or {}
+                    minutes = status.get("preset_readback_minutes")
+                    candidate = status.get("unconfirmed_preset_code")
+                    if (
+                        action.received_at is None
+                        or self.runtime.bde_display.preset_expires_at
+                        != action.received_at + STALE_SECONDS
+                        or action.raw_selection not in (minutes, candidate)
+                        or self._preset_active() is not current
+                    ):
+                        raise _error("aborted")
+                    return {
+                        "mode": "comfort",
+                        "active": current,
+                        "raw_0195": action.raw_selection,
+                        "preset_readback_minutes": minutes,
+                        "unconfirmed_preset_code": candidate,
+                    }
                 if isinstance(action, EcoSelectionRead):
                     raw = action.raw_selection
                     stored = self.runtime.eco_selection()

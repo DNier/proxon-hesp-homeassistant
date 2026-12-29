@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, call
 
 import pytest
+from homeassistant.core import Context
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
@@ -51,7 +52,9 @@ def cycle(state):
 
 
 @asynccontextmanager
-async def replay(hass, monkeypatch, before, *, timers=False, prior_boost=None):
+async def replay(
+    hass, monkeypatch, before, *, timers=False, prior_boost=None, grant="boost"
+):
     # Only the fingerprint of the synthetic traffic differs from a field cycle.
     initial = cycle(before)
     ident = b"".join(f[:-2] if f[0] == 0x10 else f[:8] for f in initial)
@@ -92,7 +95,7 @@ async def replay(hass, monkeypatch, before, *, timers=False, prior_boost=None):
         yield reader
 
     monkeypatch.setattr(coordinator, "open_receiver", receiver)
-    entry = create_entry(hass, {REF: True, GRANTS["boost"]: True})
+    entry = create_entry(hass, {REF: True, GRANTS[grant]: True})
     if prior_boost is not None:
         # Simulate a restart after reservation, before recording the outcome.
         old = BdeJournal()
@@ -305,6 +308,144 @@ async def test_boost_service_replay(
         finally:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+
+
+def read_selection(hass, session, user, key="boost_preset"):
+    return hass.services.async_call(
+        DOMAIN,
+        f"read_bde_{key}",
+        {"config_entry_id": session.entry.entry_id},
+        context=Context(user_id=user.id),
+        blocking=True,
+        return_response=True,
+    )
+
+
+async def await_query(session, writer, receive, task, state, point):
+    while session._action is None:
+        if task.done():
+            await task
+            pytest.fail("No selection read")
+        await asyncio.sleep(0)
+    for turn in range(4):
+        for index, packet in enumerate(cycle(state)):
+            offset = (index // 2 * 100 + index % 2 * 80) / 1000
+            await receive(100 + turn * 4.9 + offset, packet)
+    at = 100 + 4 * 4.9
+    await receive(at, TRIGGER)
+    writer.write.assert_called_once_with(query(point))
+    return at
+
+
+@pytest.mark.parametrize(
+    "code,mode,raw,direct",
+    [
+        (3, "comfort", 3, "comfort"),
+        (2, "eco_winter", 2, "eco_winter"),
+        (1, "eco_summer", 1, None),
+        (4, "stove", 4, None),
+        (0, "off", 0, None),
+        (3, "comfort", 2, "conflict"),
+    ],
+)
+async def test_single_mode_read(
+    hass, monkeypatch, hass_admin_user, code, mode, raw, direct
+):
+    state = replace(COMFORT, mode=code)
+    async with replay(hass, monkeypatch, state, grant="mode") as (
+        session,
+        writer,
+        receive,
+    ):
+        task = asyncio.create_task(
+            read_selection(hass, session, hass_admin_user, "mode")
+        )
+        try:
+            async with asyncio.timeout(4):
+                at = await await_query(session, writer, receive, task, state, 0x191)
+                await receive(at + 0.021, reply(0x191, raw))
+                await receive(at + 0.080, NEXT)
+                if direct == "conflict":
+                    with pytest.raises(HomeAssistantError) as error:
+                        await task
+                    assert error.value.translation_key == "bde_control_aborted"
+                else:
+                    assert await task == {
+                        "mode": mode,
+                        "raw_0191": raw,
+                        "readback_mode": direct,
+                    }
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        writer.write.assert_called_once_with(query(0x191))
+        assert session.journal.record is None
+        assert session.attempted == session.confirmed == 0
+
+
+@pytest.mark.parametrize(
+    "state,raw,delay",
+    [
+        (COMFORT, 30, 0.021),
+        (BOOST, 35, 0.021),
+        (replace(COMFORT, rpm=3200.0, target=20.5), 35, 0.021),
+        (COMFORT, 31, 0.021),
+        (COMFORT, 30, 0.0),
+        (COMFORT, 30, None),
+    ],
+    ids=("verified", "candidate", "heating", "off-grid", "predates-send", "duplicate"),
+)
+async def test_single_boost_preset_read(
+    hass, monkeypatch, hass_admin_user, state, raw, delay
+):
+    async with replay(hass, monkeypatch, state) as (session, writer, receive):
+        # A previous valid observation cannot complete this query.
+        await receive(100, reply(0x195, 30))
+        task = asyncio.create_task(read_selection(hass, session, hass_admin_user))
+        try:
+            async with asyncio.timeout(4):
+                at = await await_query(session, writer, receive, task, state, 0x195)
+                packet = reply(0x195, raw)
+                if delay is None:
+                    await receive(at + 0.021, packet + packet)
+                else:
+                    await receive(at + delay, packet)
+                await receive(at + 0.080, NEXT)
+                if delay != 0.021 or raw == 31:
+                    with pytest.raises(HomeAssistantError) as error:
+                        await task
+                    assert error.value.translation_key == "bde_control_aborted"
+                else:
+                    assert await task == {
+                        "mode": "comfort",
+                        "active": state.boost,
+                        "raw_0195": raw,
+                        "preset_readback_minutes": 30 if raw == 30 else None,
+                        "unconfirmed_preset_code": 35 if raw == 35 else None,
+                    }
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        writer.write.assert_called_once_with(query(0x195))
+        assert session.journal.record is None
+        assert session.attempted == session.confirmed == 0
+        assert session.runtime.boost_status()["remaining_minutes"] == (
+            None if state.boost else 0
+        )
+
+
+async def test_preset_read_requires_switch_access_and_grant(
+    hass, monkeypatch, hass_admin_user, hass_read_only_user
+):
+    async with replay(hass, monkeypatch, COMFORT) as (session, writer, _):
+        with pytest.raises(HomeAssistantError) as error:
+            await read_selection(hass, session, hass_read_only_user)
+        assert error.value.translation_key == "bde_control_unavailable"
+        session.configure(frozenset())
+        with pytest.raises(HomeAssistantError):
+            await read_selection(hass, session, hass_admin_user)
+        writer.write.assert_not_called()
+        assert session.journal.record is None
 
 
 @pytest.mark.parametrize("state", [COMFORT, BOOST], ids=("start", "stop"))

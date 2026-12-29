@@ -1,4 +1,4 @@
-"""Bounded acquisition and explicit read-only command reconciliation."""
+"""T300 acquisition, manual clock sync and read-only command reconciliation."""
 
 from dataclasses import asdict
 from datetime import datetime
@@ -7,8 +7,13 @@ from zoneinfo import ZoneInfo
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse, callback
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    ServiceValidationError,
+    Unauthorized,
+)
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.service import async_register_admin_service
 from homeassistant.helpers.update_coordinator import UpdateFailed
 from modbus_connection import ModbusError
 
@@ -48,6 +53,8 @@ def control_error_key(coordinator, error=None) -> str:
                 return "t300_write_permission_missing"
             case "t300_before_value_changed":
                 return "t300_before_value_changed"
+            case "t300_clock_calendar_differs":
+                return "t300_clock_calendar_differs"
             case "clock_minute_boundary":
                 return "t300_clock_minute_boundary"
             case (
@@ -337,6 +344,28 @@ def async_register_t300_services(hass: HomeAssistant) -> None:
                 translation_domain=DOMAIN, translation_key="t300_clock_read_failed"
             ) from None
 
+    async def sync_clock(call: ServiceCall) -> dict:
+        # HA's admin wrapper also allows internal calls without a user.
+        if not call.context.user_id:
+            raise Unauthorized(context=call.context)
+        coordinator = runtime(call)
+        try:
+            return await coordinator.async_sync_clock()
+        except CommandRejected as err:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key=control_error_key(coordinator, err),
+            ) from None
+        except CommandUnconfirmed as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key=control_error_key(coordinator, err),
+            ) from None
+        except Exception:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="t300_control_failed"
+            ) from None
+
     def expected_clock(call: ServiceCall) -> list[int]:
         """Resolve the selected current display before the first device read."""
         zone = ZoneInfo(hass.config.time_zone)
@@ -416,6 +445,16 @@ def async_register_t300_services(hass: HomeAssistant) -> None:
                     cv.datetime,
                 ),
             }
+        ),
+        supports_response=SupportsResponse.ONLY,
+    )
+    async_register_admin_service(
+        hass,
+        DOMAIN,
+        "sync_t300_clock",
+        sync_clock,
+        schema=vol.Schema(
+            {**ENTRY_SCHEMA, vol.Required("confirm"): vol.All(bool, True)}
         ),
         supports_response=SupportsResponse.ONLY,
     )

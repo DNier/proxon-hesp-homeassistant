@@ -324,6 +324,20 @@ HA weiterhin 21,0 °C und **Werte weichen ab**. Entscheidend für einen
 Auftrag ist der **BDE-Auftragsstatus**. Bei einer Gegenbedienung folgt
 die Anzeige den neuen Meldungen der Anlage. HA sendet keinen Gegenbefehl.
 
+### Betriebsart am BDE vergleichen
+
+Wähle unter **Entwicklerwerkzeuge → Aktionen** die Aktion
+**Betriebsart am BDE lesen** (`proxon_hesp.read_bde_mode`) und den
+P2-Eintrag. Du brauchst die freigegebene Betriebsart und das Bedienrecht
+für deren Auswahl. Die Aktion fragt das BDE einmal ab. Sie wechselt keine
+Betriebsart und verändert keine Freigabe.
+
+In der Antwort ist `mode` die regulär gemeldete Betriebsart aus `020A`.
+`raw_0191` enthält den direkt gelesenen Code als Dezimalzahl. Nur für
+Komfort und Eco Winter ist die Bedeutung der direkten Antwort bereits
+belegt. Für andere Codes bleibt `readback_mode` leer. Eine abweichende
+bekannte Betriebsart oder ein Wechsel während der Abfrage führt zum Abbruch.
+
 ### Zeit der Intensivlüftung anzeigen
 
 Öffne auf der Referenz-P2 **Intensivlüftung aktiv → Attribute**. Ab
@@ -346,6 +360,18 @@ und die Luftstufen. Dieselben Werte findest du am Schalter
   den bisher erprobten Schaltvorgang. Verändere dafür keine Heizeinstellung.
   Fehlt der Hinweis, prüft HA beim Auftrag weiterhin Rechte, Zeitfenster,
   Vorwahl und Rückmeldungen.
+
+Mit **Vorwahl der Intensivlüftung am BDE lesen**
+(`proxon_hesp.read_bde_boost_preset`) kannst du die gespeicherte
+Dauer in Komfort einmal abrufen, auch bei laufendem Verdichter.
+Wähle den P2-Eintrag. Der Schalter muss freigegeben sein und du musst
+ihn bedienen dürfen. Erforderlich ist eine stabile Anforderung von 3
+bei ausgeschalteter oder 4 bei eingeschalteter Intensivlüftung.
+`raw_0195` ist der direkte Code. Bei 30 liefert die Aktion die bestätigte
+Dauer in `preset_readback_minutes`. Ein anderer möglicher Menüwert wie 35
+erscheint nur in `unconfirmed_preset_code`. Laufzeit und Vorwahl bleiben
+unverändert. Beide Leseaktionen nutzen die geschützten BDE-Zeitfenster.
+Fehlt ein sicheres Fenster, endet der Auftrag ohne Ergebnis.
 
 Die Einstellung **Intensivlüftung und Vorwahl (Komfort)** verwendet das
 bisherige Bedienrecht. Stelle die Dauer am BDE auf 30 bis 120 Minuten

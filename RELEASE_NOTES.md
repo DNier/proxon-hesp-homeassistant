@@ -3,6 +3,37 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 1.0.0rc2 – T300-Uhr auf HA-Zeit stellen und BDE-Einstellungen lesen
+
+Diese **Vorabversion** ergänzt zwei manuelle Aktionen für die P2.
+Wähle unter Entwicklerwerkzeuge → Aktionen den P2-Eintrag. Du brauchst
+die jeweilige bestehende Freigabe und das Bedienrecht für die Entität.
+
+- **Betriebsart am BDE lesen** (`proxon_hesp.read_bde_mode`) vergleicht
+  die laufende Meldung mit einer direkten Antwort. Bisher sind nur die
+  direkten Codes für Komfort und Eco Winter zugeordnet.
+- **Vorwahl der Intensivlüftung am BDE lesen**
+  (`proxon_hesp.read_bde_boost_preset`) liest in Komfort die Vorwahl
+  auch bei laufendem Verdichter. Die Lüftung bleibt unverändert.
+  Nur 30 Minuten sind bisher direkt belegt.
+
+Beide P2-Aktionen stellen höchstens eine Anfrage und benötigen ein sicheres
+Zeitfenster. Sie verändern keine Einstellung. Beide Aktionen wurden in HA
+simuliert. Der Abgleich an der P2 steht aus.
+
+**T300 mit Software 0038.** Mit `proxon_hesp.sync_t300_clock` können
+Administratoren Stunde und Minute einmalig auf HA-Ortszeit stellen. Die Aktion
+erfordert die kombinierte Bedienung, eine ausdrückliche Bestätigung,
+`Europe/Berlin`, 24-Stunden-Format sowie gleiches Datum und gleichen Wochentag.
+HA sendet höchstens einen Stellbefehl und liest den vollständigen Kalender
+zweimal zurück. Datum und Wochentag bleiben unverändert. Die automatischen
+Prüfungen bleiben rein lesend. Der Gerätenachweis für das Schreiben der
+Stunde und die gemeinsame Änderung beider Werte steht aus.
+
+Vor dem Update die Aufnahmen sichern und vorhandene Einträge behalten.
+Nach Nutzung der Uhrkorrektur erkennen ältere Versionen den neuen
+Journaleintrag nicht. Das Auftragsjournal beim Rückweg erhalten.
+
 ## 1.0.0rc1 – Wechsel von 0.24.0 und zurück
 
 Diese **Vorabversion** richtet sich an die P2 mit BDE und die T300 mit

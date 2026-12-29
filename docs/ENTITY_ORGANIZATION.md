@@ -42,7 +42,7 @@ BDE-Rechte. Sie kann jedoch einen bereits aktivierten manuellen
 Unter **BDE-Bedienung konfigurieren** kannst du die fünf Rechte einzeln
 vergeben. Erst dann legt Home Assistant das jeweilige Bedienelement an.
 
-| Anzeige ohne Bedienrecht | Zusätzliches Bedienelement | Umfang in 1.0.0rc1 |
+| Anzeige ohne Bedienrecht | Zusätzliches Bedienelement | Umfang in 1.0.0rc2 |
 |---|---|---|
 | Betriebsart | BDE-Betriebsart | Komfort oder Eco Winter anzeigen. Der Wechsel bleibt [am BDE](DIAGNOSTICS.md#betriebsart-und-freigaben), bis der Erhalt der Freigaben geklärt ist. |
 | Angeforderte Luftstufe | Angeforderte BDE-Stufe in Eco | In Eco Winter und Eco Sommer die festen Stufen 1 bis 4 wählen. Auto und Wochenplan bleiben am BDE. |

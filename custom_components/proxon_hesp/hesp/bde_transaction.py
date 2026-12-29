@@ -26,7 +26,7 @@ from .bde_window import (
     handoff_timing,
 )
 from .checksum import checksum
-from .decoder import BDE_BOOST_MINUTES, ECO_LEVELS, ECO_MODES, known_preset
+from .decoder import BDE_BOOST_MINUTES, ECO_LEVELS, ECO_MODES, MODES, known_preset
 
 TIMEOUT = 90
 _PRESET = bytes([BDE_BOOST_MINUTES])
@@ -455,22 +455,23 @@ class BdeTransaction:
                 if len(frames) != 1 or frames[0][:8] != self._response[:8]:
                     raise ValueError("BDE value or acknowledgement mismatch")
                 point = self._steps[0].address
-                if self.key == "boost" and point == 0x0195:
+                if isinstance(self, SelectionRead):
+                    # Only the solicited, isolated reply. Interpreting a menu
+                    # code and confirming a write are separate operations.
+                    self.raw_selection = int.from_bytes(frames[0][8:-2], "little")
+                    self.received_at = delivered_at
+                elif self.key == "boost" and point == 0x0195:
                     # Pin the exact direct reply to this run. Later changes
                     # affect only the next start, never its current countdown.
                     if not known_preset(frames[0][8]):
                         raise FeedbackMismatch("duration")
                     self._preset_minutes = frames[0][8]
-                elif isinstance(self, EcoSelectionRead):
-                    # An isolated reply to an explicit read. No numeric value
-                    # outside the fixed choices is assigned schedule semantics.
-                    self.raw_selection = int.from_bytes(frames[0][8:-2], "little")
                 elif frames[0][:-2] != self._response:
                     raise FeedbackMismatch(
                         {0x0195: "duration", 0x0196: "eco_level"}.get(point, self.key),
                         "BDE value or acknowledgement mismatch",
                     )
-                if self.key == "boost":
+                if self.key == "boost" and self.requested is not None:
                     self._boost_replies.append(delivered_at)
                 return None
             # BdeWindow has also verified the following regular request.
@@ -553,7 +554,53 @@ class BdeTransaction:
         )
 
 
-class EcoSelectionRead(BdeTransaction):
+class SelectionRead(BdeTransaction):
+    """The saved selection depends on mode, demand and boost, not compressor RPM."""
+
+    def _start_read(self, baseline: dict[str, bytes], step: _Step, started: float):
+        if step.write or not math.isfinite(started):
+            raise ValueError("Invalid BDE query")
+        self.raw_selection: int | None = None
+        self.received_at: float | None = None
+        self.requested = None
+        self.deadline = started + TIMEOUT
+        fields = ("mode",) if self.key == "mode" else ("mode", "level", "boost")
+        self._initial = {k: baseline[k] for k in fields}
+        self._final = self._initial
+        self._steps = [step]
+        self._start_window(started)
+
+    def _sample(self, frame: bytes) -> tuple[str, bytes] | None:
+        sample = super()._sample(frame)
+        return sample if sample and sample[0] in self._initial else None
+
+
+class ModeRead(SelectionRead):
+    """Compare one direct 0191 word with the independent 020A broadcast."""
+
+    def __init__(self, mode: str, started: float):
+        code = next((k for k, v in MODES.items() if v == mode), None)
+        if code is None:
+            raise ValueError("Unknown operating mode")
+        self.key = "mode"
+        self._start_read(
+            {"mode": struct.pack("<H", code)}, _Step(0x0191, bytes(2)), started
+        )
+
+
+class BoostPresetRead(SelectionRead):
+    """Query 0195 once without starting boost or changing its duration."""
+
+    def __init__(self, active: bool, started: float):
+        if type(active) is not bool or not math.isfinite(started):
+            raise ValueError("Invalid boost read context")
+        self.key = "boost"
+        self._start_read(
+            operating_context(self.key, active), _Step(0x0195, bytes(1)), started
+        )
+
+
+class EcoSelectionRead(SelectionRead):
     """One bounded 0196 query, allowing the controller to override demand."""
 
     def __init__(self, mode: str, requested_level: int, started: float):
@@ -565,15 +612,5 @@ class EcoSelectionRead(BdeTransaction):
         ):
             raise ValueError("Invalid Eco read context")
         self.key = "eco_level"
-        self.requested = None
-        self.raw_selection: int | None = None
-        self.deadline = started + TIMEOUT
         baseline = operating_context(self.key, requested_level, eco_mode=mode)
-        self._initial = {k: baseline[k] for k in ("mode", "level", "boost")}
-        self._final = self._initial
-        self._steps = [_Step(0x0196, bytes(2))]
-        self._start_window(started)
-
-    def _sample(self, frame: bytes) -> tuple[str, bytes] | None:
-        sample = super()._sample(frame)
-        return sample if sample and sample[0] in self._initial else None
+        self._start_read(baseline, _Step(0x0196, bytes(2)), started)

@@ -1254,8 +1254,22 @@
         }
       }
     },
+    "sync_t300_clock": {
+      "name": "T300 · Uhrzeit mit Home Assistant synchronisieren",
+      "description": "Stellt Stunde und Minute auf die Ortszeit von Home Assistant. Nur für Administratoren im kombinierten Bedienprofil mit Software 0038 und 24-Stunden-Format. Datum und Wochentag müssen stimmen. Die Änderung der Stunde allein oder zusammen mit der Minute ist am Gerät noch ungeprüft.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Integrationseintrag",
+          "description": "Den separaten T300-Eintrag auswählen."
+        },
+        "confirm": {
+          "name": "Einmalige Korrektur bestätigen",
+          "description": "Ich erlaube Home Assistant, Stunde und Minute in D06 einmalig zu korrigieren. Das Datum bleibt unverändert."
+        }
+      }
+    },
     "reconcile_t300_clock_minute": {
-      "name": "Offene T300-Minutenprüfung lesend abgleichen",
+      "name": "Offene T300-Uhrkorrektur lesend abgleichen",
       "description": "Vergleicht die Geräteuhr zweimal mit dem erwarteten Stand und schließt bei Übereinstimmung den angegebenen Auftrag im HA-Journal ab. Das funktioniert auch bei aktivierten zusätzlichen Messwerten ohne Bedienrechte. Die Uhr bleibt unverändert. Eine fehlende Schreibbestätigung bleibt als solche vermerkt.",
       "fields": {
         "config_entry_id": {
@@ -1302,6 +1316,26 @@
         "active_cooling": {
           "name": "Aktive Kühlung",
           "description": "Am BDE in Komfort und Eco Sommer. In Komfort lässt sich Ja als Bedingung mitgeben. Änderungen nur am BDE."
+        }
+      }
+    },
+    "read_bde_mode": {
+      "name": "Betriebsart am BDE lesen",
+      "description": "Vergleicht eine Antwort des BDE (0191) mit der regulären Betriebsart. Erfordert die Freigabe und das Bedienrecht für die Betriebsart. Ändert keine Einstellung.",
+      "fields": {
+        "config_entry_id": {
+          "name": "P2",
+          "description": "Betroffener HESP-Eintrag."
+        }
+      }
+    },
+    "read_bde_boost_preset": {
+      "name": "Vorwahl der Intensivlüftung am BDE lesen",
+      "description": "Liest in Komfort einmal die Vorwahl (0195). Liefert bestätigte Minuten oder einen unbestätigten Code. Erfordert die Freigabe und das Bedienrecht für den Schalter der Intensivlüftung. Ändert keine Einstellung.",
+      "fields": {
+        "config_entry_id": {
+          "name": "P2",
+          "description": "Betroffener HESP-Eintrag."
         }
       }
     },
@@ -1412,6 +1446,9 @@
     },
     "t300_before_value_changed": {
       "message": "Der Ausgangswert hat sich zwischenzeitlich geändert oder war nicht mehr eindeutig. Home Assistant hat keine Änderung gesendet. Prüfe den Wert am Gerät."
+    },
+    "t300_clock_calendar_differs": {
+      "message": "Die Korrektur setzt ein übereinstimmendes Datum und denselben Wochentag, das 24-Stunden-Format und die HA-Zeitzone Europe/Berlin voraus."
     },
     "t300_clock_minute_boundary": {
       "message": "Der Minutenwechsel liegt zu nah am Abruf. Home Assistant hat keine Änderung gesendet. Prüfe die Uhrzeit erneut."
