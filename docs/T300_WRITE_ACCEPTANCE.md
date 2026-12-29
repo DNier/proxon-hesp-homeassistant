@@ -15,7 +15,9 @@ Other loads share this meter. These observations support the relay report
 but leave the high-temperature schedule, completed cycle and behavior on
 other firmware unverified.
 
-The old +2 minute experiment has been retired. Clock access is read-only.
+The old +2 minute experiment has been retired. Automatic clock checks only
+read the device. A separate [manual correction](T300.md#t300-uhr-auf-ha-zeit-stellen)
+requires explicit confirmation by an administrator.
 
 ## Individual permissions in the T300 options
 
@@ -217,9 +219,9 @@ not authorization.
    not an automatic reset. On an uncertain result, stop and retain the pending
    operation; reconnect/read/reconcile only explicitly.
 5. Compare all seven clock fields with the device and check natural minute
-   transitions. The old H201 action is unavailable. Before introducing a new
-   correction path, establish the update procedure, partial-update handling,
-   timezone rules, weekday mapping, persistence and DST behavior independently.
+   transitions. The old H201 action is unavailable. For the new manual action,
+   verify each write path, the handling of partial updates, timezone rules,
+   weekday mapping, persistence and DST behavior independently.
 
 After acceptance, release the approved extension normally and install it through
 Marketplace. Preserve existing entities and user metadata. Synthetic transport,

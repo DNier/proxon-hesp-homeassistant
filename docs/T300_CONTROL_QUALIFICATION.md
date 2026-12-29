@@ -572,13 +572,13 @@ Auch die erste fehlgeschlagene Prüfung hat einen eigenen Status.
 Bei verschiedenen UTC-Versätzen zeigt die Diagnose `offset_transition`.
 Die Differenz in angezeigten Minuten allein belegt dann keine Gangabweichung.
 
-**Vor einer späteren Freigabe zur Synchronisierung**
+**Offene Nachweise zur Uhrkorrektur**
 
 - Erst Stunde, Minute, Wochentag, Tag, Monat, Jahr und Anzeigeformat gegen
   D06 prüfen, auch bei einem natürlichen Minutenwechsel. [H206 (Englisch)](T300_REGISTER_INVENTORY.md#d06-clock-read-only-candidates)
   ist als Format vorgesehen. Sekunden und ein Sommerzeitregister sind unbelegt.
-- Vor der manuellen HA-Korrektur Schreibverfahren und Umgang mit Teiländerungen
-  klären. Vollständigen Kalender, Wochentag, unverändertes Format und
+- Die drei Schreibfälle und den Umgang mit Teiländerungen getrennt
+  prüfen. Vollständigen Kalender, Wochentag, unverändertes Format und
   Speicherung am Gerät prüfen. Tageswechsel, Zeitumstellung, unklare Ortszeit,
   Verbindungsabbruch und Neustart zuerst offline abdecken.
 - Optionale Automatik bei Zeitumstellung und nach längerer Lesepause getrennt prüfen.

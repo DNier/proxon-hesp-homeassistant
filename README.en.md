@@ -13,7 +13,8 @@ let you compare the operating mode and inspect the boost preset.
 Keep your existing entries when upgrading from 0.24.0
 or rolling back. Export P2 recordings before restarting Home Assistant.
 Permissions remain individually selectable. Set the intensive ventilation
-preset on the BDE. T300 clock checks are read-only.
+preset on the BDE. Administrators can [set the T300 hour and minute](docs/T300.md#t300-uhr-auf-ha-zeit-stellen)
+to local Home Assistant time with a separate confirmation.
 
 Check the [release notes](RELEASE_NOTES.md) for your installed version.
 
