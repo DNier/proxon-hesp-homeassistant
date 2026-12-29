@@ -51,28 +51,26 @@ async def set_value(hass, entity, value):
     )
 
 
-async def test_p2_only_the_two_exact_displayed_targets_reach_the_session(
-    hass, frames, display
-):
+async def test_p2_only_exact_displayed_targets_reach_the_session(hass, frames, display):
     options = {REF: True, GRANTS["target"]: True}
     async with setup_panel(hass, frames, options) as (config, command):
         panel_state(config.runtime_data)
         entity = ids(hass)["target"]
         unit = await configure_unit(hass, entity, display)
-        low, high, step, invalid = {
-            "°C": (20.5, 21.0, 0.5, [20.49, 20.75, 21.01]),
-            "°F": (68.9, 69.8, 0.9, [68.89, 69.4, 69.81, 69.9]),
-            "K": (293.65, 294.15, 0.5, [293.6, 294.0, 294.16]),
+        low, high, step, initial, invalid = {
+            "°C": (18.0, 30.0, 0.5, 21.0, [17.99, 20.75, 30.01]),
+            "°F": (64.4, 86.0, 0.9, 69.8, [64.39, 69.4, 69.81, 86.01]),
+            "K": (291.15, 303.15, 0.5, 294.15, [291.14, 294.0, 303.16]),
         }[unit]
         assert grid(hass, entity) == (low, high, step)
-        assert float(hass.states.get(entity).state) == high
+        assert float(hass.states.get(entity).state) == initial
         # HA clamps to native limits after conversion. No rounded display
         # endpoint may turn an invalid request into an actual command.
         for value in invalid:
             with pytest.raises(HomeAssistantError):
                 await set_value(hass, entity, value)
         command.assert_not_awaited()
-        for shown, celsius in ((low, 20.5), (high, 21.0)):
+        for shown, celsius in ((low, 18.0), (initial, 21.0), (high, 30.0)):
             await set_value(hass, entity, shown)
             command.assert_awaited_once_with("target", celsius, context=ANY)
             assert type(command.await_args.args[1]) is float

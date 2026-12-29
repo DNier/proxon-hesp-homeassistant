@@ -155,6 +155,7 @@ class BdeTransaction:
         self._counts = dict.fromkeys(self._initial, 0)
         self._response = None
         self._preset_minutes = None
+        self._valve_word: bytes | None = None
         self.preset_reply: tuple[int, float] | None = None
         self._starting_boost = self.key == "boost" and self.requested is True
         self.waiting_for_baseline = False
@@ -358,10 +359,16 @@ class BdeTransaction:
                 raise FeedbackMismatch("rpm")
             return "rpm", bytes([rpm > 0]) + bytes(3)
         if sample is not None and sample[0] == "valves":
-            if sample[1].hex() not in DEFROST_VALVE_WORDS:
+            # A known heating state can start a transaction. Pin the first
+            # word, including during reservation, to catch even a brief change.
+            word = sample[1]
+            if word.hex() not in DEFROST_VALVE_WORDS or (
+                self._valve_word is not None and word != self._valve_word
+            ):
                 raise FeedbackMismatch(
                     "valves", "Unexpected valve state during BDE action"
                 )
+            self._valve_word = word
             return None
         # A corrupt reading can be discarded by the telemetry decoder while
         # the previous cached temperature is still fresh. Check every sample.

@@ -133,14 +133,22 @@ def _boost_baseline(runtime) -> tuple[bool | None, str | None]:
     return active, None
 
 
+def _permission_mode(runtime) -> str | None:
+    """Wait for a new Comfort target after a mode change or telemetry gap."""
+    mode = bde_current_value(runtime, "mode")
+    if mode == "comfort" and not runtime._bde_session.comfort_target_ready:
+        return None
+    return mode
+
+
 def heat_ready(runtime) -> bool:
     """A joint read can inspect both choices even if one menu item is hidden."""
-    return bde_current_value(runtime, "mode") not in (None, "off")
+    return _permission_mode(runtime) not in (None, "off")
 
 
 def permission_ready(runtime, key: str) -> bool:
     """Offer changes only for the choices actually shown in this mode."""
-    mode = bde_current_value(runtime, "mode")
+    mode = _permission_mode(runtime)
     return mode is not None and key in PanelSettings(mode).menu_choices()
 
 
@@ -224,11 +232,7 @@ def bde_current_value(runtime, key: str) -> str | int | float | bool | None:
     ):
         return None
     if key == "mode":
-        return (
-            None
-            if mode == "comfort" and not runtime._bde_session.comfort_target_ready
-            else mode
-        )
+        return mode
     if key == "eco_level":
         return level if mode in ECO_MODES else None
     if key == "target" and target in BDE_TARGETS:

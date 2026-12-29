@@ -165,7 +165,7 @@ For the HESP profile:
 - [P2 controls](docs/P2_CONTROL.md) support all five modes, a central
   18–30 °C target, [fixed Eco levels 1–4](docs/BDE_ECO.md) and
   [boost with a preset and estimated remaining time](docs/BDE_BOOST.md).
-  Leave Auto and the weekly schedule on the panel. Mode changes compare the
+  Leave Auto and the weekly schedule on the panel. **Change operating mode** compares the
   stored heating and cooling choices. Only explicit choices issue commands
   for those permissions. Review the field evidence before enabling controls.
 - Optionally compare T3 with an independent outdoor temperature sensor selected

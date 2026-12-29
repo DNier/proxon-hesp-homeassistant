@@ -39,7 +39,7 @@ from .hesp.bde_feedback import operating_context
 from .hesp.bde_heat import HeatPermission
 from .hesp.bde_mode import PanelSettings
 from .hesp.bde_recovery import DeliveryRecovery
-from .hesp.bde_settings import PanelChange
+from .hesp.bde_settings import PanelChange, target_fan_conflict, target_fan_context
 from .hesp.bde_timing import PASSIVE_TICK_SECONDS, BdeTiming
 from .hesp.bde_transaction import (
     TIMEOUT,
@@ -907,6 +907,8 @@ class BdeSession:
 
     def _fan_conflict(self, key: str, value) -> str | None:
         """A Comfort result needs the same 0208 and 00D7 as the transaction."""
+        if key == "target":
+            return target_fan_conflict(self.runtime, self._complete_fan_reports)
         if key not in ("boost", "duration"):
             return None
         if key == "duration":
@@ -951,6 +953,12 @@ class BdeSession:
             and time.monotonic() - self._preset_conflict_at < STALE_SECONDS
         ):
             return "duration"
+        if key == "mode" and unchanged and current in ECO_MODES:
+            level = self.runtime.control_input("fan_level")
+            if level is None or self.runtime.fan_observation.conflicts(
+                level.value, time.monotonic()
+            ):
+                return "eco_level"
         for source, (_, reply) in self._panel_replies.items():
             if source == "room_temperature" and key != "target":
                 continue
@@ -965,7 +973,7 @@ class BdeSession:
                 regular = self.runtime.control_input(source)
                 if regular is None or reply.value != regular.value:
                     return source
-        if unchanged:
+        if unchanged or key == "target":
             return self._fan_conflict(key, current)
         return None
 
@@ -1346,6 +1354,9 @@ class BdeSession:
                     value,
                     time.monotonic(),
                     mode=self.runtime.control_input("operating_mode").value,
+                    fan_context=target_fan_context(self.runtime)
+                    if key == "target"
+                    else None,
                     previous=current,
                     retained=retained,
                 )
@@ -1358,6 +1369,8 @@ class BdeSession:
                 self.runtime.control_input("target_temperature").value,
                 self.runtime.control_input("compressor_rpm").value,
             )
+        if key == "mode" and current == value and current in ECO_MODES:
+            action.eco_selection = self.runtime.control_input("fan_level").value
         self._refusal = None
         if (
             key == "eco_level"

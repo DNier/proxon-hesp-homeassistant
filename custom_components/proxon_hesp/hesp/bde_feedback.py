@@ -34,10 +34,12 @@ def room_in_range(value: float) -> bool:
     return type(value) is float and -20 <= value <= 60
 
 
-def room_sample(frame: bytes) -> bool | None:
+def room_sample(frame: bytes, *, reference_trial: bool = False) -> bool | None:
     """An invalid 0226 vetoes a target even if a cached sample is still fresh."""
     if frame.startswith(_ROOM):
-        return room_in_range(struct.unpack("<f", frame[8:-2])[0])
+        value = struct.unpack("<f", frame[8:-2])[0]
+        # Historical evidence is scoped to the room conditions of the trial.
+        return 20.5 <= value <= 22.0 if reference_trial else room_in_range(value)
     return None
 
 

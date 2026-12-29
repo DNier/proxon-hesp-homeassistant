@@ -263,7 +263,7 @@ async def test_no_background_actions_clock_races_or_duplicate_commands(panel):
     rt, writer, _, simulate = panel
     simulate()
     await rt.async_bde_control("target", 21.0)
-    for key, value in (("mode", "eco_winter"), ("target", 22.0), ("019D", 3)):
+    for key, value in (("mode", "eco_winter"), ("target", 22.25), ("019D", 3)):
         with pytest.raises(HomeAssistantError):
             await rt.async_bde_control(key, value)
     task = await begin(rt)
@@ -305,11 +305,11 @@ async def test_no_delayed_or_out_of_context_settings(panel, reason):
             writer.transport.get_write_buffer_size.side_effect = [0, 5]
         if reason == "room":
             rt.values["room_temperature"] = (
-                Reading("room_temperature", 19.0),
+                Reading("room_temperature", 61.0),
                 time.monotonic(),
             )
         if reason == "valve":
-            rt.values["raw_006c"] = (Reading("raw_006c", "a7000000"), time.monotonic())
+            rt.values["raw_006c"] = (Reading("raw_006c", "ffffffff"), time.monotonic())
         if reason == "stale":
             rt.values.pop("raw_006c")
 

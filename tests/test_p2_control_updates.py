@@ -55,10 +55,10 @@ async def test_irrelevant_read_does_not_report_controls(controls):
     assert reports == {"target": 1}
     reports.clear()
     await receive(104, COMFORT.telemetry()[1][1] + FILLER)
-    assert reports == dict.fromkeys(GRANTS, 1)
+    assert reports == dict.fromkeys((*GRANTS, "duration"), 1)
     reports.clear()
     rt._notify()
-    assert reports == dict.fromkeys(GRANTS, 1)
+    assert reports == dict.fromkeys((*GRANTS, "duration"), 1)
     await receive(105, None)
     assert all(state(key).state == "unavailable" for key in GRANTS)
 

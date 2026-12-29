@@ -342,9 +342,9 @@ async def await_query(session, writer, receive, task, state, point):
     [
         (3, "comfort", 3, "comfort"),
         (2, "eco_winter", 2, "eco_winter"),
-        (1, "eco_summer", 1, None),
-        (4, "stove", 4, None),
-        (0, "off", 0, None),
+        (1, "eco_summer", 1, "eco_summer"),
+        (4, "stove", 4, "stove"),
+        (0, "off", 0, "off"),
         (3, "comfort", 2, "conflict"),
     ],
 )

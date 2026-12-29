@@ -155,7 +155,7 @@ async def change(request, hass, monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("conflict", ["preset", "direct", "panel"])
 async def test_conflict_before_set_never_corrects_the_panel(change, conflict):
-    duration = 60 if conflict == "preset" else 30
+    duration = 61 if conflict == "preset" else 30
     await change.rotation(change.before, PRESET, reply(0x195, duration))
     if conflict != "preset":
         direct = change.after if conflict == "direct" else change.before

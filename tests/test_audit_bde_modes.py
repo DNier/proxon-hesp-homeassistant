@@ -108,7 +108,7 @@ def test_unmapped_values_are_not_reinterpreted_as_known_states(tmp_path):
         (2000, signals(2, 4, 0xFFFFFFFF, 2)),
         (3000, signals(3, 3, 0x800, 1)),
         (5000, mode(3)),
-        (6000, reply(0x0191, 4)),
+        (6000, reply(0x0191, 5)),
         (7000, signals(0, 0, 0)),
         (10000, mode(3)),
         (12000, mode(6)),

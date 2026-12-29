@@ -23,7 +23,8 @@ async def test_return_to_comfort_waits_for_current_target(panel, combined):
         await panel.receive(102, ECO_MODE + OLD_TARGET + COMFORT_MODE)
     else:
         await panel.receive(101, ECO_MODE + OLD_TARGET)
-        assert panel.state() == "unavailable"
+        # 0227 is valid in Eco, but cannot carry over into Comfort.
+        assert panel.state() == "21.0"
         await panel.receive(102, COMFORT_MODE)
 
     ctx = Context()

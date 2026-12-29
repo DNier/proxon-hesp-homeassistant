@@ -90,7 +90,7 @@ Für das HESP-Profil:
   Wochenprogramm bleiben am BDE.
 - [Frischluftabweichung](docs/GETTING_STARTED.md#frischluftabweichung)
   vergleicht T3 bei laufendem Zuluftlüfter mit einem wählbaren Außenfühler.
-- Die Betriebsart lässt sich allein oder mit ausdrücklich gewählten
+- Mit **Betriebsart ändern** lässt sich der Modus allein oder mit ausdrücklich gewählten
   Freigaben ändern. Der zentrale Sollwert umfasst 18–30 °C in 0,5-°C-Schritten.
 - Optionale **Rückwärmzahl (Schätzung)** für das P2-Referenzgerät. Der Wert
   zeigt anhand dreier Lufttemperaturen, wie stark die Abluft im Wärmetauscher

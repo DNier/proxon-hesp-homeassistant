@@ -498,6 +498,8 @@ async def test_passive_boost_reports_operating_limits_and_late_stage(
         await receive(106, cycle(BOOST)[66])
         assert "controller_level" not in attrs()
         await receive(107, frame("224000", 0x6C, bytes.fromhex("27000000")))
+        assert "operating_limit" not in attrs()
+        await receive(107.5, frame("224000", 0x6C, bytes.fromhex("65000000")))
         assert attrs()["operating_limit"] == "valves"
         await receive(108, frame("224000", 0x51C, bytes.fromhex("ffffffff")))
         assert attrs()["operating_limit"] == "missing"

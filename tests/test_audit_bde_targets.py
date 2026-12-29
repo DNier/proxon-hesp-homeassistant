@@ -106,7 +106,7 @@ def test_direct_comparison_on_either_side_of_mode_frame(tmp_path, stamp):
             (stamp, answer[:5]),
             (stamp + 50, answer[5:]),
             (7200, reply(0x194, 21.0)),  # contradictory with both reports
-            (7300, reply(0x194, 18)),  # outside confirmed direct values
+            (7300, reply(0x194, 17.5)),  # outside confirmed direct values
             (7400, frame("124000", 0x194, b"\x00\x01")),
             (7500, frame("224000", 0x194, struct.pack("<f", 21.0))),
         ]
@@ -121,7 +121,7 @@ def test_direct_comparison_on_either_side_of_mode_frame(tmp_path, stamp):
     }
     assert data["repeated_targets"] == {"comfort 20.5": 1}
     assert not data["settled_target_changes"]
-    assert "18.0" not in json.dumps(report)
+    assert "17.5" not in json.dumps(report)
 
 
 @pytest.mark.parametrize(

@@ -916,8 +916,12 @@ class ProxonRuntime:
             item[0] if item is not None and 0 <= now - item[1] < STALE_SECONDS else None
         )
 
-    def controller_fan_level(self, now: float) -> tuple[int | None, str | None]:
+    def controller_fan_level(
+        self, now: float | None = None
+    ) -> tuple[int | None, str | None]:
         """Report the stage with its source basis."""
+        if now is None:
+            now = time.monotonic()
         if not self.connected:
             return None, None
         status = self.values.get("raw_0208")

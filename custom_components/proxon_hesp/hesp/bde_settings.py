@@ -3,6 +3,7 @@
 import math
 import struct
 
+from .bde_feedback import NORMAL_VALVES, operating_context
 from .bde_mode import PanelSettings
 from .bde_transaction import TIMEOUT, BdeTransaction, FeedbackMismatch, _Step
 from .bde_window import BdeWindow, DeliveryWindow
@@ -12,10 +13,63 @@ _MODE, _TARGET, _COOL, _HEAT, _COPY = 0x0191, 0x0194, 0x022A, 0x023F, 0x028F
 _CODES = {name: code for code, name in MODES.items()}
 _FLAGS = {_COOL: "cooling", _HEAT: "ptc", _COPY: "ptc"}
 _REPORT = bytes.fromhex("1180002c02000004")
+_KNOWN_DRIVES = {
+    struct.unpack_from("<f", operating_context("eco_level", level)["drive"])[0]: level
+    for level in range(1, 5)
+}
 
 
 def _word(value):
     return struct.pack("<H", value)
+
+
+def target_fan_context(runtime):
+    """Pin reported values for a target without requiring a drive report."""
+    result = {}
+    level = runtime.control_input("fan_level")
+    status = runtime.control_input("raw_0208")
+    if level is not None:
+        result["level"] = _word(level.value)
+    if status is not None:
+        result["stage"] = bytes.fromhex(status.value)
+    supply = runtime.control_input("fan_supply_control")
+    extract = runtime.control_input("fan_extract_control")
+    if supply and extract:
+        result["drive"] = struct.pack("<ff", supply.value, extract.value)
+    return result
+
+
+def target_fan_conflict(runtime, complete_reports):
+    """Reject broken feedback while allowing heating to override the demand."""
+    context = target_fan_context(runtime)
+    stage, basis = runtime.controller_fan_level()
+    if (
+        "controller_fan_level" not in complete_reports
+        or "stage" not in context
+        or basis != "reported_status_word"
+        or stage is None
+    ):
+        return "controller_fan_level"
+    valves = runtime.control_input("raw_006c")
+    rpm = runtime.control_input("compressor_rpm")
+    normal = valves and valves.value == NORMAL_VALVES.hex() and rpm and rpm.value == 0
+    if normal and context.get("level") != _word(stage):
+        return "controller_fan_level"
+    if "drive" not in context or "fan_controls" not in complete_reports:
+        for key in ("fan_supply_control", "fan_extract_control"):
+            if key in runtime.values or key in runtime._rejected_inputs:
+                return "fan_controls"
+        return None
+    if normal:
+        drives = struct.unpack("<ff", context["drive"])
+        for direction, value in zip(("supply", "extract"), drives, strict=True):
+            curve = runtime.control_input(f"fan_{direction}_stage_{stage}")
+            if curve is not None:
+                if not math.isclose(value / 100, curve.value, abs_tol=0.0001):
+                    return "fan_controls"
+            elif _KNOWN_DRIVES.get(value, stage) != stage:
+                return "fan_controls"
+    return None
 
 
 class _SettingsWindow(BdeWindow):
@@ -41,7 +95,17 @@ class PanelChange(BdeTransaction):
 
     _delivery_window = _Delivery
 
-    def __init__(self, key, requested, started, *, mode, previous, retained=None):
+    def __init__(
+        self,
+        key,
+        requested,
+        started,
+        *,
+        mode,
+        previous,
+        retained=None,
+        fan_context=None,
+    ):
         if mode not in _CODES or not math.isfinite(started):
             raise ValueError("Invalid panel mode")
         self.key = key
@@ -50,6 +114,7 @@ class PanelChange(BdeTransaction):
         self.deadline = started + TIMEOUT
         self.initial_mode = mode
         self.choices = dict(retained or {})
+        self._target_fans = fan_context or {}
         self._initial = {"mode": _word(_CODES[mode]), "boost": b"\0"}
         self._final = self._initial.copy()
         context = _Step(_MODE, self._initial["mode"])
@@ -116,13 +181,20 @@ class PanelChange(BdeTransaction):
             raise ValueError("Unknown panel setting")
         self._start_window(started)
 
+    # An unchanged Eco selection can authorize a dependent HA automation.
+    # A fresh contradictory 0196 or a broken selection invalidates the receipt.
+    eco_selection: int | None = None
+
     def guards_eco_selection(self, *, final: bool) -> bool:
-        return False
+        return self.eco_selection is not None
 
     def _sample(self, frame):
         if frame.startswith(_REPORT) and "cooling" in self._initial:
             return "cooling", frame[8:-2]
         sample = super()._sample(frame)
+        if sample and sample[0] in self._target_fans:
+            if self._target_fans[sample[0]] != sample[1]:
+                raise FeedbackMismatch(sample[0])
         return sample if sample and sample[0] in self._initial else None
 
     def check_reservation(self, frame, *, final=False):
@@ -133,6 +205,12 @@ class PanelChange(BdeTransaction):
         if frame[:3] != bytes.fromhex("124000"):
             return
         dp = int.from_bytes(frame[3:7], "little")
+        if (
+            dp == 0x0196
+            and self.eco_selection is not None
+            and frame[8:-2] != _word(self.eco_selection)
+        ):
+            raise FeedbackMismatch("eco_level")
         key = {_MODE: "mode", _TARGET: "target", **_FLAGS}.get(dp)
         if key in expected and frame[8:-2] != expected[key]:
             raise FeedbackMismatch(key)

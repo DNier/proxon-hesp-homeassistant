@@ -184,7 +184,7 @@ async def check(directory):
         assert target and hass.states.is_state(target, "21.0")
         await deliver(telemetry(2), selector, "eco_winter")
         # 0227 precedes 020A in telemetry(). This one can still belong to Eco.
-        await deliver(telemetry(3), selector, "unavailable")
+        await deliver(telemetry(3), selector, "comfort")
         assert hass.states.is_state(target, "unavailable")
         assert hass.states.is_state(boost, "unavailable")
 
@@ -279,7 +279,7 @@ async def check(directory):
             target,
             "unavailable",
         )
-        assert hass.states.is_state(selector, "unavailable")
+        assert hass.states.is_state(selector, "comfort")
         try:
             await set_and_check(21.0)
         except HomeAssistantError as error:
@@ -555,11 +555,11 @@ async def check(directory):
 
                 # Only the peer supplies this manual start. Even a matching
                 # preset reply does not authorize an estimated countdown.
-                await deliver(telemetry(3), selector, "unavailable")
+                await deliver(telemetry(3), selector, "comfort")
                 await deliver(
                     frame("118000", 0x0227, struct.pack("<f", 21.0)),
-                    selector,
-                    "comfort",
+                    target,
+                    "21.0",
                 )
                 assert hass.states.is_state(timer, "off")
                 await deliver(frame("124000", 0x0195, bytes([30])), timer, "off")
