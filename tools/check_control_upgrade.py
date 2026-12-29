@@ -1377,7 +1377,20 @@ def _check_action_upgrade(baseline, actions, stage):
         "require_bde_result",
         "get_p2_receive_timing",
         "reconcile_bde_eco_level",
+        "read_bde_permissions",
+        "set_bde_mode",
     }
+    form = actions["set_bde_mode"]["fields"]
+    assert form["mode"]["selector"]["select"]["options"] == [
+        "comfort",
+        "eco_winter",
+        "eco_summer",
+        "stove",
+        "off",
+    ]
+    for field in ("heat_elements", "active_cooling"):
+        assert form[field]["selector"]["select"]["options"] == ["yes", "no"]
+        assert not form[field].get("required")
     for key in retained:
         expected = baseline[key]
         if key == "start_t300_acquisition":
