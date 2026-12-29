@@ -273,6 +273,10 @@ class PtcObservation:
         self.reset()
         self._sample = sample
 
+    @property
+    def has_pair(self) -> bool:
+        return self._sample is not None
+
     def snapshot(self, now: float, max_age: float) -> dict | None:
         """Age the pair from the first reply, never from processing or closure."""
         if self._sample is None or not isfinite(now):

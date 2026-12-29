@@ -9,7 +9,7 @@ Das Projekt wird unabhängig von Zimmermann entwickelt. Der Hersteller
 unterstützt die [externe HESP-Auswertung](docs/MANUFACTURER_INFORMATION.md)
 nicht. [English overview](README.en.md)
 
-**Versionsstand.** Diese Übersicht beschreibt die Vorabversion **0.20.0**.
+**Versionsstand.** Diese Übersicht beschreibt die Vorabversion **0.21.0**.
 Neu sind der [Sollwertvergleich](docs/GETTING_STARTED.md#zentralen-sollwert-vergleichen)
 und die Kennzeichnung unbestätigter [Vorwahlcodes](docs/GETTING_STARTED.md#zeit-der-intensivlüftung-anzeigen).
 Die Dauer der Intensivlüftung wählst du weiter am BDE.
@@ -82,7 +82,7 @@ Für das HESP-Profil:
   Sie zeigen die bestätigte Feststufe und Abweichungen zwischen Anforderung
   und Regler. Der Vergleich löst keine Nachregelung aus.
 - Die experimentelle [P2-Bedienung](docs/GETTING_STARTED.md#bedienteil-der-p2)
-  behält vier einzelne Berechtigungen. Den
+  hat fünf einzelne Berechtigungen. Den
   [Wechsel der Betriebsart](docs/DIAGNOSTICS.md#betriebsart-und-freigaben)
   sperrt HA auch für Automationen. Ob die Freigaben für Wärmeelemente und
   aktive Kühlung erhalten bleiben, ist offen. Wechsle am BDE und prüfe sie dort.
@@ -99,6 +99,12 @@ Für das HESP-Profil:
   Intensivlüftung an, beende sie bei Bedarf am BDE.
 - [Frischluftabweichung](docs/GETTING_STARTED.md#frischluftabweichung)
   vergleicht T3 bei laufendem Zuluftlüfter mit einem wählbaren Außenfühler.
+- Mit **Wärmeelemente freigeben (Komfort)** kannst du bei 21 °C, Stufe 3,
+  ruhendem Verdichter, ausgeschalteter Intensivlüftung und Kühlfreigabe Ja
+  die zentrale Erlaubnis ändern. Die Attribute von **Betriebsart** unterscheiden
+  in allen fünf Modi Ja, Nein, Unbekannt und Entfällt. Sie zeigen keine Heizleistung an.
+  [Bedienung und Grenzen](docs/GETTING_STARTED.md#freigaben-in-komfort)
+  für `proxon_hesp.read_bde_permissions` und `proxon_hesp.set_bde_mode`.
 - Optionale **Rückwärmzahl (Schätzung)** für das P2-Referenzgerät. Der Wert
   zeigt anhand dreier Lufttemperaturen, wie stark die Abluft im Wärmetauscher
   abkühlt. [Aktivierung und Verfügbarkeit](docs/GETTING_STARTED.md#optionale-rückwärmzahl)
@@ -196,7 +202,7 @@ Für den normalen Betrieb empfehlen wir die stabile Version.
 
 **P2-Bedienung freigeben.** Im HESP-Eintrag unter **Konfigurieren** die
 **BDE-Anzeige für P2-Referenzgerät** und **BDE-Bedienung konfigurieren**
-wählen. Die vier Rechte sind zunächst aus. Ihre Freigabe startet keine
+wählen. Alle fünf Rechte sind zunächst aus. Ihre Freigabe startet keine
 Abfrage. Prüfe vor der Auswahl deine Automationen. Bereits die
 Referenzauswahl kann die Schaltfläche für den Uhrabgleich wieder
 nutzbar machen. Ein Wechsel der Gateway-Adresse oder des Ports setzt die
@@ -225,6 +231,10 @@ Updates erscheinen unter **Einstellungen → Updates**. Behalte die bestehenden
 Einträge und starte HA nach einem Integrationsupdate neu. Vergleiche
 [Geräte, Rechte, Zähler und Verlauf](docs/CONTROL_UPGRADE.md#nach-jedem-wechsel),
 bevor du die Automationen wieder aktivierst.
+
+**Rückweg von 0.21.0.** Ältere Stände können einen letzten P2-Auftrag
+für Wärmeelemente nicht lesen. Bewahre das Journal auf. [Hinweise zum
+Versionswechsel](docs/CONTROL_UPGRADE.md#wärmeelemente-ab-0210)
 
 **Wechsel von 0.19.0 auf 0.19.1.** Die Empfangsprüfung funktioniert weiter mit
 `config_entry_id` allein. Beim [Rückweg auf 0.19.0](docs/CONTROL_UPGRADE.md#zurück-auf-0190)

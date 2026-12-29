@@ -38,6 +38,16 @@ noch mit einem Gerät.
    unklaren Auftrag den Wechsel zurückstellen. Einen Probelauf in einer
    getrennten Kopie ohne Verbindung zu echten Geräten ausführen.
 
+## Wärmeelemente ab 0.21.0
+
+Die neue Berechtigung ist beim Update aus. Die vier bisherigen Rechte
+und die Entitätskennungen bleiben erhalten. Prüfe vor einem Rückweg das
+letzte BDE-Journal. Ältere Versionen kennen den Schlüssel `ptc` nicht.
+Steht er im letzten Auftrag, sperren sie die Bedienung auch bei einem
+bereits abgeschlossenen Vorgang. Verwende dann eine kompatible Version.
+Bewahre das Journal samt Markierung auf. Löse keinen zusätzlichen
+Stellbefehl aus, um den Eintrag zu ersetzen.
+
 ## P2-Aufnahmen beim Neuladen
 
 Im Entwicklungsstand bleiben manuelle Mitschnitte, Markierungen und die

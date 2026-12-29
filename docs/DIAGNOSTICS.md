@@ -247,7 +247,7 @@ In beiden Fällen sperrt `storage_error` die weitere Bedienung.
 
 ## Betriebsart und Freigaben
 
-In 0.19.x zeigt die Auswahl weiterhin Komfort und Eco Winter an.
+Seit 0.19.x zeigt die Auswahl weiterhin Komfort und Eco Winter an.
 Für keine der beiden Richtungen ist gesichert, dass die Freigaben
 für die Wärmeelemente und die aktive Kühlung erhalten bleiben.
 Deshalb lehnt HA den Wechsel auch
@@ -258,7 +258,7 @@ Bei einer solchen Ablehnung enthält `bde_controls.mode_refusal` die
 Ausgangs- und Zielbetriebsart (`from`, `to`), die offenen Freigaben
 (`ptc`, `cooling`) und `status: not_sent`. `unknown_permissions` bedeutet,
 dass die **gespeicherten Einstellungen am BDE** unbekannt sind. Das
-betrifft auch Anwender mit allen vier HA-Berechtigungen. Ein älterer
+betrifft auch Anwender mit allen HA-Berechtigungen. Ein älterer
 Auftrag im Journal behält sein eigenes Ergebnis. Der Ablehnungshinweis
 gilt bis zur nächsten Vorprüfung, einer Änderung der Berechtigungen
 oder einer Trennung der Verbindung.
@@ -304,7 +304,9 @@ prüft die Diagnose weiter die Reihenfolge der Telegramme und die elf
 Betriebswerte des Vergleichs. Eine neue Quittung, ein geteilter oder
 gebündelter Empfang, ein abweichender Betriebswert oder ein Zeitfehler
 verwirft das alte Ergebnis. Erst ein neues vollständiges Paar liefert
-wieder einen Wert. HA fragt dafür nichts ab.
+wieder einen Wert. Der Diagnoseexport fragt dafür nichts ab.
+Ab 0.21.0 kann eine [ausdrückliche Bedienung](GETTING_STARTED.md#freigaben-in-komfort)
+die Direktabfragen auslösen.
 Der Vergleich lässt die gespeicherte Menüauswahl in der Steuerung offen
 und sagt nichts darüber aus, ob gerade ein Wärmeelement heizt.
 

@@ -37,6 +37,7 @@ from .hesp.decoder import (
     BDE_COOLING_REPORT,
     BDE_DURATION_KEY,
     BDE_FAN_LEVELS,
+    BDE_MODE_KEY,
     BDE_TARGET_KEY,
     CONTROLLER_FAN_LEVELS,
     Decoder,
@@ -176,6 +177,9 @@ class ProxonRuntime:
     def _reject_candidate(self, source: str) -> None:
         """Withdraw uncertain evidence without publishing a damaged value."""
         self.cooling_observation.reject(source)
+        if source in _COOLING_WORDS and self._bde_session.reference:
+            self._observed_sources.add(source)
+            self._observation_changed = True
         if not self._bde_session.reference:
             return
         now = time.monotonic()
@@ -428,6 +432,8 @@ class ProxonRuntime:
         if self._bde_session.reference:
             self.cooling_observation.observe(source, readings, received, now)
         if source in _COOLING_WORDS:
+            if self._bde_session.reference:
+                self._observation_changed = True
             return
         if self._bde_session.reference:
             self._bde_session.observe_setting(source, readings, received, now)
@@ -665,9 +671,19 @@ class ProxonRuntime:
             ):
                 self._latest_delivery = bound
             self.cooling_observation.receive(data, receipt)
+            before = self.ptc_observation.has_pair
             self.ptc_observation.receive(data, receipt)
+            if before != self.ptc_observation.has_pair:
+                # The last frame of a comparison can be a non-sensor request.
+                self._notify_permissions()
         self.capture.feed(data)
         self.event_capture.feed(data)
+
+    @callback
+    def _notify_permissions(self) -> None:
+        for listener, inputs in tuple(self.listeners.items()):
+            if inputs is not None and "bde_permissions" in inputs:
+                self._notify_listener(listener)
 
     @callback
     def listen(
@@ -712,6 +728,8 @@ class ProxonRuntime:
         access = visible_controls(self, self._bde_session.entry)
         if readings is not None:
             sources = {r.key for r in readings}
+            if not self._observed_sources.isdisjoint((*_COOLING_WORDS, BDE_MODE_KEY)):
+                sources.add("bde_permissions")
             sources.update(
                 BDE_CONTROL_OPTIONS[k] for k in access ^ self._last_control_visibility
             )

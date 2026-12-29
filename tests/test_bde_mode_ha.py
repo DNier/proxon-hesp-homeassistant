@@ -104,6 +104,7 @@ async def test_mode_change_stops_before_reservation_and_first_read(
 ):
     hass.config.config_dir = str(tmp_path)
     options = {REF: True, **ALL}
+    options.pop("bde_control_ptc")  # Existing grants never opt into 023F.
     entry = create_entry(hass, options)
     # Simulate loading an existing entry with all legacy grants. Cover both
     # an empty journal and a previous operation whose evidence must survive.

@@ -27,7 +27,7 @@ class Intent:
     operation_id: str
     key: str
     requested: str | bool | int | float
-    previous: str | bool | int | float
+    previous: str | bool | int | float | None
     status: str = "unconfirmed"
     missing_confirmation: str | None = "unknown"
     resolution: str | None = None
@@ -49,7 +49,15 @@ class Intent:
 
     def validate(self) -> None:
         # Reuse the exact type and value checks for both ends of a transition.
-        if self.key == "duration":
+        if self.key == "ptc":
+            # The first directly observed pair may arrive only after reserve.
+            if (
+                type(self.requested) is not bool
+                or (self.previous is not None and type(self.previous) is not bool)
+                or self.resolution not in (None, "panel")
+            ):
+                raise ValueError("Invalid heat-element reservation")
+        elif self.key == "duration":
             PresetChange(self.previous, self.requested)
             if not (known_preset(self.previous) and known_preset(self.requested)):
                 raise ValueError("Unverified duration")
@@ -60,7 +68,10 @@ class Intent:
             BdeTransaction(self.key, self.previous, 0)
             BdeTransaction(self.key, self.requested, 0)
         if (
-            self.previous == self.requested
+            (
+                self.previous == self.requested
+                and not (self.key == "ptc" and self.status != "confirmed")
+            )
             or not isinstance(self.unique_id, str)
             or not self.unique_id
             or not isinstance(self.host, str)
@@ -68,7 +79,15 @@ class Intent:
             or type(self.port) is not int
             or not 1 <= self.port <= 65535
             or not re.fullmatch(r"[a-f0-9]{32}", self.operation_id)
-            or self.status not in ("aborted", "confirmed", "unconfirmed")
+            or (
+                self.status not in ("aborted", "confirmed", "unconfirmed")
+                and not (
+                    self.key == "ptc"
+                    and self.status == "unchanged"
+                    and self.previous in (None, self.requested)
+                    and self.conflict is None
+                )
+            )
             or (
                 self.conflict is not None
                 and (self.status == "confirmed" or self.conflict not in FEEDBACK_FIELDS)
@@ -93,7 +112,7 @@ class Intent:
                         )
                     )
                     or (self.resolution in ("manual", "panel"))
-                    != (self.key == "eco_level")
+                    != (self.key in ("eco_level", "ptc"))
                 )
             )
         ):
@@ -191,12 +210,22 @@ class BdeJournal:
         await self._commit(intent)
 
     async def finish(
-        self, status: str, missing: str | None, *, conflict: str | None = None
+        self,
+        status: str,
+        missing: str | None,
+        *,
+        conflict: str | None = None,
+        heat_baseline: bool | None = None,
     ) -> None:
         assert self.record is not None and self.record.unresolved
+        record = self.record
+        if heat_baseline is not None:
+            if record.key != "ptc" or record.previous not in (None, heat_baseline):
+                raise ValueError("Inconsistent heat-element baseline")
+            record = replace(record, previous=heat_baseline)
         await self._commit(
             replace(
-                self.record,
+                record,
                 status=status,
                 missing_confirmation=missing,
                 conflict=conflict,

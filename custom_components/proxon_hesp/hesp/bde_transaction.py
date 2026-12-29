@@ -40,7 +40,9 @@ _SETTINGS = {
     "boost": (0x019A, bool, (False, True), "<?"),
     "target": (0x0194, float, (20.5, 21.0), "<f"),
 }
-FEEDBACK_FIELDS = frozenset({*CYCLIC_FIELDS, "room", "eco_level", "duration"})
+FEEDBACK_FIELDS = frozenset(
+    {*CYCLIC_FIELDS, "room", "eco_level", "duration", "ptc", "cooling"}
+)
 
 
 class FeedbackMismatch(ValueError):
@@ -169,7 +171,9 @@ class BdeTransaction:
             return math.inf if possible else None
         # Each remaining pre-read needs its own rotation before SET. This
         # lower bound cannot grant a slot or replace the actual timing checks.
-        pre_reads = len(self._steps) - 2  # Exclude SET and its readback.
+        pre_reads = next(
+            (index for index, step in enumerate(self._steps) if step.write), 0
+        )
         earliest = self._previous + pre_reads * MIN_ROTATION_MS / 1000
         possible = self.deadline - earliest >= CONFIRMATION_SECONDS and (
             self._first is None or earliest <= self._first + _PREREQUISITE

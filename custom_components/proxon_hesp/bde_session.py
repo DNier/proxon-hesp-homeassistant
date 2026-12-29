@@ -21,6 +21,7 @@ from .bde_controls import (
     bde_operating_conditions,
     control_entity_key,
     control_group,
+    heat_ready,
 )
 from .bde_journal import BdeJournal, Intent
 from .const import (
@@ -35,6 +36,7 @@ from .const import (
 from .endpoint import owns_endpoint
 from .hesp import bde_preset
 from .hesp.bde_feedback import operating_context
+from .hesp.bde_heat import HeatPermission
 from .hesp.bde_mode import ModeRejected, PanelSettings, plan_change
 from .hesp.bde_recovery import DeliveryRecovery
 from .hesp.bde_timing import PASSIVE_TICK_SECONDS, BdeTiming
@@ -134,6 +136,7 @@ class _ControlRevision(P2EntryRevision):
         super().__init__(entry)
         domain = {
             "boost": "switch",
+            "ptc": "switch",
             "duration": "number",
             "target": "number",
             "mode": "select",
@@ -625,7 +628,7 @@ class BdeSession:
         if self.pending is None or self.pending.done() or self._action is not action:
             return
         record = self.journal.record
-        if record is not None:
+        if record is not None and action.requested is not None:
             step = action.prepared_step
             self._handoff_stop = _HandoffStop(
                 record.operation_id, step, reason, action.handoff_budget
@@ -793,7 +796,7 @@ class BdeSession:
             if (
                 not self.comfort_target_ready
                 and self._result is not None
-                and self._result.action.key in ("target", "boost", "duration")
+                and self._result.action.key in ("target", "boost", "duration", "ptc")
             ):
                 self._result = None
             if source == "operating_mode":
@@ -809,6 +812,7 @@ class BdeSession:
                 if self._result is not None and self._result.action.key in (
                     "boost",
                     "target",
+                    "ptc",
                     "duration",
                 ):
                     self._result = None
@@ -884,7 +888,7 @@ class BdeSession:
 
     def _fan_conflict(self, key: str, value) -> str | None:
         """A Comfort result needs the same 0208 and 00D7 as the transaction."""
-        if key not in ("boost", "target", "duration"):
+        if key not in ("boost", "target", "duration", "ptc"):
             return None
         if key == "duration":
             boost = self.runtime.control_input("intensive_ventilation")
@@ -992,7 +996,9 @@ class BdeSession:
                 context.id,
                 context.user_id,
                 action,
-                "confirmed" if action.confirmed else "unchanged",
+                "confirmed"
+                if action.confirmed and action.write_attempted
+                else "unchanged",
                 revision,
                 time.monotonic(),
             )
@@ -1039,9 +1045,43 @@ class BdeSession:
             self._result = None
             raise
 
-    async def _execute(self, key: str, value, context: Context | None) -> None:
+    def abort_result(self) -> None:
+        self._result = None
+
+    def panel_mode(self) -> str | None:
+        menu = self._panel_options()
+        return menu["mode"] if menu else None
+
+    def cooling_report_enabled(self) -> bool:
+        snapshot = self.runtime.cooling_observation.snapshot(time.monotonic()) or {}
+        report = snapshot.get("report")
+        direct = snapshot.get("readback")
+        return bool(
+            report and report["value"] == 1 and (direct is None or direct["value"] == 1)
+        )
+
+    def heat_readback(self) -> bool | None:
+        pair = self.runtime.ptc_observation.snapshot(time.monotonic(), STALE_SECONDS)
+        return pair["value_at_readback"] if pair else None
+
+    async def read_permissions(self, context: Context) -> dict:
+        """Read only, even when settling an interrupted heat-element change."""
+        self._result = None
+        return await self._execute("ptc", None, context, read_only=True)
+
+    def _can_read_heat(self) -> bool:
+        record = self.journal.record
+        return not self.blocked or (self._can_reconcile() and record.key == "ptc")
+
+    async def _execute(
+        self, key: str, value, context: Context | None, *, read_only: bool = False
+    ) -> dict | None:
         try:
-            if key == "duration":
+            if key == "ptc":
+                if not read_only and type(value) is not bool:
+                    raise ValueError("Explicit permission required")
+                action = None
+            elif key == "duration":
                 if not bde_preset.P2_PRESET_VERIFIED or not known_preset(value):
                     raise ValueError("Duration not verified on this panel")
                 action = None
@@ -1051,18 +1091,28 @@ class BdeSession:
             raise _error("invalid") from exc
         if self.pending is not None or not self._allowed(key):
             raise _error("busy")
-        if self.blocked:
+        if self.blocked and not (read_only and self._can_read_heat()):
             raise _error("blocked")
         revision = _ControlRevision(self.runtime.hass, self.entry, key)
         if context is not None and context.user_id is not None:
             await revision.bind_user(self.runtime.hass, context)
             # A concurrent action or reload can supersede an authorization.
-            if self.pending is not None or not self._allowed(key) or self.blocked:
+            if (
+                self.pending is not None
+                or not self._allowed(key)
+                or (self.blocked and not (read_only and self._can_read_heat()))
+            ):
                 raise _error("busy")
         if not revision.matches(self.entry):
             raise _error("unavailable")
         current = bde_current_value(self.runtime, key)
-        if current is None:
+        if key == "ptc":
+            if not heat_ready(self.runtime) or self._fan_conflict(key, value):
+                raise _error("unavailable")
+            action = HeatPermission(
+                value, time.monotonic(), None if read_only else current
+            )
+        elif current is None:
             raise _error("unavailable")
         self._refusal = None
         if key == "eco_level" and (
@@ -1104,7 +1154,19 @@ class BdeSession:
             self._refusal = _Refusal(key, panel_conflict=conflict)
             self._notify_outcome(context)
             raise _error("panel_conflict")
-        if current == value:
+        # A standalone pair plus 022C is not a direct cooling confirmation.
+        # With no joint comparison, check both choices even for a repeated Yes.
+        if (
+            not read_only
+            and current == value
+            and (
+                key != "ptc"
+                or self.runtime.ptc_observation.permission_comparison(
+                    time.monotonic(), STALE_SECONDS
+                )
+                is not None
+            )
+        ):
             self.already_current = key
             if action is not None:
                 self._remember_result(action, context, revision)
@@ -1130,14 +1192,16 @@ class BdeSession:
         self._set_started = False
         self._dispatch = None
         self._last_request = None
-        self._handoff_stop = None
-        self._baseline_wait = None
+        if not read_only:
+            self._handoff_stop = None
+            self._baseline_wait = None
         self._conflict = None
         self._reserving = action
         self.command_context = context
         self._revision = revision
         self.pending = asyncio.get_running_loop().create_future()
         self.status = "pending"
+        completed = False
         try:
             self.runtime._notify_diagnostics()
             try:
@@ -1145,8 +1209,9 @@ class BdeSession:
                     # No packet can be sent while persistence yields to HA.
                     # Reserve before collecting timing evidence, not in a slot.
                     # Keep zero-byte failures visible after the next receipt.
-                    self.reservations_started += 1
-                    await self.journal.reserve(self.entry, key, value, current)
+                    if not read_only:
+                        self.reservations_started += 1
+                        await self.journal.reserve(self.entry, key, value, current)
                     self._reserving = None
                     if (
                         not self.pending.done()
@@ -1155,6 +1220,7 @@ class BdeSession:
                         # Input accumulated while HA saved the reservation
                         # cannot qualify the first slot of the new action.
                         and not self._unprocessed_input()
+                        and (key != "ptc" or heat_ready(self.runtime))
                         and bde_current_value(self.runtime, key) == current
                         and not (
                             key == "eco_level"
@@ -1164,12 +1230,31 @@ class BdeSession:
                         )
                     ):
                         self._action = action
-                        await self.pending
+                        completed = await self.pending
             except TimeoutError:
                 pass
             except ValueError as exc:
                 raise _error("storage") from exc
-            if self.status != "confirmed":
+            if read_only:
+                if (
+                    not completed
+                    or not action.confirmed
+                    or not self._allowed(key)
+                    or self._unprocessed_input()
+                    or self.heat_readback() is not action.previous
+                ):
+                    raise _error("aborted")
+                if self.journal.blocked:
+                    try:
+                        await self.journal.resolve("panel", action.previous)
+                    except ValueError as exc:
+                        raise _error("storage") from exc
+                return {
+                    "mode": "comfort",
+                    "heat_elements": action.previous,
+                    "active_cooling": True,
+                }
+            if self.status not in ("confirmed", "unchanged"):
                 if self._set_started:
                     if key == "boost" and value is False:
                         raise _error("boost_stop_unconfirmed")
@@ -1186,15 +1271,30 @@ class BdeSession:
             if self.status == "pending":
                 self.status = "unconfirmed" if self._set_started else "aborted"
             try:
-                if self.journal.blocked and not self.journal.error:
+                if read_only:
+                    record = self.journal.record
+                    self.status = record.status if record else "idle"
+                    self.last_key = record.key if record else None
+                elif self.journal.blocked and not self.journal.error:
                     missing = None
                     if self.status == "unconfirmed":
                         missing = action.missing_confirmation or "unknown"
                     operation_id = self.journal.record.operation_id
                     try:
-                        await self.journal.finish(
-                            self.status, missing, conflict=self._conflict
-                        )
+                        if isinstance(action, HeatPermission) and (
+                            action.write_attempted or action.confirmed
+                        ):
+                            # Only a complete preflight can supply the old word.
+                            await self.journal.finish(
+                                self.status,
+                                missing,
+                                conflict=self._conflict,
+                                heat_baseline=action.previous,
+                            )
+                        else:
+                            await self.journal.finish(
+                                self.status, missing, conflict=self._conflict
+                            )
                     finally:
                         # The journal drains pending I/O before propagating
                         # cancellation. Use only a successfully saved receipt.
@@ -1248,6 +1348,8 @@ class BdeSession:
         elif record.key == "eco_level":
             reason = "eco_level"
             placeholders["operation_id"] = record.operation_id
+        elif record.key == "ptc":
+            reason = "ptc"
         elif record.key == "boost" and record.requested is False:
             reason = "boost_stop_waiting"
         else:
@@ -1286,6 +1388,9 @@ class BdeSession:
             return
         record = self.journal.record
         pinned = CONF_P2_BINDING in self.entry.options and binding_matches(self.entry)
+        if record.key == "ptc":
+            # No cyclic value establishes the permission after an interrupted SET.
+            return
         reference_boost = record.key == "boost" and pinned
         snapshot = self._recovery.feed(
             data,
@@ -1407,7 +1512,17 @@ class BdeSession:
             if self.journal.blocked and not self.journal.error:
                 self._observe(data)
             return
-        if self.pending.done() or self._action is None:
+        if self.pending.done():
+            return
+        if self._action is None:
+            if isinstance(self._reserving, HeatPermission):
+                # The telemetry decoder intentionally skips 023F/028F and
+                # ACKs. Do not lose an intervention during journal I/O.
+                frames = P2Sequence.complete_frames(data)
+                if received_at is None or not frames:
+                    self.abort()
+                for frame in frames:
+                    self.observe_reservation(frame)
             return
         writer, action = self._writer, self._action
         try:
@@ -1441,13 +1556,17 @@ class BdeSession:
             )
             if action.confirmed:
                 timely = now <= time.monotonic() < action.deadline
-                if timely:
+                if timely and action.requested is not None:
                     # The caller can be cancelled after this delivery but
                     # before its task resumes. Keep the verified outcome for
                     # the journal even when execute() discards the receipt.
                     self._remember_result(action, self.command_context, self._revision)
-                    self.confirmed += 1
-                    self.status = "confirmed"
+                    if action.key == "ptc" and not self._set_started:
+                        self.status = "unchanged"
+                        self.already_current = action.key
+                    else:
+                        self.confirmed += 1
+                        self.status = "confirmed"
                 self.pending.set_result(timely)
                 return
             if frame is None and not (queued_past_slot and action.waiting_for_baseline):
@@ -1547,6 +1666,25 @@ class BdeSession:
                 return None
         panel = PanelSettings(mode.value)
         return {"mode": panel.mode, "choices": panel.menu_choices()}
+
+    def permission_attributes(self) -> dict:
+        """Only show a permission for a fresh, applicable panel question."""
+        menu = self._panel_options()
+        if menu is None:
+            return {}
+        choices = menu["choices"]
+        if menu["mode"] == "comfort":
+            choices["ptc"] = self.heat_readback()
+            cooling = self.runtime.cooling_observation.snapshot(time.monotonic())
+            if cooling:
+                choices["cooling"] = cooling["comfort_selection_at_readback"]
+
+        def display(field):
+            if field not in choices:
+                return "not_applicable"
+            return {None: "unknown", True: "yes", False: "no"}[choices[field]]
+
+        return {"heat_elements": display("ptc"), "active_cooling": display("cooling")}
 
     def diagnostics(self) -> dict:
         record = self.journal.record if self.pending is None else None

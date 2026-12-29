@@ -1,4 +1,4 @@
-"""Entry-scoped HESP diagnostics. Never send to the device."""
+"""Entry-scoped HESP diagnostics and explicitly requested BDE operations."""
 
 from typing import TYPE_CHECKING, cast
 
@@ -27,6 +27,8 @@ from .const import (
     PROFILE_T300,
 )
 from .coordinator import ProxonRuntime
+from .hesp.bde_mode import PanelSettings
+from .hesp.decoder import MODES
 
 if TYPE_CHECKING:
     from . import ProxonConfigEntry
@@ -131,6 +133,95 @@ def async_register_services(hass: HomeAssistant) -> None:
                 translation_domain=DOMAIN, translation_key="entry_not_loaded"
             )
         return cast("ProxonConfigEntry", entry)
+
+    def panel_for_call(call: ServiceCall):
+        entry = entry_for_call(call)
+        runtime = getattr(entry, "runtime_data", None)
+        if isinstance(runtime, ProxonRuntime) and runtime._bde_session.entry is entry:
+            return runtime._bde_session
+        raise ServiceValidationError(
+            translation_domain=DOMAIN, translation_key="entry_not_loaded"
+        )
+
+    async def read_bde_permissions(call: ServiceCall) -> ServiceResponse:
+        return await panel_for_call(call).read_permissions(call.context)
+
+    hass.services.async_register(
+        DOMAIN,
+        "read_bde_permissions",
+        read_bde_permissions,
+        schema=vol.Schema({vol.Required("config_entry_id"): str}),
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+
+    async def set_bde_mode(call: ServiceCall) -> None:
+        """Validate the entire target menu before reserving any single action."""
+        session = panel_for_call(call)
+        session.abort_result()
+        data = call.data
+        target = data.get("mode")
+        heat = data.get("heat_elements")
+        cooling = data.get("active_cooling")
+        current = session.panel_mode()
+        if current is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="bde_control_unavailable"
+            )
+        choices = PanelSettings(target or current).menu_choices()
+        if (heat is not None and "ptc" not in choices) or (
+            cooling is not None and "cooling" not in choices
+        ):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="bde_mode_field"
+            )
+        if target is not None and target != current:
+            # There is no qualified preservation order in either direction.
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="bde_control_mode_preservation",
+            )
+        if cooling is not None:
+            # An explicit matching choice is a condition, never a cooling SET.
+            if (
+                not cooling
+                or current != "comfort"
+                or not session.cooling_report_enabled()
+            ):
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN, translation_key="bde_cooling_unverified"
+                )
+        if heat is not None:
+            await session.execute("ptc", heat, context=call.context)
+        elif cooling is not None:
+            # Verify the explicit value again in the bounded read-only exchange.
+            await session.read_permissions(call.context)
+        elif target is not None:
+            await session.execute("mode", target, context=call.context)
+        else:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="bde_control_invalid"
+            )
+
+    def choice(value):
+        if type(value) is bool:
+            return value
+        if type(value) is str and value in ("yes", "no"):
+            return value == "yes"
+        raise vol.Invalid("Choose yes or no")
+
+    hass.services.async_register(
+        DOMAIN,
+        "set_bde_mode",
+        set_bde_mode,
+        schema=vol.Schema(
+            {
+                vol.Required("config_entry_id"): str,
+                vol.Optional("mode"): vol.In(tuple(MODES.values())),
+                vol.Optional("heat_elements"): choice,
+                vol.Optional("active_cooling"): choice,
+            }
+        ),
+    )
 
     async def get_p2_receive_timing(call: ServiceCall) -> ServiceResponse:
         """Snapshot passive counters without reading or exporting recordings."""

@@ -27,7 +27,7 @@ vorübergehend auch am Gerät nicht bedienbar. Vor der Einrichtung die
 
 ## Versionsstand
 
-Diese Anleitung beschreibt den Stand für die Vorabversion **0.20.0**.
+Diese Anleitung beschreibt den Stand für die Vorabversion **0.21.0**.
 Für den normalen Betrieb empfehlen wir die
 [aktuelle stabile Version](https://github.com/DNier/proxon-hesp-homeassistant/releases/latest).
 Für die **Vorabversion 0.18.1** gilt die
@@ -178,7 +178,7 @@ und kann keine anderen Zugänge koordinieren.
 1. Unter **Einstellungen → Geräte & Dienste → PROXON HESP** den HESP-Eintrag
    konfigurieren. Die T300 hat eigene Einstellungen.
 2. **BDE-Anzeige für P2-Referenzgerät** und **BDE-Bedienung konfigurieren**
-   wählen. Die Geräteauswahl allein gibt keine der vier BDE-Funktionen frei.
+   wählen. Die Geräteauswahl allein gibt keine der fünf BDE-Funktionen frei.
    Prüfe auch vorhandene Automationen für **Gerätezeit abgleichen**.
    Eine bereits aktivierte Schaltfläche für den [Uhrabgleich](CLOCK_SYNC.md)
    kann nach erneuter Auswahl der P2 wieder funktionieren. Die beiden
@@ -194,13 +194,14 @@ und kann keine anderen Zugänge koordinieren.
 | Luftstufe | 2 ↔ 3 | Eco Winter mit fester Stufe 2 oder 3 |
 | Zentraler Sollwert | 20,5 ↔ 21,0 °C | Komfort, Stufe 3 angefordert, gemessene Raumtemperatur 20,5 bis 22 °C |
 | Intensivlüftung | Ein ↔ Aus | Komfort, am BDE bereits 30 Minuten eingestellt, angeforderte Stufe 3 bei Aus oder 4 bei Ein |
+| Wärmeelemente | Ja oder Nein | Komfort, Stufe 3, Intensivlüftung aus und Kühlfreigabe Ja |
 
-Alle vier Funktionen erfordern eine aktuelle Meldung von **0 U/min am
+Alle fünf Funktionen erfordern eine aktuelle Meldung von **0 U/min am
 Verdichter** und den belegten Status für Abtau- und Umschaltventil (beide Aus).
 Außer bei der Sollwertänderung gilt ein Sollwert von 21,0 °C. Für die
 Betriebsartanzeige im Auswahlfeld, den Stufenwechsel und die Sollwertänderung
 muss die Intensivlüftung aus sein. Die Integration sendet
-keine Vorgaben für Heiz- oder Kühlfreigabe, Lüfterkennlinien, Zeitprogramme
+keine Vorgaben für die Kühlfreigabe, Lüfterkennlinien, Zeitprogramme
 oder Intensivdauer.
 
 Eine Änderung kann bis zu 90 Sekunden dauern. Erst beim Aufruf prüft die
@@ -230,8 +231,34 @@ Auswahl auch dann, wenn inzwischen wieder dieselben Werte angezeigt werden.
 
 Zum Widerrufen die jeweilige Freigabe abwählen. Die Entität behält ihre
 Kennung und wird unverfügbar. Wer die P2-Anzeige abwählt oder Gateway-Adresse
-oder Port ändert, entfernt damit alle vier Freigaben und schaltet die beiden
+oder Port ändert, entfernt damit alle fünf Freigaben und schaltet die beiden
 [Uhrenautomatiken](CLOCK_SYNC.md) aus.
+
+### Freigaben in Komfort
+
+Unter **Betriebsart** siehst du die beiden Freigaben am Referenzgerät.
+In Komfort gelten beide Fragen, in Eco Winter und Ofen nur die Wärmeelemente,
+in Eco Sommer nur die aktive Kühlung und in Aus keine. **Entfällt** bedeutet,
+dass das BDE diese Frage auslässt. **Unbekannt** bedeutet, dass eine aktuelle
+Bestätigung fehlt. Die Erlaubnis sagt nichts über die aktuelle Heizleistung
+oder die Aktivität eines Raum-PTC aus.
+
+Aktiviere bei Bedarf **Wärmeelemente freigeben (Komfort)**. Wähle am
+Schalter **BDE-Wärmeelemente freigeben** ausdrücklich Ein oder Aus.
+Ein noch unbekannter Wert wird zuerst gelesen. Die Aktion
+`proxon_hesp.read_bde_permissions` mit dem P2-Eintrag liest unter denselben
+Bedingungen beide Werte ohne Stellbefehl. Nach einem unbestätigten
+Wärmeelementauftrag klärt sie die aktuelle Wahl. Der frühere Auftrag
+bleibt als unbestätigt dokumentiert.
+
+In Automationen akzeptiert `proxon_hesp.set_bde_mode` den P2-Eintrag
+(`config_entry_id`) und die optionalen Felder `mode`, `heat_elements` und
+`active_cooling`. Lasse unveränderte Felder weg. Mit `mode: comfort`,
+`heat_elements: false` und `active_cooling: true` wird die Wärmeelementfreigabe
+nur in bereits aktivem Komfort mit bestätigter Kühlfreigabe entzogen.
+Ohne Angabe der Kühlung wird ebenfalls geprüft, dass sie auf Ja bleibt.
+Ein Wechsel der Betriebsart, eine andere Kühlwahl oder eine im Zielmodus
+entfallende Frage stoppt den gesamten Auftrag. Stelle diese Werte am BDE ein.
 
 ### Luftstufen vergleichen
 
