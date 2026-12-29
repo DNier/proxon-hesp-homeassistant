@@ -1016,6 +1016,37 @@ an HA. Der Test erzeugt für sie keine Telegramme.
 
 ### Dauer und Restzeit
 
+Für das [Zahlenfeld in Home Assistant](../custom_components/proxon_hesp/number.py)
+gilt im isolierten Aufbau der Auswahlbereich aus
+[Zimmermann, Abschnitt D.4](https://www.zimmermann-lueftung.de/fileadmin/user_upload/downloads/20200402-ZIM-Bedienung-PSerie-T300-V02.pdf#page=7).
+Das Menü am BDE der P2 bestätigt den Bereich für Komfort von 30 bis 120
+Minuten in Schritten von fünf Minuten. Das sind 19 wählbare Werte.
+Der Wert 31 aus dem [FWT-Beispiel](https://gist.github.com/mkneppe/71c6040ef9a5920e114922ae9170486b)
+liegt außerhalb dieses Menüs. Die Angaben zum Menü belegen keinen
+Schreibvorgang auf der P2.
+
+Der [simulierte Auftrag](../custom_components/proxon_hesp/hesp/bde_preset.py)
+liest die bisherige Vorwahl, stellt einmal nur `0195` und verlangt nach der
+Quittung eine eigene passende Antwort. Die zyklischen Werte müssen dazu
+weiterhin den gleichen Betriebszustand melden. Schalter und Vorwahl verwenden
+dieselbe Einstellung für Intensivlüftung. Das Zahlenfeld zeigt nur den am
+Bedienteil zurückgelesenen Wert. Eine neue Vorwahl verändert die geschätzte
+Restzeit eines bereits begonnenen Laufs nicht.
+
+Im [isolierten HA-Aufbau](../tests/test_bde_preset.py) stehen alle 19 Werte
+zur Auswahl. Über die direkte BDE-Antwort auf der P2 sind bislang nur 30
+Minuten lesend bestätigt. Deshalb erscheint dort noch kein einstellbares Zahlenfeld.
+Ein unterbrochener Auftrag wird nach einem Neustart nicht wiederholt.
+Die zyklische Lüftermeldung allein bestätigt keine gespeicherte Vorwahl.
+
+Als nächste Gegenprobe in Komfort bei ausgeschalteter Intensivlüftung am
+BDE die Vorwahl 30 → 35 → 30 mit den jeweiligen Direktantworten vergleichen.
+Die Sichtbeobachtung beim Wechsel von 120 auf 30 Minuten ist weiter unten
+beschrieben. Für HA fehlt die Bestätigung der Schreibcodierung. Eine
+Änderung der Vorwahl im simulierten HA löst weder Start noch Stopp aus.
+Die Anzeige trennt einen unbestätigten Code aus dem BDE-Menü von der
+bestätigten Vorwahl und verwendet ihn nicht für die Restzeit.
+
 In 313 teilweise überlappenden HA-Exporten liegen 64 direkte Antworten
 `124000/0195/1` vor. Nach Zusammenfassung gleicher UTC-Empfangszeitpunkte
 bleiben zehn Antworten, jeweils mit dem Wert 30. Das vier Byte lange
@@ -1178,7 +1209,7 @@ prüft direkte Rücklesung, regelmäßige Meldung, den ersten Minutenwechsel
 und ein weiterhin gemeldetes Ein am rechnerischen Ende. Die
 [Grenzfälle](../tests/test_bde_boost_timing.py) enthalten auch künstliche
 Dauern für die Berechnung. Die Prüfung am Gerät bleibt auf die bekannte
-Vorwahl von 30 Minuten beschränkt. Es gibt keinen Stellbefehl für die Dauer.
+Vorwahl von 30 Minuten beschränkt. Die veröffentlichte Integration sendet keinen Stellbefehl für die Dauer.
 
 Nach dem begleiteten Nachweis aus Paket 4 und eigener Freigabe am BDE
 eine zweite angebotene Vorwahl und die Rückkehr zur ersten vergleichen.

@@ -27,7 +27,7 @@ vorübergehend auch am Gerät nicht bedienbar. Vor der Einrichtung die
 
 ## Versionsstand
 
-Diese Anleitung beschreibt den Stand für die Vorabversion **0.19.2**.
+Diese Anleitung beschreibt den Stand für die Vorabversion **0.20.0**.
 Für den normalen Betrieb empfehlen wir die
 [aktuelle stabile Version](https://github.com/DNier/proxon-hesp-homeassistant/releases/latest).
 Für die **Vorabversion 0.18.1** gilt die
@@ -266,6 +266,26 @@ BDE. Wenn du dieselbe Stufe erneut auswählst und die Bestätigung fehlt,
 weist HA den Auftrag ohne Abfrage zurück.
 [Gültigkeit der Werte](DIAGNOSTICS.md#luftstufen-am-bedienteil)
 
+### Zentralen Sollwert vergleichen
+
+Wähle in Komfort bei **BDE-Solltemperatur in Komfort** 20,5 oder 21,0 °C.
+Die [Voraussetzungen der P2-Bedienung](#bedienteil-der-p2) gelten auch
+für Automationen. Die Einzelraumthermostate und ihre Zeitpläne bleiben
+eigenständig.
+
+**Solltemperatur** zeigt die regelmäßige Meldung der Anlage. In den
+Attributen dieses Sensors steht bei frischer Direktantwort des Bedienteils
+zusätzlich der zuletzt zurückgelesene Sollwert in °C. Der Vergleich ist
+auch ohne Bedienrecht sichtbar. Das verfügbare Zahlenfeld zeigt dieselben
+Angaben. Die Antworten können sich während eines Wechsels unterscheiden.
+Spätestens 30 Sekunden nach der Direktantwort verschwindet der Vergleich.
+
+Beispiel für einen Wechsel von 21,0 auf 20,5 °C. Meldet das BDE schon
+20,5 °C zurück, während die reguläre Meldung noch 21,0 °C enthält, zeigt
+HA weiterhin 21,0 °C und **Werte weichen ab**. Entscheidend für einen
+Auftrag ist der **BDE-Auftragsstatus**. Bei einer Gegenbedienung folgt
+die Anzeige den neuen Meldungen der Anlage. HA sendet keinen Gegenbefehl.
+
 ### Zeit der Intensivlüftung anzeigen
 
 Öffne auf der Referenz-P2 **Intensivlüftung aktiv → Attribute**. Ab
@@ -279,7 +299,8 @@ und die Luftstufen. Dieselben Werte findest du am Schalter
   Anforderung auf 3 zurückgehen. Für den Erfolg des HA-Auftrags zählt der
   [BDE-Auftragsstatus](DIAGNOSTICS.md#ergebnis-einer-bde-bedienung).
 - Die **zuletzt zurückgelesene Vorwahl** erscheint nur bei einer frischen
-  Antwort. Die **Vorwahl beim Start** gehört zum bestätigten HA-Start.
+  Antwort. Die **Dauer beim bestätigten Start** gilt für den laufenden
+  Vorgang, auch wenn am BDE eine andere Vorwahl erscheint.
   Bei unbekannter Restzeit fehlt die Minutenangabe. Bei Aus bedeutet 0
   lediglich, dass gerade keine Intensivlüftung gemeldet wird.
 - **Schaltgrenze im aktuellen Betrieb** zeigt am Sensor beispielsweise an,
@@ -287,6 +308,15 @@ und die Luftstufen. Dieselben Werte findest du am Schalter
   den bisher erprobten Schaltvorgang. Verändere dafür keine Heizeinstellung.
   Fehlt der Hinweis, prüft HA beim Auftrag weiterhin Rechte, Zeitfenster,
   Vorwahl und Rückmeldungen.
+
+Die Einstellung **Intensivlüftung und Vorwahl (Komfort)** verwendet das
+bisherige Bedienrecht. Stelle die Dauer am BDE auf 30 bis 120 Minuten
+in Fünferschritten ein. Für den HA-Schalter sind bisher nur 30 Minuten
+belegt. Ein **unbestätigter BDE-Code für die Vorwahl** passt ins
+Menüraster, ist aber keine bestätigte Minutenangabe. Der Code löst weder
+einen Start noch eine Änderung der Dauer aus. Das Zahlenfeld für die
+Vorwahl bleibt bis zum [Gerätenachweis](P2_CONTROL_QUALIFICATION.md#dauer-und-restzeit)
+in HA gesperrt und wird nicht angelegt.
 
 Am P2-Referenzgerät lassen sich unter **Entitäten** die beiden zunächst
 deaktivierten Sensoren **Intensivlüftung · Zeitstatus** und

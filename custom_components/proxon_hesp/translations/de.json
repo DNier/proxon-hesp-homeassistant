@@ -62,7 +62,19 @@
         "name": "Raumtemperatur"
       },
       "target_temperature": {
-        "name": "Solltemperatur"
+        "name": "Solltemperatur",
+        "state_attributes": {
+          "panel_target_c": {
+            "name": "Zuletzt am BDE zurückgelesener Sollwert in °C"
+          },
+          "target_comparison": {
+            "name": "Vergleich mit der regulären Sollwertmeldung",
+            "state": {
+              "matching": "Werte stimmen überein",
+              "different": "Werte weichen ab"
+            }
+          }
+        }
       },
       "fan_level": {
         "name": "Angeforderte Luftstufe"
@@ -89,7 +101,8 @@
               "boost": "Intensivlüftung",
               "mode": "Betriebsart",
               "target": "Zentrale Solltemperatur",
-              "eco_level": "Feste Eco-Luftstufe"
+              "eco_level": "Feste Eco-Luftstufe",
+              "duration": "Vorwahl der Intensivlüftung"
             }
           },
           "boost_request": {
@@ -226,7 +239,10 @@
             "name": "Zuletzt zurückgelesene Vorwahl in Minuten"
           },
           "duration_at_start_minutes": {
-            "name": "Vorwahl beim Start in Minuten"
+            "name": "Dauer beim bestätigten Start in Minuten"
+          },
+          "unconfirmed_preset_code": {
+            "name": "Unbestätigter BDE-Code für die Vorwahl"
           }
         }
       },
@@ -676,13 +692,16 @@
             "name": "Zuletzt zurückgelesene Vorwahl in Minuten"
           },
           "duration_at_start_minutes": {
-            "name": "Vorwahl beim Start in Minuten"
+            "name": "Dauer beim bestätigten Start in Minuten"
           },
           "requested_level": {
             "name": "Angeforderte Stufe"
           },
           "controller_level": {
             "name": "Reglerstufe"
+          },
+          "unconfirmed_preset_code": {
+            "name": "Unbestätigter BDE-Code für die Vorwahl"
           }
         }
       }
@@ -709,7 +728,7 @@
             "name": "Zuletzt zurückgelesene Vorwahl in Minuten"
           },
           "duration_at_start_minutes": {
-            "name": "Vorwahl beim Start in Minuten"
+            "name": "Dauer beim bestätigten Start in Minuten"
           },
           "requested_level": {
             "name": "Angeforderte Stufe"
@@ -727,6 +746,9 @@
               "target": "Schalten bisher nur bei 21 °C Soll erprobt",
               "level": "Luftstufe passt noch nicht zur Intensivmeldung"
             }
+          },
+          "unconfirmed_preset_code": {
+            "name": "Unbestätigter BDE-Code für die Vorwahl"
           }
         }
       },
@@ -810,8 +832,23 @@
       "t300_display_standby": {
         "name": "Display-Standby (D03)"
       },
+      "bde_control_duration": {
+        "name": "Intensivlüftung · Vorwahl"
+      },
       "bde_control_target": {
-        "name": "BDE-Solltemperatur in Komfort"
+        "name": "BDE-Solltemperatur in Komfort",
+        "state_attributes": {
+          "panel_target_c": {
+            "name": "Zuletzt am BDE zurückgelesener Sollwert in °C"
+          },
+          "target_comparison": {
+            "name": "Vergleich mit der regulären Sollwertmeldung",
+            "state": {
+              "matching": "Werte stimmen überein",
+              "different": "Werte weichen ab"
+            }
+          }
+        }
       }
     },
     "datetime": {
@@ -917,12 +954,12 @@
           "bde_control_mode": "Betriebsart (Wechsel nur am BDE)",
           "bde_control_eco_level": "Feste Luftstufe ändern (Eco Winter, 2 oder 3)",
           "bde_control_target": "Zentrale Solltemperatur ändern (Komfort, 20,5 oder 21,0 °C)",
-          "bde_control_boost": "Intensivlüftung schalten (Komfort, 30 Minuten)"
+          "bde_control_boost": "Intensivlüftung und Vorwahl (Komfort)"
         },
         "data_description": {
           "bde_control_mode": "Das Auswahlfeld zeigt Komfort oder Eco Winter an. Auch mit dieser Berechtigung sperrt Home Assistant den Wechsel, weil unklar ist, ob die Freigaben für Wärmeelemente und aktive Kühlung erhalten bleiben.",
           "bde_control_eco_level": "Das Auswahlfeld zeigt die angeforderte Stufe. Die gespeicherte Stufe erscheint separat nach aktueller Bestätigung vom BDE.",
-          "bde_control_boost": "Am BDE müssen bereits 30 Minuten eingestellt sein. Die Dauer bleibt unverändert.",
+          "bde_control_boost": "Ein und Aus sind bei 30 Minuten möglich. Die Vorwahl von 30 bis 120 Minuten in Fünferschritten stellst du weiterhin am BDE ein.",
           "bde_control_target": "Nur bei einer gemessenen Raumtemperatur von 20,5 bis 22 °C."
         }
       }

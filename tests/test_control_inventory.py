@@ -422,7 +422,14 @@ def test_inventory_localized_without_exposing_dormant_clock(language):
     described = inventory(PANEL, RAW, LOCAL, CLOCK, BDE, TANK, TANK_DERIVED)
     for pair in tank_pairs():
         described.update(pair)
-    # This placeholder exists in the catalogue but never in the HA registry.
+    # The release registers neither the clock placeholder nor the isolated
+    # duration trial. The latter uses the existing switch permission.
     assert inventory(labels["entity"]) == described | {
-        ("datetime", "t300_device_datetime")
+        ("datetime", "t300_device_datetime"),
+        ("number", "bde_control_duration"),
     }
+    target = labels["entity"]["sensor"]["target_temperature"]["state_attributes"]
+    assert (
+        target == labels["entity"]["number"]["bde_control_target"]["state_attributes"]
+    )
+    assert target["target_comparison"]["state"].keys() == {"matching", "different"}

@@ -1,12 +1,13 @@
-"""Expose the opt-in P2 room target or the selected T300 number controls."""
+"""Expose the supported numbers of the configured device."""
 
 from homeassistant.components.number import NumberDeviceClass, NumberMode
-from homeassistant.const import UnitOfTemperature
+from homeassistant.const import UnitOfTemperature, UnitOfTime
 from homeassistant.helpers.event import async_track_entity_registry_updated_event
 
 from .bde_controls import BdeControl, setup_bde_controls
 from .const import CONF_PROFILE, PROFILE, PROFILE_T300
 from .device_number import DeviceNumber
+from .hesp import bde_preset
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -15,7 +16,37 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
         await async_setup_t300_numbers(hass, entry, async_add_entities)
     elif entry.data.get(CONF_PROFILE) == PROFILE:
-        setup_bde_controls(entry, async_add_entities, {"target": BdeRoomTarget})
+        factories = {"target": BdeRoomTarget}
+        if bde_preset.P2_PRESET_VERIFIED:
+            factories["duration"] = BdeBoostPreset
+        setup_bde_controls(entry, async_add_entities, factories)
+
+
+class BdeBoostPreset(BdeControl, DeviceNumber):
+    """Saved Comfort duration. Only registered by the isolated HA simulation.
+
+    The receiver supplies a qualified, fresh preset and publishes changes.
+    No optimistic state and no implicit start or stop of ventilation.
+    """
+
+    _invalid_number_key = "bde_control_invalid"
+
+    _attr_native_min_value = bde_preset.MINUTES.start
+    _attr_native_max_value = bde_preset.MINUTES[-1]
+    _attr_native_step = bde_preset.MINUTES.step
+    _attr_native_unit_of_measurement = UnitOfTime.MINUTES
+    _attr_device_class = NumberDeviceClass.DURATION
+    _attr_mode = NumberMode.BOX
+    _attr_icon = "mdi:timer-outline"
+
+    @property
+    def native_value(self) -> int | None:
+        return self._current_value()
+
+    async def async_set_native_value(self, value: float) -> None:
+        if type(value) not in (int, float) or value not in bde_preset.MINUTES:
+            raise self._invalid_value()
+        await self._async_command(int(value))
 
 
 class BdeRoomTarget(BdeControl, DeviceNumber):
@@ -37,6 +68,10 @@ class BdeRoomTarget(BdeControl, DeviceNumber):
                 self.hass, self.entity_id, self._runtime._bde_session.target_updated
             )
         )
+
+    @property
+    def extra_state_attributes(self):
+        return self._runtime.target_feedback()
 
     @property
     def native_value(self):

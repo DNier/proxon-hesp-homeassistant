@@ -125,8 +125,22 @@ BDE_BOOST_KEY = "bde_boost_readback"
 BDE_DURATION_KEY = "bde_boost_duration_readback"
 BDE_MODE_KEY = "bde_mode_readback"
 BDE_TARGET_KEY = "bde_target_readback"
-# Only settings observed on this route. Regular 020A supports more modes.
+# The panel menu is wider than the set of verified direct replies.
+BDE_PRESET_MENU = range(30, 121, 5)
 BDE_BOOST_MINUTES = 30
+BDE_PRESET_READBACKS = frozenset({BDE_BOOST_MINUTES})
+
+
+def known_preset(value) -> bool:
+    """Direct P2 readbacks with independent evidence, not the entire menu."""
+    return (
+        type(value) is int
+        and value in BDE_PRESET_MENU
+        and value in BDE_PRESET_READBACKS
+    )
+
+
+# Only settings observed on this route. Regular 020A supports more modes.
 BDE_MODES = {code: MODES[code] for code in (2, 3)}
 BDE_TARGETS = (20.5, 21.0)
 # Direct BDE replies only. Admit the observed levels per point, including
@@ -436,7 +450,9 @@ class Decoder:
                 return None
             return payload[0]
         if key == BDE_DURATION_KEY:
-            return BDE_BOOST_MINUTES if payload == bytes([BDE_BOOST_MINUTES]) else None
+            return (
+                payload[0] if len(payload) == 1 and known_preset(payload[0]) else None
+            )
         if key == BDE_MODE_KEY:
             if len(payload) != 2:
                 return None

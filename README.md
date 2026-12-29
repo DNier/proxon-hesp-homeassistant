@@ -9,9 +9,10 @@ Das Projekt wird unabhängig von Zimmermann entwickelt. Der Hersteller
 unterstützt die [externe HESP-Auswertung](docs/MANUFACTURER_INFORMATION.md)
 nicht. [English overview](README.en.md)
 
-**Versionsstand.** Diese Übersicht beschreibt die Vorabversion **0.19.2**.
-Neu ist die [Rückmeldung zur Intensivlüftung](docs/GETTING_STARTED.md#zeit-der-intensivlüftung-anzeigen)
-auch bei gesperrtem Schalter.
+**Versionsstand.** Diese Übersicht beschreibt die Vorabversion **0.20.0**.
+Neu sind der [Sollwertvergleich](docs/GETTING_STARTED.md#zentralen-sollwert-vergleichen)
+und die Kennzeichnung unbestätigter [Vorwahlcodes](docs/GETTING_STARTED.md#zeit-der-intensivlüftung-anzeigen).
+Die Dauer der Intensivlüftung wählst du weiter am BDE.
 Die [Versionshinweise](RELEASE_NOTES.md) zeigen, welche Funktionen
 deine installierte Version enthält.
 

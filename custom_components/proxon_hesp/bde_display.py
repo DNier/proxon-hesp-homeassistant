@@ -5,14 +5,15 @@ import math
 from .const import FAN_CURVE_TOLERANCE, STALE_SECONDS
 from .hesp.decoder import (
     BDE_BOOST_KEY,
-    BDE_BOOST_MINUTES,
     BDE_DURATION_KEY,
     BDE_FAN_LEVELS,
     BDE_MODE_KEY,
     BDE_MODES,
+    BDE_PRESET_MENU,
     BDE_TARGET_KEY,
     BDE_TARGETS,
     Reading,
+    known_preset,
 )
 from .hesp.p2_fan_reference import (
     MAX_COMPLETE_FAN_SOURCE_AGE,
@@ -220,6 +221,7 @@ class BdeDisplay:
         self._boost: tuple[bool, float] | None = None
         self._boost_readback: tuple[bool, float] | None = None
         self._fan_readbacks: dict[str, tuple[int, float]] = {}
+        self._preset_candidate: tuple[int, float] | None = None
         self._settings: dict[str, tuple[int | float | str, float]] = {}
         self._post_defrost_since: float | None = None
         self._post_defrost_fan_hold_until: float | None = None
@@ -257,6 +259,7 @@ class BdeDisplay:
         self._boost_readback = None
         self._fan_readbacks.clear()
         self._settings.clear()
+        self._preset_candidate = None
         self._post_defrost_since = None
         self._post_defrost_fan_hold_until = None
         self.post_defrost_fan_expires_at = None
@@ -300,15 +303,44 @@ class BdeDisplay:
 
     @property
     def preset_expires_at(self) -> float | None:
-        sample = self._settings.get(BDE_DURATION_KEY)
+        sample = self._settings.get(BDE_DURATION_KEY) or self._preset_candidate
         return None if sample is None else sample[1] + STALE_SECONDS
 
-    def observe(self, source: str, readings: list[Reading], now: float) -> bool:
+    @property
+    def target_expires_at(self) -> float | None:
+        sample = self._settings.get(BDE_TARGET_KEY)
+        return None if sample is None else sample[1] + STALE_SECONDS
+
+    def preset_candidate(self, now: float) -> int | None:
+        """A menu-shaped byte is not yet a qualified duration or a start."""
+        if self._preset_candidate is not None:
+            code, stamp = self._preset_candidate
+            if 0 <= now - stamp < STALE_SECONDS:
+                return code
+        return None
+
+    def observe(
+        self,
+        source: str,
+        readings: list[Reading],
+        now: float,
+        *,
+        preset_code: int | None = None,
+    ) -> bool:
         """Accept one exact checksum-validated source frame in wire order."""
         if source in SETTING_READBACKS:
             value = next((r.value for r in readings if r.key == source), None)
             if source == BDE_DURATION_KEY:
-                valid = type(value) is int and value == BDE_BOOST_MINUTES
+                valid = known_preset(value)
+                self._preset_candidate = (
+                    (preset_code, now)
+                    if self._p2_reference
+                    and not valid
+                    and type(preset_code) is int
+                    and preset_code in BDE_PRESET_MENU
+                    and not known_preset(preset_code)
+                    else None
+                )
             elif source == BDE_MODE_KEY:
                 valid = type(value) is str and value in BDE_MODES.values()
             else:
@@ -1149,7 +1181,12 @@ class BdeDisplay:
         preset_deadline = self.preset_expires_at
         preset_expired = preset_deadline is not None and now >= preset_deadline
         if preset_expired:
-            del self._settings[BDE_DURATION_KEY]
+            self._settings.pop(BDE_DURATION_KEY, None)
+            self._preset_candidate = None
+        target_deadline = self.target_expires_at
+        target_expired = target_deadline is not None and now >= target_deadline
+        if target_expired:
+            del self._settings[BDE_TARGET_KEY]
         sources_expired = self._source_expiry is not None and now > self._source_expiry
         if sources_expired:
             self._source_expiry = None
@@ -1190,6 +1227,7 @@ class BdeDisplay:
             self._comfort_fan = None
         return (
             preset_expired
+            or target_expired
             or sources_expired
             or display_expired
             or led_expired

@@ -41,9 +41,9 @@ little-endian order unless stated otherwise.
 | Bypass switching state | 0160 / C / 1 | Boolean, 00 or 01 | Reported switching state; not measured flap position |
 | Intensive ventilation active | 01F8 / P / 4 | Bit 6 of uint32 | Activation, automatic end and manual-level-4 counterexample checked; other bits ignored |
 | BDE intensive ventilation readback | 019A / `124000` / 1 | Boolean, 00 or 01 | [Reference P2 in Comfort](BDE_READBACKS.md#p2-intensive-ventilation-readback). The diagnostic snapshot triggers no query and never substitutes for 01F8. An explicit boost change checks its own direct reply |
-| BDE intensive preset | 0195 / `124000` / 1 | 30 minutes | [Observed preset](BDE_READBACKS.md#preset-and-central-target), diagnostic only |
+| BDE intensive preset | 0195 / `124000` / 1 | 30 minutes | [Observed preset](BDE_READBACKS.md#preset-and-central-target), other menu codes remain unconfirmed |
 | BDE operating mode readback | 0191 / `124000` / 2 | uint16, 2 Eco winter, 3 Comfort | [Direct panel reply](BDE_READBACKS.md#operating-mode). Does not replace 020A or decode the separate 118007 observation |
-| BDE central target | 0194 / `124000` / 4 | Float32, 20.5 or 21.0 °C | Diagnostic only. The regular target uses 0227 |
+| BDE central target | 0194 / `124000` / 4 | Float32, 20.5 or 21.0 °C | [Comparison with 0227](BDE_CONTROLS_UI.md#central-target-comparison). Only 0227 supplies the entity value |
 | Intensive time status and estimated minutes | Derived from confirmed HA start and regular 01F8 | Optional, disabled by default | Zero only on reported OFF. Active with uncertain timing reports unknown minutes |
 | BDE last reported controller level | 0192 / `124000` / 2 | uint16, 2–4 observed | [P2 diagnostic snapshot](BDE_READBACKS.md#p2-fan-level-readbacks). Matched the last 0208 level even after fan commands changed |
 | BDE requested level | 019D / `124000` / 2 | uint16, 2–4 observed | P2 diagnostic snapshot. Matched 00E1 during boost transitions |

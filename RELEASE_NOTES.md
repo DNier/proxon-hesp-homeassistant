@@ -3,6 +3,35 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.20.0 – Zentralen Sollwert und Vorwahl am BDE abgleichen
+
+Diese **Vorabversion** ergänzt die Anzeigen der P2 mit BDE Comfort.
+Die bisherigen Entitäten und Einstellungen bleiben erhalten.
+
+- Unter **Solltemperatur → Attribute** siehst du die zuletzt direkt am
+  BDE gelesene Temperaturvorgabe und den Vergleich mit der regulären
+  Sollwertmeldung. Beides erscheint auch am verfügbaren Zahlenfeld
+  **BDE-Solltemperatur in Komfort**. Die direkte Antwort gilt höchstens
+  30 Sekunden. Das Zahlenfeld folgt weiter der regulären Meldung.
+- In Komfort sind 20,5 und 21,0 °C als zentrale Vorgabe möglich.
+  Einzelraumthermostate bleiben eigenständig. Prüfe bei einer Änderung
+  den **BDE-Auftragsstatus**. Ein übereinstimmender Wert allein bestätigt
+  keinen Auftrag.
+- **Intensivlüftung und Vorwahl (Komfort)** nutzt die bisherige
+  Schaltfreigabe. Die 19 Werte von 30 bis 120 Minuten in Fünferschritten
+  wählst du weiterhin am BDE. Für Ein und Aus über HA müssen dort
+  30 Minuten eingestellt sein. Der Schreibweg für die Dauer ist am Gerät
+  noch offen und bleibt gesperrt.
+- **Intensivlüftung aktiv** und der Schalter zeigen einen unbestätigten
+  Vorwahlcode getrennt von der belegten Dauer beim Start. Nur ein
+  bestätigter HA-Start mit durchgehendem Empfang erlaubt eine geschätzte
+  Restzeit. Eine spätere Vorwahl startet die Zeitrechnung nicht neu.
+
+Die Bedienung ist experimentell. Bei laufendem Verdichter bleiben die
+P2-Bedienelemente gesperrt. Nutze bei Bedarf das BDE. Sichere vor dem
+Update die Aufnahmen und Home Assistant einschließlich Verlauf.
+Starte Home Assistant nach der Installation neu.
+
 ## 0.19.2 – Intensivlüftung bei lokaler Bedienung verfolgen
 
 Diese **Vorabversion** zeigt auf der P2 mit BDE Comfort die Rückmeldung

@@ -575,7 +575,7 @@ def test_control_labels(name):
     strings = json.loads((Path("custom_components/proxon_hesp") / name).read_text())
     status = strings["entity"]["sensor"][BDE_COMMAND_STATUS.key]
     assert set(status["state"]) == set(BDE_COMMAND_STATUS.options)
-    assert set(status["state_attributes"]["setting"]["state"]) == set(GRANTS)
+    assert set(status["state_attributes"]["setting"]["state"]) == {*GRANTS, "duration"}
     assert set(status["state_attributes"]["conflict"]["state"]) == FEEDBACK_FIELDS
     assert strings["config"]["abort"]["already_in_progress"]
     assert set(strings["options"]["step"]["bde_controls"]["data"]) == set(ALL)

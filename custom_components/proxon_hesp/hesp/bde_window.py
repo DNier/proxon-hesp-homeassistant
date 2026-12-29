@@ -220,6 +220,8 @@ class P2Sequence:
 class BdeWindow(P2Sequence):
     """Check one continuous stream. No sockets, commands or retries."""
 
+    _replies = _REPLIES
+
     def __init__(self) -> None:
         super().__init__()
         self._start: int | None = None
@@ -267,7 +269,11 @@ class BdeWindow(P2Sequence):
 
     def expect(self, header: bytes) -> None:
         """Reserve this slot for one specific reply and its closing boundary."""
-        if not self.ready or not isinstance(header, bytes) or header not in _REPLIES:
+        if (
+            not self.ready
+            or not isinstance(header, bytes)
+            or header not in self._replies
+        ):
             self._failed = True
             raise ValueError("No qualified BDE window or invalid reply identity")
         if self._readback is not None and (
@@ -382,9 +388,11 @@ class DeliveryWindow:
     Neither parser can generate a command.
     """
 
+    _window = BdeWindow
+
     def __init__(self) -> None:
-        self._delivery = BdeWindow()
-        self._dispatch = BdeWindow()
+        self._delivery = self._window()
+        self._dispatch = self._window()
         self._trigger_at: float | None = None
         self._margin_ns = 0
 

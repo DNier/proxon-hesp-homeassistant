@@ -170,7 +170,12 @@ The optional remaining time is an estimate based on the first regular ON
 report during a confirmed HA start with a verified preset. A panel-only start
 has no such confirmation. A missing rotation or inconsistent observations
 discard the estimate. The integration never turns off the fan on a timer.
-The central target continues to use the periodic `0227` value.
+The central target continues to use the periodic `0227` value. In 0.20.0
+an isolated direct `0194` reply also updates the [comparison attributes](BDE_CONTROLS_UI.md#central-target-comparison)
+immediately. A second direct reply on the same point in one delivery
+withdraws the displayed comparison or preset until a fresh reply arrives.
+The `0195` menu covers 30 to 120 in steps of five. A matching but unverified
+code is displayed separately, without treating it as a valid duration.
 
 Version 0.19.1 also compares the last preset before a
 start, the last one during that run and the last one before the next

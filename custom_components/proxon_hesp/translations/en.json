@@ -62,7 +62,19 @@
         "name": "Room temperature"
       },
       "target_temperature": {
-        "name": "Target temperature"
+        "name": "Target temperature",
+        "state_attributes": {
+          "panel_target_c": {
+            "name": "Last panel target readback in °C"
+          },
+          "target_comparison": {
+            "name": "Comparison with the regular target report",
+            "state": {
+              "matching": "Values match",
+              "different": "Values differ"
+            }
+          }
+        }
       },
       "fan_level": {
         "name": "Requested fan level"
@@ -89,7 +101,8 @@
               "boost": "Intensive ventilation",
               "mode": "Operating mode",
               "target": "Central target temperature",
-              "eco_level": "Fixed Eco fan level"
+              "eco_level": "Fixed Eco fan level",
+              "duration": "Intensive ventilation preset"
             }
           },
           "boost_request": {
@@ -226,7 +239,10 @@
             "name": "Last preset readback in minutes"
           },
           "duration_at_start_minutes": {
-            "name": "Preset at start in minutes"
+            "name": "Duration at confirmed start in minutes"
+          },
+          "unconfirmed_preset_code": {
+            "name": "Unconfirmed panel preset code"
           }
         }
       },
@@ -676,13 +692,16 @@
             "name": "Last preset readback in minutes"
           },
           "duration_at_start_minutes": {
-            "name": "Preset at start in minutes"
+            "name": "Duration at confirmed start in minutes"
           },
           "requested_level": {
             "name": "Requested level"
           },
           "controller_level": {
             "name": "Controller level"
+          },
+          "unconfirmed_preset_code": {
+            "name": "Unconfirmed panel preset code"
           }
         }
       }
@@ -709,7 +728,7 @@
             "name": "Last preset readback in minutes"
           },
           "duration_at_start_minutes": {
-            "name": "Preset at start in minutes"
+            "name": "Duration at confirmed start in minutes"
           },
           "requested_level": {
             "name": "Requested level"
@@ -727,6 +746,9 @@
               "target": "Switching verified only at a target of 21 °C",
               "level": "Requested level does not match the intensive ventilation flag"
             }
+          },
+          "unconfirmed_preset_code": {
+            "name": "Unconfirmed panel preset code"
           }
         }
       },
@@ -810,8 +832,23 @@
       "t300_display_standby": {
         "name": "Display standby (D03)"
       },
+      "bde_control_duration": {
+        "name": "Intensive ventilation · Preset"
+      },
       "bde_control_target": {
-        "name": "BDE Comfort target temperature"
+        "name": "BDE Comfort target temperature",
+        "state_attributes": {
+          "panel_target_c": {
+            "name": "Last panel target readback in °C"
+          },
+          "target_comparison": {
+            "name": "Comparison with the regular target report",
+            "state": {
+              "matching": "Values match",
+              "different": "Values differ"
+            }
+          }
+        }
       }
     },
     "datetime": {
@@ -917,12 +954,12 @@
           "bde_control_mode": "Operating mode (change on the BDE only)",
           "bde_control_eco_level": "Change fixed fan level (Eco winter, 2 or 3)",
           "bde_control_target": "Change central target temperature (Comfort, 20.5 or 21.0 °C)",
-          "bde_control_boost": "Switch intensive ventilation (Comfort, 30 minutes)"
+          "bde_control_boost": "Intensive ventilation and preset (Comfort)"
         },
         "data_description": {
           "bde_control_mode": "The selector shows Comfort or Eco winter. Even with this permission, Home Assistant blocks mode changes because it is unclear whether the heating element and active cooling permissions are preserved.",
           "bde_control_eco_level": "The selector shows the requested level. The stored level appears separately after a recent panel confirmation.",
-          "bde_control_boost": "The BDE duration must already be 30 minutes. The command leaves the duration unchanged.",
+          "bde_control_boost": "On and off require 30 minutes. Use the panel to set the preset from 30 to 120 minutes in five-minute steps.",
           "bde_control_target": "Requires a measured room temperature from 20.5 to 22 °C."
         }
       }

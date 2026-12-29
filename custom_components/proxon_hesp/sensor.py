@@ -22,6 +22,7 @@ from .capture import STATUSES
 from .const import CONF_PROFILE, DOMAIN, PROFILE_T300
 from .event_capture import EVENT_STATUSES
 from .hesp.decoder import (
+    BDE_TARGET_KEY,
     MODES,
     PANEL_RAW_POINTS,
     RAW_OBSERVATION_SOURCES,
@@ -415,7 +416,9 @@ class ProxonSensor(SensorEntity):
     async def async_added_to_hass(self) -> None:
         # The receiver also signals rejected calendar and panel inputs.
         source: str | frozenset[str] | None = self.source_key
-        if self.entity_description.key.endswith("_control_percent"):
+        if self.source_key == "target_temperature":
+            source = frozenset({self.source_key, BDE_TARGET_KEY})
+        elif self.entity_description.key.endswith("_control_percent"):
             # A control can start or stop matching when just one stage changes.
             fan = self.source_key.removesuffix("_control")
             source = frozenset(
@@ -504,6 +507,8 @@ class ProxonSensor(SensorEntity):
 
     @property
     def extra_state_attributes(self):
+        if self.entity_description.key == "target_temperature":
+            return self.runtime.target_feedback()
         if self.entity_description.key == "fan_level_comparison":
             comparison = self.runtime.fan_comparison()
             return {k: v for k, v in (comparison or {}).items() if k != "status"}
