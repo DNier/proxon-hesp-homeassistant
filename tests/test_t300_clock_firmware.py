@@ -2,12 +2,58 @@
 
 import pytest
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import entity_registry as er
 
 from custom_components.proxon_hesp import const as c
+from custom_components.proxon_hesp.diagnostics import async_get_config_entry_diagnostics
 from custom_components.proxon_hesp.t300_commands import CommandRejected
 from custom_components.proxon_hesp.t300_reference import REFERENCE_RANGES
 from tests.test_t300_clock_action import calendar_entry as calendar_entry
 from tests.test_t300_clock_observation import _check
+
+
+@pytest.mark.parametrize("strategy", [c.T300_READ_ESPHOME_COMBINED])
+async def test_live_software_follows_explicit_checks_without_changing_poll_history(
+    hass, calendar_entry
+):
+    entry, calls, words, _, _ = calendar_entry
+    registry = er.async_get(hass)
+    software = registry.async_get_entity_id(
+        "sensor", c.DOMAIN, f"{entry.unique_id}_software"
+    )
+    registry.async_update_entity(software, disabled_by=None)
+    await hass.async_block_till_done()
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    calls.clear()
+    runtime = entry.runtime_data
+    initial = runtime.read_diagnostics["reference"]["initial_firmware_check"]
+    before = dict(runtime.published_poll)
+    assert hass.states.is_state(software, "0038")
+    words[4, 81] = 37
+    with pytest.raises(CommandRejected, match="unsupported_t300_firmware"):
+        await runtime.async_set_legionella(False)
+    assert calls == [(4, 81, 1)]
+    assert hass.states.is_state(software, "unavailable")
+    assert runtime.published_poll == before and runtime.data["software"] == "0038"
+    report = await async_get_config_entry_diagnostics(hass, entry)
+    assert report["values"]["software"] is None
+    assert report["read_diagnostics"]["reference"]["initial_firmware_check"] == initial
+    calls.clear()
+    await runtime.async_refresh()
+    assert calls == list(REFERENCE_RANGES)
+    assert hass.states.is_state(software, "unavailable")
+
+    # A new explicit preflight can restore the firmware observation even
+    # when the write itself remains disabled by F17.
+    calls.clear()
+    words[4, 81] = 38
+    words[3, 39] = 0
+    with pytest.raises(CommandRejected, match="t300_modbus_write_not_enabled"):
+        await runtime.async_set_legionella(False)
+    assert calls == [(4, 81, 1), (3, 39, 1)]
+    assert hass.states.is_state(software, "0038")
+    assert runtime.reported_values["software"] == "0038"
 
 
 @pytest.mark.parametrize("strategy", [c.T300_READ_ESPHOME_COMBINED])

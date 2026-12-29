@@ -29,7 +29,11 @@ INTENT = {
     "source_id": "synthetic-test-source",
 }
 VERIFIED = {"after_raw": 1, "acknowledged": True, "error_code": None}
-RECONCILED = {"after_raw": 0, "acknowledged": False, "error_code": "LostACK"}
+RECONCILED = {
+    "after_raw": 0,
+    "acknowledged": False,
+    "error_code": "explicit_read_reconciliation",
+}
 
 
 def make_guard(path, **kwargs):
@@ -82,6 +86,45 @@ async def test_restart_retains_pending_without_replaying_or_resolving_it(guard):
     await restarted.resolve(token, RECONCILED, kind="reconciled")
     assert restarted.pending is None
     assert rows(path)[-1]["result"] == RECONCILED
+
+
+@pytest.mark.parametrize(
+    ("ack", "reason"),
+    [
+        (False, None),
+        (False, "LostACK"),
+        (True, None),
+        (True, "explicit_read_reconciliation"),
+        (True, "not_sent_preflight"),
+    ],
+)
+async def test_invalid_reconciliation_cannot_close_a_reservation(guard, ack, reason):
+    owner, path = guard
+    token = await owner.arm(INTENT)
+    original = path.read_bytes()
+    result = {**RECONCILED, "acknowledged": ack, "error_code": reason}
+    with pytest.raises(WriteGuardError, match="invalid_guard_reconciliation"):
+        await owner.resolve(token, result, kind="reconciled")
+    assert owner.pending["operation_id"] == token
+    assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize(
+    "reason", ["explicit_read_reconciliation", "not_sent_preflight"]
+)
+@pytest.mark.parametrize("after", [0, 1])
+async def test_reconciled_result_preserves_actual_observation(guard, reason, after):
+    owner, path = guard
+    token = await owner.arm(INTENT)
+    result = {**RECONCILED, "after_raw": after, "error_code": reason}
+    await owner.resolve(token, result, kind="reconciled")
+    original = path.read_bytes()
+    restarted = make_guard(path, require_existing=True)
+    await restarted.initialize()
+    assert restarted.ready and restarted.pending is None
+    assert rows(path)[-1]["kind"] == "reconciled"
+    assert rows(path)[-1]["result"] == result
+    assert path.read_bytes() == original
 
 
 async def test_pending_and_input_binding_are_defensive_copies(guard):

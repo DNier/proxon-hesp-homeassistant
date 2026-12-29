@@ -108,7 +108,11 @@ RESPONSE_POINTS = {
     },
 }
 
+BDE_COOLING_KEY = "bde_cooling_readback"
+BDE_COOLING_REPORT = "bde_cooling_report"
+
 POINTS = {
+    0x022C: (BDE_COOLING_REPORT, 2),
     0x01F8: ("intensive_ventilation", 4),
     0x00E1: ("fan_level", 2),
     0x020A: ("operating_mode", 2),
@@ -146,6 +150,7 @@ _POINTS_BY_IDENTITY = {
         0x0195: (BDE_DURATION_KEY, 1),
         0x0194: (BDE_TARGET_KEY, 4),
         0x0191: (BDE_MODE_KEY, 2),
+        0x022A: (BDE_COOLING_KEY, 2),
         **{dp: (key, 2) for dp, key in BDE_FAN_POINTS.items()},
     },
 }
@@ -198,6 +203,8 @@ class Statistics:
     bde_target_replies: int = 0
     bde_fan_replies: int = 0
     bde_mode_replies: int = 0
+    bde_cooling_replies: int = 0
+    bde_cooling_reports: int = 0
 
 
 class Decoder:
@@ -212,12 +219,23 @@ class Decoder:
         on_validated_frame: Callable[[str, list[Reading]], None] | None = None,
         *,
         on_validated_packet: Callable[[bytes], None] | None = None,
+        on_rejected_candidate: Callable[[str], None] | None = None,
     ) -> None:
         self._on_validated_frame = on_validated_frame
         self._on_validated_packet = on_validated_packet
+        self._on_rejected_candidate = on_rejected_candidate
         self.buffer = bytearray()
         self.stats = Statistics()
         self.last_calendar_valid = False
+        self.rejected_candidate = False
+        self.duration_code: int | None = None
+
+    def _reject_candidate(self, key: str) -> None:
+        # A veto can withdraw a dependent state even in a read that did
+        # not contain a single publishable value.
+        self.rejected_candidate = True
+        if self._on_rejected_candidate is not None:
+            self._on_rejected_candidate(key)
 
     @property
     def incomplete_reading(self) -> bool:
@@ -228,6 +246,7 @@ class Decoder:
         return self.buffer.endswith(_REPLY_PREFIXES)
 
     def feed(self, data: bytes) -> list[Reading]:
+        self.rejected_candidate = False
         self.stats.bytes_received += len(data)
         self.buffer.extend(data)
         readings = []
@@ -237,11 +256,17 @@ class Decoder:
             identity = bytes(header[:3])
             points = _POINTS_BY_IDENTITY.get(identity, {})
             spec = points.get(dp) or PANEL_RAW_POINTS.get(identity, {}).get(dp)
-            if header[5:7] != b"\x00\x00" or spec is None or header[7] != spec[1] * 2:
+            if header[5:7] != b"\x00\x00" or spec is None:
                 del self.buffer[0]
                 self.stats.discarded_bytes += 1
                 continue
             key, size = spec
+            if header[7] != size * 2:
+                # Only a veto. Never deliver malformed bytes as a reading.
+                self._reject_candidate(key)
+                del self.buffer[0]
+                self.stats.discarded_bytes += 1
+                continue
             length = 10 + size
             if len(self.buffer) < length:
                 break
@@ -259,10 +284,21 @@ class Decoder:
                     self.last_calendar_valid = any(
                         reading.key == "device_datetime" for reading in decoded
                     )
-                if self._on_validated_frame is not None:
+                if self._on_validated_frame is not None and key == BDE_DURATION_KEY:
+                    # Preserve a single observed code only for this callback.
+                    # Unmapped values still yield no Reading or accepted reply.
+                    self.duration_code = frame[8]
+                    try:
+                        self._on_validated_frame(key, decoded)
+                    finally:
+                        self.duration_code = None
+                elif self._on_validated_frame is not None:
                     self._on_validated_frame(key, decoded)
                 if not decoded:
                     self.stats.value_rejected += 1
+                elif key == BDE_COOLING_REPORT:
+                    # 022C is a comparison point only, never gateway evidence.
+                    self.stats.bde_cooling_reports += 1
                 elif identity == b"\x12\x40\x00":
                     # Observer only. A single solicited reply must not qualify
                     # setup, refresh regular telemetry or defer a reconnect.
@@ -272,6 +308,8 @@ class Decoder:
                         self.stats.bde_duration_replies += 1
                     elif key == BDE_TARGET_KEY:
                         self.stats.bde_target_replies += 1
+                    elif key == BDE_COOLING_KEY:
+                        self.stats.bde_cooling_replies += 1
                     elif key == BDE_MODE_KEY:
                         self.stats.bde_mode_replies += 1
                     else:
@@ -282,6 +320,7 @@ class Decoder:
                 del self.buffer[:length]
                 continue
             # Rescan after a corrupt candidate; never trust its frame boundary.
+            self._reject_candidate(key)
             del self.buffer[0]
             self.stats.discarded_bytes += 1
         return readings
@@ -392,6 +431,10 @@ class Decoder:
     def _value(key: str, payload: bytes) -> float | int | str | bool | None:
         if key == BDE_BOOST_KEY:
             return decode_bde_boost(payload)
+        if key in (BDE_COOLING_KEY, BDE_COOLING_REPORT):
+            if payload not in (b"\x00\x00", b"\x01\x00"):
+                return None
+            return payload[0]
         if key == BDE_DURATION_KEY:
             return BDE_BOOST_MINUTES if payload == bytes([BDE_BOOST_MINUTES]) else None
         if key == BDE_MODE_KEY:

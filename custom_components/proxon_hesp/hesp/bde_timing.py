@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from math import ceil, isfinite
 from uuid import uuid4
 
-from .bde_action_timing import ActionTiming
+from .bde_action_timing import TIMING_SETTINGS, ActionTiming
 from .bde_window import (
     CYCLE_START,
     MIN_ISOLATED_RECEIVES,
@@ -16,6 +16,8 @@ from .bde_window import (
     P2Sequence,
 )
 from .transport import ReadBatch
+
+PASSIVE_TICK_SECONDS = 0.1
 
 
 def _elapsed(now: float, earlier: float) -> float:
@@ -57,7 +59,14 @@ class _MinuteWindows:
         self._series = None
         self._recent.clear()
         self._last_callback: float | None = None
+        self._last_pulse: float | None = None
+        self._overdue: float | None = None
+        self._previous_overdue: float | None = None
+        self._previous_gap: float | None = None
+        self._previous_frames: int | None = None
+        self._awaiting_next: dict | None = None
         self._gaps: deque[tuple[float, dict]] = deque(maxlen=8)
+        self._delivery_only_gaps: deque[tuple[float, dict, float]] = deque(maxlen=8)
         self._bundles: deque[tuple[float, dict]] = deque(maxlen=8)
         self._previous = wall
         self._start = 0 if wall is None else 60 * ceil(wall / 60)
@@ -115,6 +124,17 @@ class _MinuteWindows:
             self._gap = self._pause = self._slow = False
         return True
 
+    def timer_tick(self, now: float) -> None:
+        """Only actual timer callbacks establish the full 100 ms interval."""
+        self._check_pulse(now)
+        self._last_pulse = now
+
+    def _check_pulse(self, now: float) -> None:
+        if self._last_pulse is not None:
+            elapsed = _elapsed(now, self._last_pulse)
+            if elapsed >= PASSIVE_TICK_SECONDS:
+                self._overdue = max(self._overdue or 0, elapsed - PASSIVE_TICK_SECONDS)
+
     def observe_read(
         self,
         now: float,
@@ -124,45 +144,66 @@ class _MinuteWindows:
         timer: float | None,
         processing: float | None,
         frames: int | None,
-    ) -> None:
-        """Correlate a pause with its own local measurements, never a global max."""
-        if self._previous is None:
-            return
-        prior = self._last_callback
+        *,
+        hidden_gap_queue: float | None,
+    ) -> int | None:
+        """Correlate a pause with its own measurements and count its callbacks."""
         first = last = delivery
         callbacks = 1 if delivery is not None else None
         if batch is not None:
             first, last, callbacks = batch.first, batch.last, batch.callbacks
+            if type(callbacks) is not int or callbacks < 2:
+                first = last = callbacks = None
         if first is None or last is None or not 0 <= first <= last <= now:
             first = last = callbacks = None
+        if self._previous is None:
+            return callbacks
+        prior = self._last_callback
         self._last_callback = last
+        # A read may run before an overdue callback. Sample its delay so far,
+        # but never restart the timer at a read boundary.
+        self._check_pulse(now)
+        overdue, self._overdue = self._overdue, None
+        if self._awaiting_next is not None:
+            self._awaiting_next.update(next_gap_ms=_ms(gap), next_frames=frames)
+            self._awaiting_next = None
+        old_gap, self._previous_gap = self._previous_gap, gap
+        old_frames, self._previous_frames = self._previous_frames, frames
+        old_overdue, self._previous_overdue = self._previous_overdue, overdue
         long_gap = gap is not None and gap > 0.350
-        if not (long_gap or (frames is not None and frames > 1)):
-            return
-        events = self._gaps if long_gap else self._bundles
-        events.append(
-            (
-                now,
-                {
-                    "gap_ms": _ms(gap),
-                    "frames": frames,
-                    "callbacks": callbacks,
-                    "callback_gap_ms": (
-                        _ms(_elapsed(first, prior))
-                        if first is not None and prior is not None
-                        else None
-                    ),
-                    "span_ms": _ms(_elapsed(last, first))
-                    if first is not None
-                    else None,
-                    "queue_ms": _ms(_elapsed(now, first))
-                    if first is not None
-                    else None,
-                    "timer_ms": _ms(timer),
-                    "previous_processing_ms": _ms(processing),
-                },
-            )
-        )
+        bundle = frames is not None and frames > 1
+        if not long_gap and not bundle and hidden_gap_queue is None:
+            return callbacks
+        event = {
+            "gap_ms": _ms(gap),
+            "frames": frames,
+            "callbacks": callbacks,
+            "callback_gap_ms": (
+                _ms(_elapsed(first, prior))
+                if first is not None and prior is not None
+                else None
+            ),
+            "span_ms": _ms(_elapsed(last, first)) if first is not None else None,
+            "queue_ms": _ms(_elapsed(now, first)) if first is not None else None,
+            "timer_ms": _ms(timer),
+            "timer_overdue_ms": _ms(overdue),
+            "previous_timer_overdue_ms": _ms(old_overdue),
+            "previous_gap_ms": _ms(old_gap),
+            "previous_frames": old_frames,
+            "next_gap_ms": None,
+            "next_frames": None,
+            "previous_processing_ms": _ms(processing),
+        }
+        if long_gap:
+            self._gaps.append((now, event))
+        elif bundle:
+            self._bundles.append((now, event))
+        # A single callback can contain several whole frames. Keep one
+        # neighbour update for both lists, but return independent snapshots.
+        if hidden_gap_queue is not None:
+            self._delivery_only_gaps.append((now, event, hidden_gap_queue))
+        self._awaiting_next = event
+        return callbacks
 
     def recent(self, now: float) -> dict | None:
         if self._previous is None:
@@ -195,6 +236,10 @@ class _MinuteWindows:
             "minute_start": totals(0),
             "other_windows": totals(1),
             "gaps": events(self._gaps),
+            "delivery_only_gaps": events(
+                (at, {**row, "previous_queue_ms": _ms(delay)})
+                for at, row, delay in self._delivery_only_gaps
+            ),
             "bundles": events(self._bundles),
         }
 
@@ -208,6 +253,9 @@ class BdeTiming:
         self.candidates_with_fast_processing = 0
         self.longest_candidate_run = self.longest_fast_candidate_run = 0
         self.bundles = self.bundled_frames = self.largest_bundle = 0
+        self.bundles_one_callback = self.bundles_multiple_callbacks = 0
+        self.short_bundles_monitored = 0
+        self.max_short_bundle_tick: float | None = None
         self.bundled_triggers = self.bundles_after_gap = 0
         self.bundled_triggers_after_gap = 0
         self.measured_before_bundle = self.slow_before_bundle = 0
@@ -218,6 +266,7 @@ class BdeTiming:
         self.monitored_gaps = self.gaps_with_timer_pause = 0
         self.max_timer_interval_in_gap: float | None = None
         self.delivery_samples = self.ambiguous_deliveries = 0
+        self.delivery_only_gaps = 0
         self.late_candidates = 0
         self.late_during_check = 0
         self.max_dispatch_delay = 0.0
@@ -227,7 +276,7 @@ class BdeTiming:
     def interrupt(self) -> None:
         """Break continuity across periods used for other purposes."""
         self._window = DeliveryWindow()
-        self._comparisons = {key: ActionTiming(key) for key in ("boost", "target")}
+        self._comparisons = {key: ActionTiming(key) for key in TIMING_SETTINGS}
         self._delivery: float | None = None
         self._finished_in_time: bool | None = None
         self._run = 0
@@ -240,7 +289,11 @@ class BdeTiming:
         self._minutes.restart(None)
 
     def timer_tick(self, now: float) -> None:
-        """Track HA timer progress only inside this passive receive interval."""
+        """Measure real timer progress and its part inside this read interval."""
+        self._minutes.timer_tick(now)
+        self._measure_interval(now)
+
+    def _measure_interval(self, now: float) -> None:
         if self._last_tick is not None:
             self._longest_tick_interval = max(
                 self._longest_tick_interval, _elapsed(now, self._last_tick)
@@ -273,7 +326,8 @@ class BdeTiming:
         delivered_at: float | None = None,
         ambiguous: bool = False,
         batch: ReadBatch | None = None,
-    ) -> None:
+    ) -> bool:
+        """Report whether this frame can contribute to a passive comparison."""
         self.receives += 1
         ambiguous |= batch is not None
         # Captures can supply the historical read time only. On the live path,
@@ -299,19 +353,35 @@ class BdeTiming:
             self._run = 0
 
         gap = 0.0 if self._received is None else _elapsed(now, self._received)
+        # A previous dispatch delay can hide a gap on the transport clock.
+        # Keep reader gaps and their timer correlations on the reader clock.
+        delivery_only_gap = (
+            0 <= gap <= 0.350
+            and not ambiguous
+            and delivered_at is not None
+            and self._delivery is not None
+            and _elapsed(delivered_at, self._delivery) > 0.350
+        )
+        if delivery_only_gap:
+            self.delivery_only_gaps += 1
         self.max_gap = max(self.max_gap, gap)
+        # A timer tick can precede this read or still be waiting behind it.
+        # Include the final partial interval even for short bundles. There is
+        # no additional timer and no inference about individual packet times.
         timer = None
+        if self._last_tick is not None:
+            if self._last_tick == self._received:
+                timer = gap
+            else:
+                self._measure_interval(now)
+                timer = self._longest_tick_interval
         if gap > 0.350:
             self.gaps += 1
-            if self._last_tick is not None:
-                # The read may run before an overdue timer. Count the tail
-                # as well as a delayed tick delivered just before this read.
-                self.timer_tick(now)
-                timer = self._longest_tick_interval
+            if timer is not None:
                 self.monitored_gaps += 1
-                self.gaps_with_timer_pause += self._longest_tick_interval > 0.350
+                self.gaps_with_timer_pause += timer > 0.350
                 self.max_timer_interval_in_gap = max(
-                    self.max_timer_interval_in_gap or 0, self._longest_tick_interval
+                    self.max_timer_interval_in_gap or 0, timer
                 )
             if self._processing is not None:
                 self.max_processing_before_gap = max(
@@ -322,7 +392,7 @@ class BdeTiming:
         continuous = self._minutes.observe(
             wall_time if timer_active else None,
             gap,
-            self._longest_tick_interval > 0.350,
+            timer is not None and timer > 0.350,
             slow=self._processing is not None and self._processing > 0.350,
         )
         self._last_tick = now if timer_active else None
@@ -330,7 +400,7 @@ class BdeTiming:
         previous = self._processing
         previous_dispatch = self._received
         finished, self._finished_in_time = self._finished_in_time, None
-        self._delivery = delivered_at
+        self._delivery = None if ambiguous else delivered_at
         previous_delay, self._delivery_delay = self._delivery_delay, delay
         self._received, self._processing = now, None
         rejected = False
@@ -350,9 +420,7 @@ class BdeTiming:
             frames = P2Sequence.complete_frames(data)
         isolated = len(frames) == 1 and frames[0] == data
         complete = isolated or (len(frames) > 1 and b"".join(frames) == data)
-        if complete and not isolated:
-            self._bundle(frames, gap, previous)
-        self._minutes.observe_read(
+        callbacks = self._minutes.observe_read(
             now,
             None if ambiguous else delivered_at,
             batch,
@@ -360,7 +428,17 @@ class BdeTiming:
             timer if continuous else None,
             previous if continuous else None,
             len(frames) if complete else None,
+            hidden_gap_queue=previous_delay
+            if continuous and delivery_only_gap
+            else None,
         )
+        if complete and not isolated:
+            self._bundle(frames, gap, previous)
+            self.bundles_one_callback += callbacks == 1
+            self.bundles_multiple_callbacks += callbacks is not None and callbacks > 1
+            if continuous and timer is not None and gap <= 0.350:
+                self.short_bundles_monitored += 1
+                self.max_short_bundle_tick = max(self.max_short_bundle_tick or 0, timer)
         # A prompt reader dispatch can still exhaust the budget in the shared
         # sequence check. Sample only real candidates, never timestamp a replay
         # with today's clock. An actual operation must still check its own I/O.
@@ -379,14 +457,21 @@ class BdeTiming:
             # observation also needs the actual completion before the cutoff.
             and (finished is True or (finished is None and not timer_active))
         )
+        reset = None
+        if delivered_at is None or ambiguous:
+            reset = "no_delivery"
+        elif previous_dispatch is not None and delivered_at < previous_dispatch:
+            # A packet already queued at the last dispatch is ineligible.
+            reset = "sequence_reset"
+        elif rejected or not isolated:
+            reset = "sequence_reset" if rejected else "non_single"
         for comparison in self._comparisons.values():
-            if delivered_at is None or ambiguous:
-                comparison.reset("no_delivery")
-            elif previous_dispatch is not None and delivered_at < previous_dispatch:
-                # A packet already queued at the last dispatch is ineligible.
-                comparison.reset("sequence_reset")
-            elif rejected or not isolated:
-                comparison.reset("sequence_reset" if rejected else "non_single")
+            if timer_active and not continuous:
+                # The first receive may itself be a closing frame. Discard
+                # the previous trigger before observing the new series.
+                comparison.restart_series()
+            if reset is not None:
+                comparison.reset(reset)
             else:
                 comparison.observe(
                     data,
@@ -395,18 +480,15 @@ class BdeTiming:
                     ready=self._window.ready,
                     fast=fast and finished is True,
                 )
-            if timer_active and not continuous:
-                # A closure straddling a change of series is not a new sample.
-                comparison.clear_peaks()
         if not isolated:
             self._candidate_run = self._fast_candidate_run = 0
-            return
+            return False
         if not data.startswith(CYCLE_START):
-            return
+            return reset is None
         self.triggers += 1
         if not self._window.ready:
             self._candidate_run = self._fast_candidate_run = 0
-            return
+            return reset is None
         self.candidates += 1
         self._candidate_run += 1
         self.longest_candidate_run = max(
@@ -424,6 +506,7 @@ class BdeTiming:
             )
         else:
             self._fast_candidate_run = 0
+        return reset is None
 
     def _bundle(self, frames: list[bytes], gap: float, previous: float | None) -> None:
         triggers = sum(frame.startswith(CYCLE_START) for frame in frames)
@@ -474,6 +557,7 @@ class BdeTiming:
             "longest_possible_isolated_run": self.longest,
             "required_isolated_run": MIN_ISOLATED_RECEIVES,
             "gaps_over_350ms": self.gaps,
+            "delivery_only_gaps_over_350ms": self.delivery_only_gaps,
             "gaps_with_timer_monitor": self.monitored_gaps,
             "gaps_with_timer_pause_over_350ms": self.gaps_with_timer_pause,
             "minute_start_windows": self._minutes.complete,
@@ -488,6 +572,15 @@ class BdeTiming:
             "window_resets": self.rejections,
             "isolated_triggers": self.triggers,
             "complete_bundles": self.bundles,
+            "bundles_one_callback": self.bundles_one_callback,
+            "bundles_multiple_callbacks": self.bundles_multiple_callbacks,
+            "bundles_unknown_callbacks": (
+                self.bundles
+                - self.bundles_one_callback
+                - self.bundles_multiple_callbacks
+            ),
+            "short_bundles_with_timer_monitor": self.short_bundles_monitored,
+            "max_timer_interval_in_short_bundle_ms": _ms(self.max_short_bundle_tick),
             "frames_in_complete_bundles": self.bundled_frames,
             "largest_bundle_frames": self.largest_bundle,
             "bundled_triggers": self.bundled_triggers,

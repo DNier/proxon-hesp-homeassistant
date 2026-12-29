@@ -13,8 +13,14 @@ from pathlib import Path
 
 from homeassistant.util.file import write_utf8_file_atomic
 
+from .journal_names import has_alias
+
 _MAX_BYTES = 8192
 MARKER = re.compile(r"p2-(bde|clock)-([A-Za-z0-9_-]{1,128})\.operation")
+
+
+class MarkerMismatch(ValueError):
+    """The operation identifier does not match the journal snapshot."""
 
 
 def marker_path(path: Path) -> Path:
@@ -38,12 +44,17 @@ def _read(path: Path, limit: int) -> bytes:
 def load_record(path: Path) -> dict | None:
     """Verify ownership and the first-use marker without repairing anything."""
     marker = marker_path(path)
+    directory = marker.parent
+    if has_alias(directory.parent, directory.name):
+        raise ValueError("Ambiguous P2 journal root")
     try:
-        root = marker.parent.lstat()
+        root = directory.lstat()
     except FileNotFoundError:
         return None
     if not stat.S_ISDIR(root.st_mode):
         raise ValueError("Invalid P2 journal root")
+    if has_alias(directory, marker.name, path.parent.name):
+        raise ValueError("Ambiguous P2 journal path")
     try:
         saved = _read(marker, 32)
     except FileNotFoundError:
@@ -54,9 +65,14 @@ def load_record(path: Path) -> dict | None:
         if saved is not None:
             raise ValueError("Missing P2 journal directory") from None
         return None
-    if not stat.S_ISDIR(folder.st_mode):
+    if not stat.S_ISDIR(folder.st_mode) or has_alias(path.parent, path.name):
         raise ValueError("Invalid P2 journal directory")
-    data = json.loads(_read(path, _MAX_BYTES), object_pairs_hook=_pairs)
+    return decode_record(_read(path, _MAX_BYTES), saved)
+
+
+def decode_record(raw: bytes, saved: bytes | None) -> dict:
+    """Validate the exact bytes supplied by the live or offline reader."""
+    data = json.loads(raw, object_pairs_hook=_pairs)
     if not isinstance(data, dict):
         raise ValueError("Invalid P2 journal record")
     if "operation_marker" in data:
@@ -70,9 +86,9 @@ def load_record(path: Path) -> dict | None:
                 or saved.decode("ascii") != data.get("operation_id")
             )
         ):
-            raise ValueError("P2 operation marker does not match")
+            raise MarkerMismatch("P2 operation marker does not match")
     elif saved is not None:
-        raise ValueError("P2 journal predates its operation marker")
+        raise MarkerMismatch("P2 journal predates its operation marker")
     return data
 
 

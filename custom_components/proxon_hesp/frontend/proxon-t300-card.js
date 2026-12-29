@@ -38,18 +38,22 @@
   // Never pick a first match from a different tank when a sensor is absent.
   function resolve(registry, device) {
     const devices = new Map();
+    const sources = [];
     for (const entity of Object.values(registry || {})) {
       const key = roles.get(entity.translation_key);
       if (!key || entity.platform !== "proxon_hesp" || !entity.device_id ||
-          !entity.entity_id?.startsWith(domain(key) + ".") || entity.disabled_by) continue;
-      if (device && device !== entity.device_id) continue;
+          !entity.entity_id?.startsWith(domain(key) + ".")) continue;
+      // Remember the source even for unselected tanks. HA can reassign an ID
+      // before replacing the state object that belonged to the previous tank.
+      sources.push([entity.device_id, key, entity.entity_id, entity.config_entry_id, entity.disabled_by]);
+      if (entity.disabled_by || (device && device !== entity.device_id)) continue;
       if (!devices.has(entity.device_id)) devices.set(entity.device_id, new Map());
       const fields = devices.get(entity.device_id);
       fields.set(key, fields.has(key) ? null : entity.entity_id);
     }
     return { selected: devices.size === 1 ? devices.keys().next().value : undefined,
              fields: devices.size === 1 ? devices.values().next().value : new Map(),
-             ambiguous: devices.size > 1 };
+             ambiguous: devices.size > 1, sources };
   }
 
   const formats = ["de", "en"].map(locale => [0, 1].map(precision =>
@@ -98,13 +102,34 @@
     return formats[lang][key === "fan_percent" ? 0 : 1].format(Number(value)) + "\u00a0" + obj.attributes.unit_of_measurement;
   }
 
-  // During a partial update an old timestamp may still be valid even though
-  // the current tank readings are outside the T300 forecast model's range.
-  function supportsForecast(get) {
+  // HA can publish the inputs before replacing the estimate. A confirmed
+  // reset of the model invalidates that estimate even if the inputs revert.
+  function supportsForecast(get, sensor, observations) {
     const bottom = nativeValue("tank_bottom", get("tank_bottom"));
     const middle = nativeValue("tank_middle", get("tank_middle"));
     const target = nativeValue("target_temperature", get("target_temperature"));
     const epsilon = 1e-6; // HA may convert Celsius to Fahrenheit before display.
+    const previous = observations.get(sensor);
+    if (previous === null) return false;
+    // A conflicting relay may still be from the previous poll. Wait for
+    // confirmation in that case, without discarding a newer prediction.
+    const stopped = ["compressor_relay", "operation_enabled"].map(get).filter(obj => obj?.state === "off");
+    const active = ["heat_rod_relay", "boost_configured", "defrost_relay"].map(get).filter(obj => obj?.state === "on");
+    const conflicts = [...stopped, ...active];
+    if (conflicts.length) {
+      if (previous || !conflicts.every(obj => instant(obj.last_updated) < instant(sensor.last_updated))) {
+        observations.set(sensor, null);
+      }
+      return false;
+    }
+    const changed = (a, b, limit) => a != null && b != null && Math.abs(a - b) > limit + epsilon;
+    if (changed(target, previous?.target, 0) || changed(bottom, previous?.bottom, 0.5) ||
+        changed(middle, previous?.middle, 0.5)) {
+      observations.set(sensor, null);
+      return false;
+    }
+    observations.set(sensor, { target: target ?? previous?.target,
+      bottom: bottom ?? previous?.bottom, middle: middle ?? previous?.middle });
     return target !== null && target >= 48 - epsilon && target <= 50 + epsilon &&
       bottom !== null && bottom >= 0 && bottom < target - epsilon &&
       middle !== null && middle >= 0 && middle <= target + 1 + epsilon &&
@@ -514,6 +539,8 @@ button strong{font-size:clamp(.93rem,1.66cqw,1.22rem);font-weight:650;font-varia
     constructor() {
       super();
       this.origins = new WeakMap();
+      this.revocations = new Map();
+      this.forecastInputs = new WeakMap();
       this.session = 0;
       this.attachShadow({ mode: "open" }).append(template.content.cloneNode(true));
       this.buttons = [...this.shadowRoot.querySelectorAll("button")];
@@ -535,7 +562,11 @@ button strong{font-size:clamp(.93rem,1.66cqw,1.22rem);font-weight:650;font-varia
       this.bindings = null;
       this.render();
     }
-    set hass(value) { this.ha = value ?? { connected: false }; this.render(); }
+    set hass(value) {
+      const previous = this.ha;
+      this.ha = value ?? { connected: false };
+      this.render(previous);
+    }
     getGridOptions() { return { columns: 12, rows: "auto" }; }
     getCardSize() { return 7; }
     connectedCallback() {
@@ -564,11 +595,11 @@ button strong{font-size:clamp(.93rem,1.66cqw,1.22rem);font-weight:650;font-varia
       // A date far in the future must not overflow the browser's timeout.
       const horizon = now + 48 * 60_000;
       if (expiry > now && end <= horizon && validUntil <= horizon &&
+          supportsForecast(get, sensor, this.forecastInputs) &&
           typeof zone === "string" && zone && sensor.attributes.device_class === "timestamp" &&
           (!fields.has("operation_enabled") || get("operation_enabled")?.state === "on") &&
           get("compressor_relay")?.state === "on" && get("heat_rod_relay")?.state === "off" &&
-          get("boost_configured")?.state === "off" && get("defrost_relay")?.state === "off" &&
-          supportsForecast(get)) {
+          get("boost_configured")?.state === "off" && get("defrost_relay")?.state === "off") {
         try {
           if (this.timeZone !== zone) {
             this.clock = new Intl.DateTimeFormat("en-GB", { timeZone:zone, hour:"2-digit", minute:"2-digit" });
@@ -635,21 +666,30 @@ button strong{font-size:clamp(.93rem,1.66cqw,1.22rem);font-weight:650;font-varia
     }
     // Do not transfer a cached state object across HA sessions, tanks or
     // probe roles. Unchanged temperatures can still arrive with old timestamps.
-    currentReports(online) {
+    currentReports(online, previous) {
       const reports = Object.create(null);
       if (!online) this.session++;
-      for (const [key, id] of this.bindings.fields) {
-        const obj = id && this.ha.states?.[id];
+      const { sources, selected, fields } = this.bindings;
+      for (const [device, key, id, entry, disabled] of sources) {
+        // HA may drop the state before publishing the disabled registry row.
+        // Retire that ID's previous reports even when no object is present.
+        if (disabled && previous?.entities !== this.ha.entities) {
+          this.revocations.set(id, (this.revocations.get(id) ?? 0) + 1);
+        }
+        // A newly assigned ID may still carry an unrelated integration's state.
+        const old = previous?.entities !== this.ha.entities && previous?.entities?.[id] && previous.states?.[id];
+        if (old && typeof old === "object" && !this.origins.has(old)) this.origins.set(old, null);
+        const obj = this.ha.states?.[id];
         if (!obj || typeof obj !== "object") continue;
-        const origin = [this.session, this.bindings.selected, key, id].join("/");
-        if (!online) this.origins.set(obj, null);
+        const origin = [this.session, device, entry, key, id, this.revocations.get(id)].join("/");
+        if (!online || disabled) this.origins.set(obj, null);
         else if (!this.origins.has(obj)) this.origins.set(obj, origin);
-        if (this.origins.get(obj) === origin) reports[id] = obj;
+        if (device === selected && fields.get(key) === id && this.origins.get(obj) === origin) reports[id] = obj;
       }
       return reports;
     }
 
-    render() {
+    render(previous) {
       if (!this.ha) return;
       const { entities, language, themes } = this.ha;
       const online = this.ha.connected !== false && this.ha.connection?.connected !== false;
@@ -659,7 +699,7 @@ button strong{font-size:clamp(.93rem,1.66cqw,1.22rem);font-weight:650;font-varia
         this.previous = entities;
       }
       const { fields, ambiguous } = this.bindings;
-      const states = this.currentReports(online);
+      const states = this.currentReports(online, previous);
       const root = this.shadowRoot;
       const plot = root.querySelector(".plot");
       setIfChanged(plot.dataset, "theme", themes?.darkMode ? "dark" : "light");

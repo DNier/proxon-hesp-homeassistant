@@ -86,8 +86,15 @@ async def configured_switch(
         streams.append((reader, writer))
         return reader, writer
 
-    with patch(
-        "custom_components.proxon_hesp.hesp.transport.open_stream", side_effect=connect
+    with (
+        patch(
+            "custom_components.proxon_hesp.hesp.transport.open_stream",
+            side_effect=connect,
+        ),
+        patch(
+            "custom_components.proxon_hesp.hesp.transport.select",
+            return_value=([], [], []),
+        ),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()

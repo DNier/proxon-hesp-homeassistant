@@ -11,6 +11,35 @@ from tests.test_bde_receiver_latency import prepare, queued
 from tests.test_bde_transaction import NEXT, TRIGGER, reply
 
 
+@pytest.mark.parametrize("delay", [0.0015, 0.003])
+async def test_set_budget_calculation_cannot_outlive_the_slot(
+    change, monkeypatch, delay
+):
+    at = await prepare(change)
+    action = change.session._action
+    attempts = change.session.attempted
+    clock = at
+
+    original = action._send_limit
+
+    def delayed_limit():
+        nonlocal clock
+        limit = original()
+        clock = at + delay
+        return limit
+
+    def check(*args):
+        monkeypatch.setattr(bde_session.time, "monotonic", lambda: clock)
+        monkeypatch.setattr(action, "_send_limit", delayed_limit)
+        return [], args[1], []
+
+    monkeypatch.setattr(bde_session, "select", check)
+    await change.receive(at, TRIGGER)
+    assert change.writer.write.call_args_list == change.expected
+    assert change.session.attempted == attempts
+    await change.rejected()
+
+
 @pytest.mark.parametrize("fault", ["clock", "abort"])
 async def test_set_requires_a_current_window_after_socket_check(
     change, monkeypatch, fault

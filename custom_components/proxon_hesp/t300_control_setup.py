@@ -29,6 +29,7 @@ from .const import (
     T300_READ_ESPHOME_REFERENCE,
     T300_READ_ESPHOME_TARGET,
 )
+from .journal_names import has_alias
 from .t300_commands import WritePolicy
 from .t300_permissions import configured_permissions, runtime_strategy
 from .t300_strict_port import StrictPortConfig, T300StrictPort
@@ -46,6 +47,10 @@ class ControlSetupError(ValueError):
     def __init__(self, code):
         self.code = code
         super().__init__(code)
+
+
+class ControlSelectionError(ControlSetupError):
+    """The prepared owner no longer matches the configured control rights."""
 
 
 def _fail(code):
@@ -145,31 +150,45 @@ def _read_marker(path, *, expected, sync):
         if sync:
             os.fsync(fd)
             _sync_directories(path.parent.resolve())
-        return value
+        return value, raw, (before.st_dev, before.st_ino)
     finally:
         os.close(fd)
 
 
 def _marker(path, expected, sync=False):
-    return (
-        expected is not None
-        and _read_marker(path, expected=expected, sync=sync) is not None
-    )
+    if expected is None:
+        return False
+    # This check also runs before first use when the entry flag may be absent.
+    directory = path.parent
+    ledger = f"t300-writes-{expected['entry_id']}.jsonl"
+    if has_alias(directory.parent, directory.name) or has_alias(
+        directory, path.name, ledger
+    ):
+        _fail("invalid_t300_control_marker")
+    return _read_marker(path, expected=expected, sync=sync) is not None
 
 
-def stored_binding(path, entry_id):
-    """Inspect an earlier owner's marker without touching its port or options."""
+def stored_marker(path, entry_id):
+    """Keep the validated binding, bytes and file identity from one open."""
     from .t300_write_guard import _binding as validate_binding
 
-    marker = _read_marker(path, expected=None, sync=False)
-    if marker is None or marker != {
+    snapshot = _read_marker(path, expected=None, sync=False)
+    if snapshot is None:
+        _fail("t300_control_marker_mismatch")
+    marker, raw, identity = snapshot
+    if marker != {
         "format": 1,
         "entry_id": entry_id,
         "binding": marker["binding"],
         "guard_created": True,
     }:
         _fail("t300_control_marker_mismatch")
-    return validate_binding(marker["binding"])
+    return validate_binding(marker["binding"]), raw, identity
+
+
+def stored_binding(path, entry_id):
+    """Inspect an earlier owner's marker without touching its port or options."""
+    return stored_marker(path, entry_id)[0]
 
 
 def _exists(path):
@@ -284,10 +303,14 @@ class PreparedControlOwner:
     _marker_data: dict
 
     def _validate_current(self):
-        control = _opted_in(self._entry, self.policy)
+        try:
+            control = _opted_in(self._entry, self.policy)
+        except ControlSetupError as err:
+            raise ControlSelectionError(err.code) from err
+        if self.config.reference_control != control:
+            raise ControlSelectionError("t300_control_owner_changed")
         if (
             self._hass.is_stopping
-            or self.config.reference_control != control
             or self.port.config != self.config
             or self.guard.binding != _binding(self._entry, self.config)
             or self._entry.options.get(CONF_T300_CONTROL_GUARD_CREATED) is not True

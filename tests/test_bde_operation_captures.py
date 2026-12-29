@@ -2,21 +2,43 @@
 
 import asyncio
 import json
-import struct
+from unittest.mock import AsyncMock
 
 import pytest
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
 from custom_components.proxon_hesp.const import DOMAIN
 from custom_components.proxon_hesp.diagnostics import async_get_config_entry_diagnostics
-from tests import test_bde_ha_boost_transitions, test_bde_ha_replay
 from tests.test_bde_control_entities import GRANTS, edit
 from tests.test_bde_ha_boost_transitions import ACK, PRESET, READ, BoostChange
-from tests.test_bde_ha_replay import replay
-from tests.test_bde_transaction import BOOST, COMFORT, frame, reply
+from tests.test_bde_ha_replay import cycle, replay
+from tests.test_bde_transaction import BOOST, COMFORT, reply
 from tests.test_operating_telemetry import HEATING, STOPPED
 from tests.test_p2_capture_retention import mark, options
 from tools import verify_bde_boost
+
+
+@pytest.mark.parametrize("failure", [ValueError, asyncio.CancelledError])
+async def test_failed_reservation_counts_even_before_disk_write(
+    hass, monkeypatch, tmp_path, failure
+):
+    hass.config.config_dir = str(tmp_path)
+    async with replay(hass, monkeypatch, COMFORT) as (session, writer, _):
+        reserve = AsyncMock(side_effect=failure)
+        monkeypatch.setattr(session.journal, "reserve", reserve)
+        await session.runtime.async_bde_control("boost", False)
+        reserve.assert_not_called()
+        assert session.diagnostics()["reservations_started"] == 0
+        expected = HomeAssistantError if failure is ValueError else failure
+        with pytest.raises(expected) as error:
+            await session.runtime.async_bde_control("boost", True)
+        if failure is ValueError:
+            assert error.value.translation_key == "bde_control_storage"
+        reserve.assert_awaited_once()
+        assert session.diagnostics()["reservations_started"] == 1
+        assert session.attempted == session.sent_bytes == 0
+        writer.write.assert_not_called()
 
 
 async def prepare(change):
@@ -30,32 +52,55 @@ async def prepare(change):
             await change.rotation(change.before)
 
 
-async def capture_trial(hass, monkeypatch, tmp_path, *, interrupted):
+async def capture_trial(
+    hass,
+    monkeypatch,
+    tmp_path,
+    *,
+    interrupted,
+    prior_boost=None,
+    before_export=(),
+    before_request=(),
+    after_on=None,
+    after_off=None,
+    between=None,
+):
     """Keep both operation IDs across a no-op, never across a reversal."""
     hass.config.config_dir = str(tmp_path)
-    # Include actual decoded speed frames for the three diagnostic exports.
-    regular = test_bde_ha_replay.cycle
-
-    def with_speeds(state):
-        frames = regular(state)
-        rpm = 2450 if state.boost else 1740
-        frames[73] = frame("224000", 0xC9, struct.pack("<ff", rpm, rpm + 20))
-        return frames
-
-    for module in (test_bde_ha_replay, test_bde_ha_boost_transitions):
-        monkeypatch.setattr(module, "cycle", with_speeds)
-    async with replay(hass, monkeypatch, COMFORT, timers=True) as peer:
+    async with replay(
+        hass, monkeypatch, COMFORT, timers=True, prior_boost=prior_boost
+    ) as peer:
         session, writer, receive = peer
-        # Establish a normal flag interval after the bundled startup input.
-        for i, raw in enumerate(with_speeds(COMFORT)):
-            await receive(100 + (i // 2 * 100 + i % 2 * 80) / 1000, raw)
+        # Include three full matching post-restart rotations before the baseline.
+        recovering = prior_boost is not None
+        assert session.blocked is recovering
+        rotations = 0
+
+        async def observe(states):
+            nonlocal rotations
+            for state in states:
+                if recovering and rotations == 3:
+                    assert session.blocked
+                for i, raw in enumerate(cycle(state)):
+                    at = 100 + rotations * 4.9 + (i // 2 * 100 + i % 2 * 80) / 1000
+                    await receive(at, raw)
+                rotations += 1
+
+        await observe((COMFORT,) * (4 if recovering else 1) + before_export)
+        await hass.async_block_till_done()
+        writer.write.assert_not_called()
+        assert not session.blocked
+        initial_status = ("reconciled", "boost") if recovering else ("idle", None)
         exports = [await async_get_config_entry_diagnostics(hass, session.entry)]
+        await observe(before_request)
         prior = None
         receipts = {}
         for before, after, key in [(COMFORT, BOOST, "on"), (BOOST, COMFORT, "off")]:
-            change = BoostChange(hass, *peer, before, after, prior=prior)
+            change = BoostChange(
+                hass, *peer, before, after, prior=prior, initial_status=initial_status
+            )
             if prior is None:
-                change.turn = 1
+                change.turn = rotations
             try:
                 async with asyncio.timeout(5):
                     await prepare(change)
@@ -80,17 +125,40 @@ async def capture_trial(hass, monkeypatch, tmp_path, *, interrupted):
                 row["controller"] for row in report["bde_boost_fan_response"][key]
             ] == [before.level, before.level, after.level, after.level]
             receipts[key] = proof
+            if key == "on" and after_on is not None:
+                await after_on(session)
+            if key == "off" and after_off is not None:
+                await after_off(change)
             await hass.services.async_call(
                 "switch", "turn_" + key, {"entity_id": change.entity}, blocking=True
             )
             expected = {"off": proof} if interrupted and key == "off" else receipts
             assert session.runtime.diagnostics()["bde_boost_operations"] == expected
             assert set(report["bde_boost_fan_response"]) == set(expected)
+            if key == "on" and between is not None:
+                await between(change)
             if interrupted and key == "on":
                 # Direct replies show OFF and ON before the next cyclic flag.
                 next_rotation = 100 + change.turn * 4.9
                 await change.receive(next_rotation - 0.015, reply(0x19A, False))
                 await change.receive(next_rotation - 0.005, reply(0x19A, True))
+                # The apparent return to ON cannot authorize the next OFF.
+                # Wait for an independent cycle, then establish a new baseline.
+                with pytest.raises(HomeAssistantError) as error:
+                    await hass.services.async_call(
+                        "switch",
+                        "turn_off",
+                        {"entity_id": change.entity},
+                        blocking=True,
+                    )
+                assert error.value.translation_key == "bde_control_panel_conflict"
+                assert session.confirmed == session.attempted == 1
+                assert writer.write.call_count == 4
+                await change.rotation(after)
+                await hass.services.async_call(
+                    "switch", "turn_on", {"entity_id": change.entity}, blocking=True
+                )
+                assert not session.runtime.diagnostics()["bde_boost_operations"]
             prior = change
         assert receipts["on"]["operation_id"] != receipts["off"]["operation_id"]
         assert session.confirmed == session.attempted == 2

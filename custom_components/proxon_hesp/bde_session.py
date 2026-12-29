@@ -3,22 +3,26 @@
 import asyncio
 import struct
 import time
+from copy import deepcopy
 from dataclasses import dataclass
 from select import select
 from time import time as wall_time
 
+from homeassistant.auth.permissions.const import POLICY_CONTROL
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_HOST, CONF_PORT
-from homeassistant.core import Context
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.const import CONF_HOST, CONF_PORT, CONF_UNIT_OF_MEASUREMENT
+from homeassistant.core import Context, callback
+from homeassistant.exceptions import HomeAssistantError, Unauthorized
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 
-from .bde_controls import bde_current_value, bde_operating_conditions, bde_permissions
-from .bde_journal import BdeJournal
+from .bde_controls import bde_current_value, bde_operating_conditions
+from .bde_journal import BdeJournal, Intent
 from .const import (
     BDE_CONTROL_OPTIONS,
     CONF_P2_BINDING,
     CONF_P2_REFERENCE_DISPLAY,
+    CONF_PROFILE,
     DOMAIN,
     PROFILE,
     STALE_SECONDS,
@@ -27,19 +31,28 @@ from .endpoint import owns_endpoint
 from .hesp.bde_feedback import operating_context
 from .hesp.bde_mode import ModeRejected, PanelSettings, plan_change
 from .hesp.bde_recovery import DeliveryRecovery
-from .hesp.bde_timing import BdeTiming
+from .hesp.bde_timing import PASSIVE_TICK_SECONDS, BdeTiming
 from .hesp.bde_transaction import TIMEOUT, BdeTransaction, FeedbackMismatch
-from .hesp.bde_window import MIN_LEAD_MS, SEND_BUDGET
+from .hesp.bde_window import (
+    CYCLE_START,
+    MAX_LEAD_MS,
+    MIN_LEAD_MS,
+    SEND_BUDGET,
+    P2Sequence,
+    is_lead_request,
+)
 from .hesp.decoder import (
     BDE_BOOST_KEY,
+    BDE_BOOST_MINUTES,
     BDE_DURATION_KEY,
     BDE_FAN_POINTS,
     BDE_MODE_KEY,
     BDE_TARGET_KEY,
     Reading,
 )
-from .hesp.transport import ReadBatch
-from .p2_binding import binding_matches
+from .hesp.readiness import BOOST_OBSERVE_SECONDS, OBSERVE_SECONDS, ReadinessProbe
+from .hesp.transport import ReadBatch, ReceiptReader, socket_input_pending
+from .p2_binding import binding_for, binding_matches
 
 # A newer direct reply can contradict a periodic setting. Stored Eco choice
 # (0196) has its own guard and is not the requested or the actual fan level.
@@ -50,6 +63,12 @@ _PANEL_SETTINGS = {
     BDE_FAN_POINTS[0x019D]: "fan_level",
     BDE_FAN_POINTS[0x0192]: "controller_fan_level",
 }
+_CONTROL_REPORTS = frozenset(_PANEL_SETTINGS.values()) | {
+    "raw_006c",
+    "raw_051c",
+    "fan_controls",
+    "room_temperature",
+}
 
 
 def _error(reason: str) -> HomeAssistantError:
@@ -59,12 +78,28 @@ def _error(reason: str) -> HomeAssistantError:
 
 
 @dataclass(frozen=True, slots=True)
+class _HandoffStop:
+    """Local explanation, independent of the durable command record."""
+
+    operation_id: str
+    step: str
+    reason: str
+    budget: dict | None
+
+
+@dataclass(frozen=True, slots=True)
 class _Refusal:
     """Unsent request, independent of the last journalled operation."""
 
     key: str
     mode_details: dict | None = None
     panel_conflict: str | None = None
+
+    @property
+    def reason(self) -> str:
+        if self.panel_conflict:
+            return self.panel_conflict
+        return "mode_preservation" if self.mode_details else "eco_unknown"
 
 
 class P2EntryRevision:
@@ -86,6 +121,91 @@ class P2EntryRevision:
         )
 
 
+class _ControlRevision(P2EntryRevision):
+    """Tie both the command and its single-use receipt to one enabled control."""
+
+    def __init__(self, hass, entry, key: str) -> None:
+        super().__init__(entry)
+        domain = {
+            "boost": "switch",
+            "target": "number",
+            "mode": "select",
+            "eco_level": "select",
+        }[key]
+        self._registry = er.async_get(hass)
+        entity_id = self._registry.async_get_entity_id(
+            domain, DOMAIN, f"{entry.unique_id}_{BDE_CONTROL_OPTIONS[key]}"
+        )
+        self._row = self._registry.async_get(entity_id) if entity_id else None
+        self._user = None
+
+    async def bind_user(self, hass, context: Context) -> None:
+        """Resolve the actor before reservation, never in the send window."""
+        self._user = await hass.auth.async_get_user(context.user_id)
+        if self._user is None or not self._user.is_active:
+            raise Unauthorized(context=context)
+
+    def target_updated(self, data) -> None:
+        """A change of display unit cannot change a target already in Celsius."""
+        old = self._row
+        if old is None or old.entity_id != data["entity_id"]:
+            return
+        current = self._registry.async_get(old.entity_id)
+        if current is old:
+            return
+        changes = data.get("changes", {})
+        if (
+            data["action"] != "update"
+            # HA also recalculates min, max and step in the new display unit.
+            or changes.keys() not in ({"options"}, {"capabilities"})
+            or changes.get("options", old.options) != old.options
+            or current is None
+            or current.id != old.id
+            or current.disabled
+            or not self._unit_only(old.options, current.options)
+        ):
+            self._row = None
+            return
+        # Drain nested registry events first. In particular a disable and a
+        # re-enable in the same HA callback must still invalidate this row.
+        asyncio.get_running_loop().call_soon(self._accept_unit, old, current)
+
+    @staticmethod
+    def _unit_only(before, after) -> bool:
+        def rest(options):
+            other = dict(options)
+            number = dict(other.pop("number", {}))
+            number.pop(CONF_UNIT_OF_MEASUREMENT, None)
+            return other, number
+
+        return before != after and rest(before) == rest(after)
+
+    def _accept_unit(self, old, current) -> None:
+        if self._row is old and self._registry.async_get(old.entity_id) is current:
+            self._row = current
+
+    def matches(self, entry) -> bool:
+        # HA can deliver both change events after a disable and a re-enable.
+        # Checking only the current disabled flag would then revive the action.
+        row = self._row
+        return (
+            super().matches(entry)
+            and row is not None
+            and not row.disabled
+            and row.config_entry_id == entry.entry_id
+            and self._registry.async_get(row.entity_id) is row
+            and (
+                self._user is None
+                or (
+                    self._user.is_active
+                    and self._user.permissions.check_entity(
+                        row.entity_id, POLICY_CONTROL
+                    )
+                )
+            )
+        )
+
+
 @dataclass(frozen=True, slots=True)
 class _ActionResult:
     """One successful HA step. Never restored from the device or the journal."""
@@ -94,8 +214,81 @@ class _ActionResult:
     user_id: str | None
     action: BdeTransaction
     status: str
-    revision: P2EntryRevision
+    revision: _ControlRevision
     finished: float
+
+
+class _InputSample:
+    """Observe an empty input only during the prospective 02D9 reply."""
+
+    def __init__(self, session, at: float, writer) -> None:
+        self.session = session
+        self.reader = session.runtime._reader
+        self.writer = writer
+        self.until = at + MAX_LEAD_MS / 1000
+        self.empty_at: float | None = None
+        self.earliest = at + MIN_LEAD_MS / 1000
+        self.timer = asyncio.get_running_loop().call_later(
+            max(0, self.earliest - time.monotonic()), self.sample
+        )
+
+    def current(self) -> bool:
+        rt = self.session.runtime
+        return (
+            self.reader is not None
+            and self.reader is rt._reader
+            and self.writer is rt.writer
+            and not rt.receiver_closed
+        )
+
+    def sample(self) -> None:
+        # A readable socket may already hold the trigger. Keep the previous
+        # lower bound. Never consume a byte or timestamp after the check.
+        now = time.monotonic()
+        if now > self.until or not self.current() or self.session._unprocessed_input():
+            return
+        # A timer can wake early. A packet already waiting before MIN_LEAD
+        # cannot become admissible just because HA handles it later.
+        if now >= self.earliest:
+            self.empty_at = now
+        self.timer = asyncio.get_running_loop().call_later(0.0005, self.sample)
+
+
+class _TriggerLead(_InputSample):
+    """Owned exclusively by one operation. Never use a diagnostic sample."""
+
+    def __init__(self, session, at: float) -> None:
+        self.action = session._action
+        super().__init__(session, at, session._writer)
+
+    def current(self) -> bool:
+        session = self.session
+        return (
+            session._lead is self
+            and self.action is session._action
+            and session.pending is not None
+            and not session.pending.done()
+            and super().current()
+        )
+
+
+class _ProbeLead(_InputSample):
+    """One local comparison, discarded at the next block or probe end."""
+
+    def __init__(self, session, at: float) -> None:
+        self.owner = session._probe
+        super().__init__(session, at, session.runtime.writer)
+
+    def current(self) -> bool:
+        session = self.session
+        return (
+            session._probe_lead is self
+            and self.owner is session._probe
+            and session.pending is None
+            and session.runtime._clock_pending is None
+            and self.owner[1].observing(time.monotonic())
+            and super().current()
+        )
 
 
 class BdeSession:
@@ -108,19 +301,26 @@ class BdeSession:
         self._identity = None
         self.permissions = frozenset()
         self.pending = None
-        self._revision: P2EntryRevision | None = None
+        self._revision: _ControlRevision | None = None
         self._reserving: BdeTransaction | None = None
         self._conflict: str | None = None
         self.command_context: Context | None = None
         self._result: _ActionResult | None = None
         self._panel_replies: dict[str, tuple[float, Reading | None]] = {}
+        self._preset_conflict_at: float | None = None
+        self._panel_report: tuple[Reading | None, float | None] | None = None
+        self.comfort_target_ready = True
         self._complete_fan_reports: set[str] = set()
         self._action = self._writer = None
+        self.reservations_started = 0
         self.attempted = self.confirmed = self.sent_bytes = 0
         self.status = "idle"
         self.last_key = None
         self.already_current = None
         self._refusal: _Refusal | None = None
+        self._handoff_stop: _HandoffStop | None = None
+        self._baseline_wait: tuple[str, dict[str, float]] | None = None
+        self._handoff_counts: dict[str, dict[str, int]] = {}
         self._set_started = False
         self._dispatch: float | None = None
         self._last_request: float | None = None
@@ -131,6 +331,9 @@ class BdeSession:
         self._recovery = DeliveryRecovery()
         self._timer: asyncio.TimerHandle | None = None
         self._silence_timer: asyncio.TimerHandle | None = None
+        self._lead: _TriggerLead | None = None
+        self._probe: tuple[ReceiptReader, ReadinessProbe] | None = None
+        self._probe_lead: _ProbeLead | None = None
         self._timing = BdeTiming()
         self._settling = False
         self._idle = asyncio.Event()
@@ -155,7 +358,11 @@ class BdeSession:
 
     def disconnect(self) -> None:
         self._result = None
+        self.already_current = None
         self._panel_replies.clear()
+        self._preset_conflict_at = None
+        self._panel_report = None
+        self.comfort_target_ready = True
         self._complete_fan_reports.clear()
         self.abort()
         self._previous_read_in_time = False
@@ -165,7 +372,75 @@ class BdeSession:
         self.interrupt_timing()
         self._timing = BdeTiming()
 
+    def _stop_probe(self) -> None:
+        if self._probe_lead is not None:
+            self._probe_lead.timer.cancel()
+            self._probe_lead = None
+        if self._probe is not None:
+            reader, probe = self._probe
+            if reader.on_delivery == probe.delivered:
+                reader.on_delivery = None
+            probe.stop()
+
+    def _record_probe(
+        self,
+        data: bytes,
+        received_at: float | None,
+        started: float,
+        checked: float,
+        *,
+        bundle: bool,
+        ready: bool,
+        fast: bool,
+        comparable: bool,
+    ) -> None:
+        reader, probe = self._probe
+        lead = self._probe_lead
+        if lead is not None:
+            lead.timer.cancel()
+            valid = lead.current()
+            self._probe_lead = None
+            if not valid:
+                lead = None
+        # A coalesced read has no unique receipt time. Its oldest delivery
+        # can exclude the entire block, never admit an ambiguous frame.
+        first = received_at if received_at is not None else reader.oldest_received_at
+        if probe.past_end(first):
+            return
+        if not probe.record(received_at, bundle=bundle) or not probe.observing(checked):
+            probe.compare_boost(
+                data, started, None, ready=False, fast=False, timely_from_empty=False
+            )
+            return
+        # Only compare isolated, valid pairs. Their occurrence alone
+        # says nothing about the three prerequisite full rotations.
+        timely = False
+        if is_lead_request(data) and P2Sequence.complete_frames(data) == [data]:
+            probe.lead.requests += 1
+            self._probe_lead = _ProbeLead(self, received_at)
+        elif (
+            lead is not None
+            and data.startswith(CYCLE_START)
+            and P2Sequence.complete_frames(data) == [data]
+        ):
+            timely = probe.lead.observe(
+                lead.empty_at, received_at, started, checked, fast=fast
+            )
+        probe.compare_boost(
+            data,
+            started,
+            received_at if comparable else None,
+            ready=ready,
+            # Keep the inner candidate count above, but use the same end
+            # of the passive check for both sequence comparisons.
+            fast=fast
+            and received_at is not None
+            and received_at <= started <= checked < received_at + SEND_BUDGET,
+            timely_from_empty=timely,
+        )
+
     def interrupt_timing(self) -> None:
+        self._stop_probe()
         if self._timer is not None:
             self._timer.cancel()
             self._timer = None
@@ -175,11 +450,53 @@ class BdeSession:
         # A local timer only, without any socket operation, entity update
         # or retained samples. Never run this timer during a command.
         self._timing.timer_tick(time.monotonic())
-        self._timer = asyncio.get_running_loop().call_later(0.1, self._timer_tick)
+        self._timer = asyncio.get_running_loop().call_later(
+            PASSIVE_TICK_SECONDS, self._timer_tick
+        )
 
     def receive_timing(self) -> dict | None:
         """Return passive counters without building an export of stored captures."""
         return self._timing.diagnostics() if self.reference else None
+
+    async def observe_readiness(self, *, boost_sequence: bool = False) -> dict | None:
+        """Bound one admin comparison to the current passive TCP stream."""
+        rt = self.runtime
+        reader, writer = rt._reader, rt.writer
+        if (
+            self._probe is not None
+            or reader is None
+            or reader.on_delivery is not None
+            or not self._bound()
+            or (before := self.recent_timing()) is None
+            or (sock := writer.get_extra_info("socket")) is None
+        ):
+            return None
+        revision = P2EntryRevision(self.entry)
+        probe = ReadinessProbe(
+            BOOST_OBSERVE_SECONDS if boost_sequence else OBSERVE_SECONDS
+        )
+        self._probe = reader, probe
+        reader.on_delivery = probe.delivered
+        try:
+            async with asyncio.timeout(probe.duration + 2):
+                finished = await rt.hass.async_add_executor_job(probe.watch, sock)
+            if (
+                finished
+                and self._bound()
+                and revision.matches(self.entry)
+                and rt._reader is reader
+                and rt.writer is writer
+                and (after := self.recent_timing()) is not None
+                and before["series"] == after["series"]
+            ):
+                return probe.report()
+            return None
+        except OSError, ValueError, TypeError:
+            # Closed or unsupported descriptor. Leave the receiver untouched.
+            return None
+        finally:
+            self._stop_probe()
+            self._probe = None
 
     def recent_timing(self) -> dict | None:
         """A command or clock operation cannot continue a passive series."""
@@ -187,7 +504,7 @@ class BdeSession:
             not self.reference
             or not self.runtime.connected
             or self.runtime.receiver_closed
-            or self.runtime.pending_input
+            or self._unprocessed_input()
             or self.pending is not None
             or self.runtime._clock_pending is not None
         ):
@@ -218,17 +535,95 @@ class BdeSession:
         if self.pending is not None:
             return ("confirming" if self._set_started else "preparing"), self.last_key
         record = self.journal.record
-        if record and (self.entry is None or not record.matches(self.entry)):
-            return ("binding_error", None) if record.unresolved else ("idle", None)
+        foreign = record is not None and (
+            self.entry is None or not record.matches(self.entry)
+        )
+        if foreign and record.unresolved:
+            return "binding_error", None
         if self.blocked:
             return "unconfirmed", self.last_key
+        # A previous gateway's closed record stays on disk. A refusal or
+        # no-op on the newly selected gateway has no reservation of its own.
+        if foreign and (
+            self.entry is None or self.runtime.p2_binding != binding_for(self.entry)
+        ):
+            return "idle", None
         if self._refusal:
             return "refused", self._refusal.key
         if self.already_current:
             return "unchanged", self.already_current
+        if foreign:
+            return "idle", None
         if record and record.resolution:
             return "reconciled", record.key
         return self.status, self.last_key
+
+    def command_attributes(self) -> dict[str, str] | None:
+        """Expose only evidence for the result currently shown by HA."""
+        status, key = self.command_status()
+        if key is None:
+            return None
+        details = {"setting": key}
+        record = self.journal.record
+        # Show the original direction, even when the panel has since changed.
+        # During reservation the journal may still describe the opposite call.
+        if key == "boost":
+            if status in ("preparing", "confirming"):
+                action = self._reserving or self._action
+                if action is not None:
+                    details["boost_request"] = "on" if action.requested else "off"
+            elif (
+                status in ("confirmed", "aborted", "unconfirmed", "reconciled")
+                and record is not None
+                and record.key == key
+                and self.entry is not None
+                and record.matches(self.entry)
+            ):
+                details["boost_request"] = "on" if record.requested else "off"
+        if status == "refused" and self._refusal:
+            details["refusal_reason"] = self._refusal.reason
+        elif status in ("aborted", "unconfirmed", "reconciled"):
+            if record and record.key == key:
+                details.update(self._handoff_details(record))
+                if record.conflict:
+                    details["conflict"] = record.conflict
+                if record.missing_confirmation:
+                    details["missing_confirmation"] = record.missing_confirmation
+                if status == "reconciled" and record.resolution:
+                    details["resolution"] = record.resolution
+        return details
+
+    def _handoff_details(
+        self, record: Intent | None, *, diagnostics: bool = False
+    ) -> dict:
+        stop = self._handoff_stop
+        if (
+            stop is None
+            or record is None
+            or self.entry is None
+            or self.journal.error
+            or record.operation_id != stop.operation_id
+            or not record.matches(self.entry)
+        ):
+            return {}
+        details = {"abort_step": stop.step, "abort_reason": stop.reason}
+        if diagnostics and stop.budget is not None:
+            details["handoff_budget"] = deepcopy(stop.budget)
+        return details
+
+    def _reject_handoff(self, action: BdeTransaction, reason: str) -> None:
+        """Count a prepared but withheld frame once, never a cancelled call."""
+        if self.pending is None or self.pending.done() or self._action is not action:
+            return
+        record = self.journal.record
+        if record is not None:
+            step = action.prepared_step
+            self._handoff_stop = _HandoffStop(
+                record.operation_id, step, reason, action.handoff_budget
+            )
+            counts = self._handoff_counts.setdefault(step, {})
+            counts[reason] = counts.get(reason, 0) + 1
+        self.abort()
 
     def configure(self, permissions: frozenset[str]) -> None:
         granted = (
@@ -247,6 +642,7 @@ class BdeSession:
             self.reference
             and rt.profile == PROFILE
             and entry is not None
+            and entry.data.get(CONF_PROFILE) == PROFILE
             and bool(entry.unique_id)
             and (entry.entry_id, entry.unique_id) == self._identity
             and entry.options.get(CONF_P2_REFERENCE_DISPLAY) is True
@@ -269,10 +665,32 @@ class BdeSession:
             self._bound()
             and (self._revision is None or self._revision.matches(self.entry))
             and key in self.permissions
-            and key in bde_permissions(self.entry)
+            # _bound checks the P2 profile, reference display and the current
+            # binding via owns_endpoint. Re-read just this grant on every frame.
+            and self.entry.options.get(BDE_CONTROL_OPTIONS[key]) is True
             and self.runtime._clock_pending is None
             and not self.runtime.clock.journal.blocked
         )
+
+    @callback
+    def target_updated(self, event) -> None:
+        """Track the original control through a display-unit edit only."""
+        revision = self._revision
+        if revision is None and self._result is not None:
+            revision = self._result.revision
+        if revision is not None:
+            revision.target_updated(event.data)
+
+    @callback
+    def user_changed(self, event) -> None:
+        """Discard the original authorization even if the rights return."""
+        user_id = event.data.get("user_id")
+        if not user_id:
+            return
+        if self._result and self._result.user_id == user_id:
+            self._result = None
+        if self.command_context and self.command_context.user_id == user_id:
+            self.abort()
 
     def abort(self, key: str | None = None) -> None:
         """Stop the current operation, optionally only for its owning control."""
@@ -280,9 +698,20 @@ class BdeSession:
             self._result = None
         if key is not None and key != self.last_key:
             return
+        self._take_lead()
         if self.pending is not None and not self.pending.done():
             self._cancel_silence_timer()
             self.pending.set_result(False)
+
+    def _take_lead(self) -> float | None:
+        """Only the very next delivery on the same connection can use a sample."""
+        lead = self._lead
+        if lead is None:
+            return None
+        lead.timer.cancel()
+        empty_at = lead.empty_at if lead.current() else None
+        self._lead = None
+        return empty_at
 
     def _cancel_silence_timer(self) -> None:
         if self._silence_timer is not None:
@@ -304,24 +733,94 @@ class BdeSession:
             left / 1_000_000_000, self._watch_silence, action
         )
 
+    def reject_candidate(self, source: str, now: float) -> bool:
+        """Veto only operations depending on this exact route and field."""
+        setting = _PANEL_SETTINGS.get(source, source)
+        if setting in _CONTROL_REPORTS:
+            # A damaged frame cannot prove a change or supply a replacement.
+            # Keep the veto through the rest of the same transport delivery.
+            previous = self._panel_replies.get(setting)
+            self._panel_replies[setting] = (
+                max(now, previous[0]) if previous else now,
+                None,
+            )
+            self._complete_fan_reports.discard(setting)
+        elif source == BDE_DURATION_KEY:
+            self._preset_conflict_at = now
+        elif source != BDE_FAN_POINTS[0x0196]:
+            return False
+        self._invalidate_ambiguous_reply(source)
+        return True
+
     def observe_setting(
         self, source: str, readings: list[Reading], received: float | None, now: float
     ) -> None:
         """Track direct evidence arriving before a service call, in wire order."""
         if received is not None and not 0 <= now - received < STALE_SECONDS:
             received = None
+        if source in ("operating_mode", "target_temperature"):
+            # A 0227 before the return to Comfort may belong to the previous
+            # mode. A conflicting direct 0191 can be the only trace of a
+            # change between successive 020A broadcasts.
+            direct = self._panel_replies.get("operating_mode")
+            if direct and (direct[1] is None or direct[1].value != "comfort"):
+                self.comfort_target_ready = False
+            elif self._panel_report is not None:
+                mode, mode_at = self._panel_report
+                # An unknown or expired mode breaks the link to the cached
+                # 0227 even if that target is younger than the preceding 020A.
+                # Only a new target received under fresh Comfort may restore it.
+                if (
+                    mode is None
+                    or mode.value != "comfort"
+                    or mode_at is None
+                    or not 0 <= now - mode_at < STALE_SECONDS
+                ):
+                    self.comfort_target_ready = False
+                elif source == "target_temperature" and readings:
+                    self.comfort_target_ready = True
+            # A fresh mode and target may arrive together. They qualify a
+            # new request, not the continuation from before the evidence gap.
+            if (
+                not self.comfort_target_ready
+                and self._result is not None
+                and self._result.action.key in ("target", "boost")
+            ):
+                self._result = None
+            if source == "operating_mode":
+                # Distinguish a rejected mode from the first rotation, which
+                # normally starts with the target before the first 020A.
+                mode = next((r for r in readings if r.key == source), None)
+                self._panel_report = (mode, received)
         if source in ("controller_fan_level", "fan_controls"):
             # A rejected half of 00D7 leaves the older value in the sensor
             # cache. Never assemble a matching pair from different reports.
             if received is None or (source == "fan_controls" and len(readings) != 2):
                 self._complete_fan_reports.discard(source)
-                if self._result is not None and self._result.action.key == "boost":
+                if self._result is not None and self._result.action.key in (
+                    "boost",
+                    "target",
+                ):
                     self._result = None
             else:
                 self._complete_fan_reports.add(source)
         if source == BDE_DURATION_KEY:
-            if received is None:
+            # A repeated ON or OFF skips the direct preset check. A conflicting
+            # 0195 is a veto only. Never let the same delivery clear it.
+            if (
+                received is None
+                or received != self.runtime._latest_delivery
+                or not any(
+                    r.key == source and r.value == BDE_BOOST_MINUTES for r in readings
+                )
+            ):
+                self._preset_conflict_at = now
                 self._invalidate_ambiguous_reply(source)
+            elif (
+                self._preset_conflict_at is not None
+                and received > self._preset_conflict_at
+            ):
+                self._preset_conflict_at = None
             return
         if source not in _PANEL_SETTINGS and source not in self._panel_replies:
             return
@@ -330,16 +829,20 @@ class BdeSession:
             # An ambiguous reply can block, never establish a new baseline.
             stamp = now if received is None else received
             previous = self._panel_replies.get(setting)
-            if received is None or (
-                previous is not None and previous[0] >= stamp and previous[1] != reading
-            ):
+            # Two different direct replies without an intervening cyclic
+            # update cannot confirm that the old cyclic setting still holds.
+            if previous is not None:
+                stamp = max(stamp, previous[0])
+            if received is None or (previous is not None and previous[1] != reading):
                 reading = None
             self._panel_replies[setting] = stamp, reading
             if reading is None:
                 self._invalidate_ambiguous_reply(source)
         elif (
             received is not None
-            and reading is not None
+            and (
+                reading is not None or (source == "fan_controls" and len(readings) == 2)
+            )
             and received > self._panel_replies[source][0]
         ):
             # Only a later, independently dated cyclic update settles this
@@ -363,24 +866,28 @@ class BdeSession:
             return
         if source == BDE_DURATION_KEY and action.key != "boost":
             return
+        if source == "room_temperature" and action.key != "target":
+            return
         if source == BDE_FAN_POINTS[0x0196] and not action.guards_eco_selection(
             final=final
         ):
             return
         self.abort()
 
-    def _boost_conflict(self, active: bool) -> str | None:
-        """Check the same 0208 and 00D7 as the transaction, never a derived stage."""
-        expected = operating_context("boost", active)
-        status = self.runtime.validated_input("raw_0208")
+    def _fan_conflict(self, key: str, value) -> str | None:
+        """A Comfort result needs the same 0208 and 00D7 as the transaction."""
+        if key not in ("boost", "target"):
+            return None
+        expected = operating_context(key, value)
+        status = self.runtime.control_input("raw_0208")
         if (
             "controller_fan_level" not in self._complete_fan_reports
             or status is None
             or status.value != expected["stage"].hex()
         ):
             return "controller_fan_level"
-        supply = self.runtime.validated_input("fan_supply_control")
-        extract = self.runtime.validated_input("fan_extract_control")
+        supply = self.runtime.control_input("fan_supply_control")
+        extract = self.runtime.control_input("fan_extract_control")
         if (
             "fan_controls" not in self._complete_fan_reports
             or supply is None
@@ -390,11 +897,24 @@ class BdeSession:
             return "fan_controls"
         return None
 
+    def _unprocessed_input(self) -> bool:
+        """Check the decoder, pending transport callbacks and OS input buffer."""
+        return (
+            self.runtime.pending_input
+            or self.runtime.decoder.incomplete_reading
+            or socket_input_pending(self.runtime.writer)
+        )
+
     def _panel_conflict(self, key: str, unchanged: bool, current) -> str | None:
-        if unchanged and (
-            self.runtime.pending_input or self.runtime.decoder.incomplete_reading
-        ):
+        if self._unprocessed_input():
             return "pending_input"
+        if (
+            key == "boost"
+            and unchanged
+            and self._preset_conflict_at is not None
+            and time.monotonic() - self._preset_conflict_at < STALE_SECONDS
+        ):
+            return "duration"
         if (
             key == "mode"
             and unchanged
@@ -403,6 +923,8 @@ class BdeSession:
         ):
             return "eco_level"
         for source, (_, reply) in self._panel_replies.items():
+            if source == "room_temperature" and key != "target":
+                continue
             if reply is None:
                 return source
             if source == "controller_fan_level":
@@ -411,11 +933,11 @@ class BdeSession:
                 if basis != "reported_status_word" or reply.value != level:
                     return source
             else:
-                regular = self.runtime.validated_input(source)
+                regular = self.runtime.control_input(source)
                 if regular is None or reply.value != regular.value:
                     return source
-        if unchanged and key == "boost":
-            return self._boost_conflict(current)
+        if unchanged:
+            return self._fan_conflict(key, current)
         return None
 
     def observe_reservation(self, frame: bytes) -> None:
@@ -444,7 +966,12 @@ class BdeSession:
         finally:
             self.command_context = None
 
-    def _remember_result(self, action: BdeTransaction, context: Context | None) -> None:
+    def _remember_result(
+        self,
+        action: BdeTransaction,
+        context: Context | None,
+        revision: _ControlRevision,
+    ) -> None:
         # Observe counterexamples immediately, including while the journal
         # is closing. consume_result also checks the terminal journal status.
         if context is not None:
@@ -453,9 +980,16 @@ class BdeSession:
                 context.user_id,
                 action,
                 "confirmed" if action.confirmed else "unchanged",
-                self._revision or P2EntryRevision(self.entry),
+                revision,
                 time.monotonic(),
             )
+
+    def _result_matches(self, key: str, value) -> bool:
+        return (
+            bde_current_value(self.runtime, key) == value
+            and self._fan_conflict(key, value) is None
+            and (key != "eco_level" or self.runtime.eco_selection() == value)
+        )
 
     def consume_result(self, context: Context, key: str, expected: str) -> dict | None:
         """Validate one step of this automation before allowing it to continue."""
@@ -476,17 +1010,23 @@ class BdeSession:
             or not result.revision.matches(self.entry)
             or not self._allowed(key)
             or self.command_status() != (result.status, key)
-            or self.runtime.pending_input
-            or self.runtime.decoder.incomplete_reading
-            or bde_current_value(self.runtime, key) != value
-            or (key == "boost" and self._boost_conflict(value))
-            or (key == "eco_level" and self.runtime.eco_selection() != value)
+            or self._unprocessed_input()
+            or not self._result_matches(key, value)
         ):
             return None
         return {"setting": key, "status": result.status, "value": actual}
 
     async def execute(self, key: str, value, *, context: Context | None = None) -> None:
         self._result = None
+        try:
+            await self._execute(key, value, context)
+        except BaseException:
+            # A cancelled service may still have durably confirmed the change.
+            # Keep that record, but never let a failed call authorize a next step.
+            self._result = None
+            raise
+
+    async def _execute(self, key: str, value, context: Context | None) -> None:
         try:
             action = BdeTransaction(key, value, time.monotonic())
         except ValueError as exc:
@@ -495,6 +1035,14 @@ class BdeSession:
             raise _error("busy")
         if self.blocked:
             raise _error("blocked")
+        revision = _ControlRevision(self.runtime.hass, self.entry, key)
+        if context is not None and context.user_id is not None:
+            await revision.bind_user(self.runtime.hass, context)
+            # A concurrent action or reload can supersede an authorization.
+            if self.pending is not None or not self._allowed(key) or self.blocked:
+                raise _error("busy")
+        if not revision.matches(self.entry):
+            raise _error("unavailable")
         current = bde_current_value(self.runtime, key)
         if current is None:
             raise _error("unavailable")
@@ -540,7 +1088,7 @@ class BdeSession:
             raise _error("panel_conflict")
         if current == value:
             self.already_current = key
-            self._remember_result(action, context)
+            self._remember_result(action, context, revision)
             self._notify_outcome(context)
             return
 
@@ -552,10 +1100,12 @@ class BdeSession:
         self._set_started = False
         self._dispatch = None
         self._last_request = None
+        self._handoff_stop = None
+        self._baseline_wait = None
         self._conflict = None
         self._reserving = action
         self.command_context = context
-        self._revision = P2EntryRevision(self.entry)
+        self._revision = revision
         self.pending = asyncio.get_running_loop().create_future()
         self.status = "pending"
         try:
@@ -564,12 +1114,17 @@ class BdeSession:
                 async with asyncio.timeout(TIMEOUT):
                     # No packet can be sent while persistence yields to HA.
                     # Reserve before collecting timing evidence, not in a slot.
+                    # Keep zero-byte failures visible after the next receipt.
+                    self.reservations_started += 1
                     await self.journal.reserve(self.entry, key, value, current)
                     self._reserving = None
                     if (
                         not self.pending.done()
                         and self.runtime.writer is self._writer
                         and self._allowed(key)
+                        # Input accumulated while HA saved the reservation
+                        # cannot qualify the first slot of the new action.
+                        and not self._unprocessed_input()
                         and bde_current_value(self.runtime, key) == current
                         and not (
                             key == "eco_level"
@@ -579,16 +1134,21 @@ class BdeSession:
                         )
                     ):
                         self._action = action
-                        if await self.pending:
-                            self.confirmed += 1
-                            self.status = "confirmed"
-                            return
+                        await self.pending
             except TimeoutError:
                 pass
             except ValueError as exc:
                 raise _error("storage") from exc
-            raise _error("unconfirmed" if self._set_started else "aborted")
+            if self.status != "confirmed":
+                if self._set_started:
+                    if key == "boost" and value is False:
+                        raise _error("boost_stop_unconfirmed")
+                    raise _error("unconfirmed")
+                if key == "boost" and value is False and self._conflict is None:
+                    raise _error("boost_stop_aborted")
+                raise _error("aborted")
         finally:
+            self._take_lead()
             self._cancel_silence_timer()
             self._reserving = None
             writer = self._writer
@@ -600,20 +1160,16 @@ class BdeSession:
                     missing = None
                     if self.status == "unconfirmed":
                         missing = action.missing_confirmation or "unknown"
-                    await self.journal.finish(
-                        self.status, missing, conflict=self._conflict
-                    )
-                    if (
-                        self.status == "confirmed"
-                        and action.key == "boost"
-                        and self.runtime.writer is writer
-                    ):
-                        if action.confirmed_boost:
-                            self.runtime.confirm_boost_start(*action.confirmed_boost)
-                        if receipt := action.boost_receipt(self._dispatch):
-                            self.runtime.boost_response.bind(
-                                self.journal.record.operation_id, receipt
-                            )
+                    operation_id = self.journal.record.operation_id
+                    try:
+                        await self.journal.finish(
+                            self.status, missing, conflict=self._conflict
+                        )
+                    finally:
+                        # The journal drains pending I/O before propagating
+                        # cancellation. Use only a successfully saved receipt.
+                        if action.key == "boost" and self.status == "confirmed":
+                            self._bind_boost(action, writer, operation_id)
             except ValueError as exc:
                 raise _error("storage") from exc
             finally:
@@ -625,6 +1181,22 @@ class BdeSession:
                     self._notify()
                 finally:
                     self.command_context = None
+
+    def _bind_boost(self, action: BdeTransaction, writer, operation_id: str) -> None:
+        record = self.journal.record
+        if (
+            self.journal.error
+            or record is None
+            or record.status != "confirmed"
+            or record.operation_id != operation_id
+            or self.runtime.writer is not writer
+            or not self._allowed("boost")
+        ):
+            return
+        if action.confirmed_boost:
+            self.runtime.confirm_boost_start(*action.confirmed_boost)
+        if receipt := action.boost_receipt(self._dispatch):
+            self.runtime.boost_response.bind(operation_id, receipt)
 
     @property
     def _issue_id(self) -> str:
@@ -646,6 +1218,8 @@ class BdeSession:
         elif record.key == "eco_level":
             reason = "eco_level"
             placeholders["operation_id"] = record.operation_id
+        elif record.key == "boost" and record.requested is False:
+            reason = "boost_stop_waiting"
         else:
             reason = "waiting"
         ir.async_create_issue(
@@ -698,6 +1272,12 @@ class BdeSession:
             if self.runtime.eco_selection() != value:
                 return
             method = "panel"
+        # The recovery parser has seen this delivery. The telemetry decoder
+        # may still be completing a split frame. Check only the socket here,
+        # after _can_reconcile has checked the reader and before resolving.
+        if socket_input_pending(self.runtime.writer):
+            self._recovery.reset()
+            return
         # Reconciliation never changes the original outcome to success.
         self.runtime.hass.async_create_task(
             self._resolve(method, value), eager_start=True
@@ -719,6 +1299,9 @@ class BdeSession:
             or sample.level != level
             or self.runtime.fan_observation.conflicts(level, time.monotonic())
         ):
+            raise _error("mismatch")
+        if self._unprocessed_input():
+            self._recovery.reset()
             raise _error("mismatch")
         await self._resolve("manual", level)
         if self.journal.error:
@@ -744,18 +1327,31 @@ class BdeSession:
         self, data: bytes, received_at: float | None, *, batch: ReadBatch | None = None
     ) -> None:
         """Never await between receiving an isolated trigger and using its slot."""
+        empty_at = self._take_lead()
         previous_in_time = self._previous_read_in_time
         self._previous_read_in_time = False
         self._delivery = received_at
+        # Check an earlier result once, before this batch replaces any
+        # expired prerequisite (including 0196). The same batch may finish
+        # a transaction with new fan feedback that is not yet in the cache.
+        # observe_reservation still checks each frame for contradictions.
+        if self._result is not None:
+            previous = self._result.action
+            if not self._result_matches(previous.key, previous.requested):
+                self._result = None
         if self.pending is None:
             if self.reference and self.runtime._clock_pending is None:
                 if self._timer is None and self.entry is not None:
                     self._timer = asyncio.get_running_loop().call_later(
-                        0.1, self._timer_tick
+                        PASSIVE_TICK_SECONDS, self._timer_tick
                     )
-                self._timing.feed(
+                bundles = self._timing.bundles
+                candidates = self._timing.candidates
+                fast = self._timing.candidates_with_fast_processing
+                started = time.monotonic()
+                comparable = self._timing.feed(
                     data,
-                    time.monotonic(),
+                    started,
                     clock=time.monotonic,
                     timer_active=self._timer is not None,
                     wall_time=wall_time(),
@@ -763,6 +1359,17 @@ class BdeSession:
                     ambiguous=received_at is None,
                     batch=batch,
                 )
+                if self._probe is not None:
+                    self._record_probe(
+                        data,
+                        received_at,
+                        started,
+                        time.monotonic(),
+                        bundle=self._timing.bundles > bundles,
+                        ready=self._timing.candidates > candidates,
+                        fast=self._timing.candidates_with_fast_processing > fast,
+                        comparable=comparable,
+                    )
             if self.journal.blocked and not self.journal.error:
                 self._observe(data)
             return
@@ -786,35 +1393,86 @@ class BdeSession:
             if not bde_operating_conditions(self.runtime, action.key):
                 self.abort()
                 return
-            frame = action.feed(data, now, delivered_at=received_at)
+            # An isolated trigger arrived inside its slot but the short HA
+            # queue consumed the rest. Never extend the slot or reuse it.
+            queued_past_slot = (
+                empty_at is not None
+                and previous_in_time
+                and empty_at <= received_at < empty_at + SEND_BUDGET <= now
+                and now < received_at + SEND_BUDGET
+                and data.startswith(CYCLE_START)
+            )
+            frame = action.feed(
+                data, now, delivered_at=received_at, queued_past_slot=queued_past_slot
+            )
             if action.confirmed:
                 timely = now <= time.monotonic() < action.deadline
                 if timely:
-                    self._remember_result(action, self.command_context)
+                    # The caller can be cancelled after this delivery but
+                    # before its task resumes. Keep the verified outcome for
+                    # the journal even when execute() discards the receipt.
+                    self._remember_result(action, self.command_context, self._revision)
+                    self.confirmed += 1
+                    self.status = "confirmed"
                 self.pending.set_result(timely)
                 return
-            if frame is None:
+            if frame is None and not (queued_past_slot and action.waiting_for_baseline):
                 if self._silence_timer is None:
                     self._watch_silence(action)
+                if is_lead_request(data):
+                    self._lead = _TriggerLead(self, received_at)
                 return
             # A zero-time readiness check consumes no bytes. Refuse when
             # another frame is already queued or output could be deferred.
-            sock = writer.get_extra_info("socket")
-            if (
-                not previous_in_time
-                or sock is None
-                or select([sock], [sock], [sock], 0) != ([], [sock], [])
-                or writer.transport.get_write_buffer_size() != 0
-            ):
-                self.abort()
+            if not previous_in_time:
+                self._reject_handoff(action, "previous_processing")
                 return
-            dispatch = time.monotonic()
-            if (
-                self.pending.done()
-                or not received_at <= now <= dispatch < received_at + SEND_BUDGET
-                or not action.has_send_budget(dispatch)
+            if empty_at is None:
+                self._reject_handoff(action, "no_empty_sample")
+                return
+            if not empty_at <= received_at <= now:
+                self._reject_handoff(action, "timing_order")
+                return
+            if self.runtime.pending_input:
+                self._reject_handoff(action, "pending_input")
+                return
+            try:
+                sock = writer.get_extra_info("socket")
+                ready = (
+                    sock is not None
+                    and select([sock], [sock], [sock], 0) == ([], [sock], [])
+                    and writer.transport.get_write_buffer_size() == 0
+                )
+            except (
+                AttributeError,
+                OSError,
+                TypeError,
+                ValueError,
+                OverflowError,
+                RuntimeError,
             ):
-                self.abort()
+                ready = False
+            if not ready:
+                self._reject_handoff(action, "transport_not_ready")
+                return
+            if frame is None:
+                # The gate consumed the trigger, with no reply reservation.
+                # Keep the delay separate from any later handoff failure.
+                self._baseline_wait = (
+                    self.journal.record.operation_id,
+                    {
+                        "before_delivery": round((received_at - empty_at) * 1e6, 3),
+                        "queue": round((now - received_at) * 1e6, 3),
+                    },
+                )
+                return
+            dispatch = action.dispatch_time(
+                empty_at, now, time.monotonic, delivered_at=received_at
+            )
+            if self.pending.done():
+                return
+            if dispatch is None:
+                self._reject_handoff(action, "time_budget")
                 return
             if frame[0] == 0x31:
                 self._set_started = True
@@ -842,16 +1500,51 @@ class BdeSession:
         except ValueError, OSError, RuntimeError, AttributeError, TypeError:
             self.abort()
 
+    def _panel_options(self) -> dict | None:
+        """Describe only the reference BDE menu for a fresh regular mode."""
+        if self._panel_report is None or not self._bound():
+            return None
+        mode = self.runtime.control_input("operating_mode")
+        if mode is None or mode is not self._panel_report[0]:
+            return None
+        if "operating_mode" in self._panel_replies:
+            _, reply = self._panel_replies["operating_mode"]
+            if reply is None or reply.value != mode.value:
+                return None
+        panel = PanelSettings(mode.value)
+        return {"mode": panel.mode, "choices": panel.menu_choices()}
+
     def diagnostics(self) -> dict:
         record = self.journal.record if self.pending is None else None
+        # Never combine a failed reservation with a previous operation's ID.
+        # A failed final save, by contrast, leaves this reservation unresolved.
+        if self.journal.error and record and not record.unresolved:
+            record = None
+        status = record.status if record else self.status
+        extra = {}
+        if (
+            self._baseline_wait
+            and record
+            and not self.journal.error
+            and record.operation_id == self._baseline_wait[0]
+            and self.entry is not None
+            and record.matches(self.entry)
+        ):
+            extra["boost_baseline_wait_us"] = self._baseline_wait[1].copy()
         return {
+            **extra,
             "already_current": self.already_current,
+            "panel_options": self._panel_options(),
             "mode_refusal": self._refusal.mode_details if self._refusal else None,
             "panel_conflict": self._refusal.panel_conflict if self._refusal else None,
             "timing": self.receive_timing(),
             "blocked": self.blocked,
             "storage_error": self.journal.error,
             "operation_id": record.operation_id if record else None,
+            **self._handoff_details(record, diagnostics=True),
+            "handoff_rejections": {
+                step: counts.copy() for step, counts in self._handoff_counts.items()
+            },
             "missing_confirmation": record.missing_confirmation if record else None,
             "conflict": record.conflict if record else None,
             "resolution": record.resolution if record else None,
@@ -860,7 +1553,8 @@ class BdeSession:
             "previous": record.previous if record else None,
             "enabled": sorted(self.permissions),
             "last_setting": self.last_key,
-            "status": self.status,
+            "status": "pending" if self.pending is not None else status,
+            "reservations_started": self.reservations_started,
             "settings_attempted": self.attempted,
             "settings_confirmed": self.confirmed,
             "bytes_sent": self.sent_bytes,

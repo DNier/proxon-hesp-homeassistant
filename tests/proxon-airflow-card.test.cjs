@@ -668,6 +668,24 @@ test("disconnect, missing receipt, stale readings and missing entities are disti
   assert.equal(timers.size, 0);
 });
 
+test("a normalized invalid receipt cannot animate the P2 or raise a filter alert", () => {
+  const { card, setStates, timers, advance } = harness();
+  card.setConfig({ entities });
+  const instant = "2027-03-01T00:00:00Z";
+  advance(Date.parse(instant) - initialTime);
+  for (const last_update of ["2027-02-29T00:00:00Z", "2027-02-28T24:00:00Z"]) {
+    setStates({ last_update, filter_days: "0" });
+    assert.equal(card.receiver.textContent, "Empfangszeit fehlt");
+    assert.deepEqual(pathStates(card, "supply"), ["unknown", "unknown"]);
+    assert.equal(card.filterNotice.hidden, true);
+    assert.equal(timers.size, 0);
+  }
+  setStates({ last_update: "2027-02-28T23:00:00-01:00", filter_days: "0" });
+  assert.equal(card.receiver.textContent, "Empfang aktiv");
+  assert.equal(card.filterNotice.hidden, false);
+  assert.equal(timers.size, 1);
+});
+
 test("card opens the native entity dialog and removes the receipt timer on detach", () => {
   const { card, setStates, timers } = harness();
   card.setConfig({ entities, name: "<b>Literal</b>" });
@@ -1026,6 +1044,55 @@ test("cached state objects cannot restart airflow when the HA connection returns
   }
 });
 
+test("a detached card observes HA session boundaries without creating timers", () => {
+  for (const disconnect of ["offline", "missing", "transport"]) {
+    const { card, setStates, timers, advance } = harness();
+    const registry = {
+      [entities.outside_temperature]: registered(entities.outside_temperature, "temperature_fresh"),
+      [entities.supply_rpm]: registered(entities.supply_rpm, "fan_supply_rpm"),
+      [entities.filter_days]: registered(entities.filter_days, "filter_days"),
+    };
+    card.setConfig({});
+    setStates({ filter_days: "0" }, undefined, { entities: registry });
+    const snapshot = card.ha;
+    card.isConnected = false;
+    card.disconnectedCallback();
+    const offline = disconnect === "offline" ? { connected: false } : { connection: { connected: false } };
+    card.hass = disconnect === "missing" ? null : { ...snapshot, ...offline };
+    advance(3600000);
+    card.hass = { ...snapshot, connected: true };
+    assert.equal(timers.size, 0);
+    card.isConnected = true;
+    card.connectedCallback();
+    assert.equal(card.receiver.textContent, "Keine Daten");
+    assert.equal(value(card, "outside_temperature"), "–");
+    assert.deepEqual(pathStates(card, "supply"), ["unknown", "unknown"]);
+    assert.equal(card.filterNotice.hidden, true);
+    setStates({ filter_days: "0" }, undefined, { entities: registry });
+    assert.deepEqual(pathStates(card, "supply"), ["running", "running"]);
+    assert.equal(card.filterNotice.hidden, false);
+  }
+});
+
+test("a fan previously registered to another installation needs its own new report", () => {
+  const { card, setStates } = harness();
+  const fan = entities.supply_rpm;
+  const registry = {
+    [entities.outside_temperature]: registered(entities.outside_temperature, "temperature_fresh"),
+    [fan]: registered(fan, "fan_supply_rpm", "other"),
+  };
+  card.setConfig({ device_id: "central" });
+  setStates({}, undefined, { entities: registry });
+  card.hass = { ...card.ha, entities: { ...registry, [fan]: registered(fan, "fan_supply_rpm") } };
+  assert.equal(value(card, "outside_temperature"), "-1,5 °C");
+  assert.deepEqual(pathStates(card, "supply"), ["unknown", "unknown"]);
+  assert.equal(field(card, "supply_rpm").disabled, true);
+  card.hass = { ...card.ha, states: { ...card.ha.states, [fan]: { ...card.ha.states[fan] } } };
+  assert.deepEqual(pathStates(card, "supply"), ["running", "running"]);
+  field(card, "supply_rpm").click();
+  assert.equal(card.lastEvent.detail.entityId, fan);
+});
+
 test("a reused entity ID cannot transfer an existing measurement to another device or role", () => {
   const { card, setStates } = harness();
   const id = entities.outside_temperature;
@@ -1046,6 +1113,185 @@ test("a reused entity ID cannot transfer an existing measurement to another devi
     card.hass = snapshot;
     assert.equal(value(card, "outside_temperature"), "-1,5 °C");
   }
+});
+
+test("revoked and reassigned airflow sources require fresh individual reports, even with YAML overrides", () => {
+  for (const explicit of [true, false]) {
+    const { card, setStates } = harness();
+    const filter = entities.filter_days;
+    const registry = {
+      [entities.outside_temperature]: registered(entities.outside_temperature, "temperature_fresh"),
+      [filter]: { ...registered(filter, "filter_days"), config_entry_id: "one" },
+    };
+    card.setConfig(explicit ? { entities: { filter_days: filter } } : {});
+    setStates({ filter_days: "0" }, undefined, { entities: registry });
+    assert.equal(card.filterNotice.hidden, false);
+    for (const patch of [{ config_entry_id: "two" }, { disabled_by: "user" }]) {
+      const changed = { ...registry, [filter]: { ...registry[filter], ...patch } };
+      card.hass = { ...card.ha, entities: changed };
+      assert.equal(card.filterNotice.hidden, true);
+      assert.equal(value(card, "outside_temperature"), "-1,5 °C");
+      if (patch.disabled_by) {
+        card.hass = { ...card.ha, entities: registry };
+        assert.equal(card.filterNotice.hidden, true);
+      }
+      setStates({ filter_days: "0" }, undefined, { entities: registry });
+      assert.equal(card.filterNotice.hidden, false);
+    }
+  }
+});
+
+test("P2 disabled without a state cannot resume a previous fan measurement", () => {
+  for (const explicit of [true, false]) for (const absentFirst of [true, false]) {
+    const { card, setStates } = harness();
+    const fan = entities.supply_rpm;
+    const registry = {
+      [entities.outside_temperature]: registered(entities.outside_temperature, "temperature_fresh"),
+      [fan]: explicit ? registered(fan, "external", "other", "template") : registered(fan, "fan_supply_rpm"),
+    };
+    card.setConfig(explicit ? { entities: { supply_rpm: fan } } : {});
+    setStates({}, undefined, { entities: registry });
+    const ha = card.ha;
+    assert.deepEqual(pathStates(card, "supply"), ["running", "running"]);
+    const states = { ...ha.states };
+    delete states[fan];
+    if (absentFirst) card.hass = { ...ha, states };
+    card.hass = { ...ha, states, entities: { ...registry, [fan]: { ...registry[fan], disabled_by: "user" } } };
+    card.hass = ha;
+    assert.deepEqual(pathStates(card, "supply"), ["unknown", "unknown"]);
+    assert.equal(value(card, "outside_temperature"), "-1,5 °C");
+    card.hass = { ...ha, states: { ...states, [fan]: { ...ha.states[fan] } } };
+    assert.deepEqual(pathStates(card, "supply"), ["running", "running"]);
+  }
+});
+
+test("an explicit external filter binding respects registry disablement", () => {
+  const { card, setStates } = harness();
+  const filter = entities.filter_days;
+  const entry = registered(filter, "external", "other", "template");
+  card.setConfig({ entities });
+  setStates({ filter_days: "0" }, undefined, { entities: { [filter]: entry } });
+  assert.equal(card.filterNotice.hidden, false);
+  card.hass = { ...card.ha, entities: { [filter]: { ...entry, disabled_by: "user" } } };
+  assert.equal(card.filterNotice.hidden, true);
+  card.hass = { ...card.ha, entities: { [filter]: entry } };
+  assert.equal(card.filterNotice.hidden, true);
+  setStates({ filter_days: "0" }, undefined, { entities: { [filter]: entry } });
+  assert.equal(card.filterNotice.hidden, false);
+});
+
+test("gateway reconnect and updated receipt cannot revive cached fan or filter states", () => {
+  for (const timestamp of [true, false]) {
+    const { card, setStates, advance } = harness();
+    const registry = {
+      [entities.connection]: registered(entities.connection, "connection"),
+      [entities.supply_rpm]: registered(entities.supply_rpm, "fan_supply_rpm"),
+      [entities.filter_days]: registered(entities.filter_days, "filter_days"),
+      [entities.outside_temperature]: registered(entities.outside_temperature, "temperature_fresh"),
+    };
+    if (timestamp) registry[entities.last_update] = registered(entities.last_update, "last_valid_received");
+    card.setConfig({});
+    setStates({ filter_days: "0" }, undefined, { entities: registry });
+    const cached = card.ha.states;
+    assert.equal(card.filterNotice.hidden, false);
+    card.hass = { ...card.ha, states: { ...cached, [entities.connection]: { state: "off" } } };
+    advance(1000);
+    card.hass = { ...card.ha, states: {
+      ...cached, [entities.connection]: { state: "on" },
+      [entities.last_update]: { state: new Date(initialTime+1000).toISOString() },
+      [entities.outside_temperature]: { ...cached[entities.outside_temperature] },
+    } };
+    assert.equal(value(card, "outside_temperature"), "-1,5 °C");
+    assert.equal(card.filterNotice.hidden, true);
+    assert.deepEqual(pathStates(card, "supply"), ["unknown", "unknown"]);
+    card.hass = { ...card.ha, states: { ...card.ha.states, [entities.supply_rpm]: { ...cached[entities.supply_rpm] } } };
+    assert.deepEqual(pathStates(card, "supply"), ["running", "running"]);
+    assert.equal(card.filterNotice.hidden, true);
+  }
+});
+
+test("gateway loss retires even temporarily absent, replaced or ambiguous measurements", () => {
+  const fan = entities.supply_rpm, filter = entities.filter_days;
+  for (const gap of ["unavailable", "omitted", "duplicates", "unselected"]) {
+    const { card, setStates, advance } = harness();
+    const registry = {
+      [entities.connection]: registered(entities.connection, "connection"),
+      [entities.last_update]: registered(entities.last_update, "last_valid_received"),
+      [fan]: registered(fan, "fan_supply_rpm"),
+      [filter]: registered(filter, "filter_days"),
+      "sensor.garage": registered("sensor.garage", "fan_supply_rpm", "garage"),
+      "sensor.garage_air": registered("sensor.garage_air", "temperature_fresh", "garage"),
+    };
+    card.setConfig({ device_id: "central" });
+    setStates({ filter_days: "0" }, undefined, { entities: registry });
+    const cached = { ...card.ha.states, "sensor.garage": { state: "980" } };
+    card.hass = { ...card.ha, states: cached };
+    assert.equal(card.filterNotice.hidden, false);
+    if (gap === "unselected") card.setConfig({ device_id: "garage" });
+    const during = { ...registry };
+    const states = { ...cached, [entities.connection]: { state: "off" } };
+    for (const id of [fan, filter]) {
+      if (gap === "unavailable") states[id] = { state: "unavailable" };
+      if (gap === "omitted") delete states[id];
+      if (gap === "duplicates") during[id + "_2"] = { ...registry[id], entity_id: id + "_2" };
+    }
+    card.hass = { ...card.ha, entities: during, states };
+    advance(1000);
+    card.hass = { ...card.ha, entities: registry, states: {
+      ...cached, [entities.connection]: { state: "on" },
+      [entities.last_update]: { state: new Date(initialTime+1000).toISOString() },
+    } };
+    card.setConfig({ device_id: "garage" });
+    assert.deepEqual(pathStates(card, "supply"), ["running", "running"], gap);
+    card.setConfig({ device_id: "central" });
+    assert.equal(card.receiver.textContent, "Empfang aktiv");
+    assert.deepEqual(pathStates(card, "supply"), ["unknown", "unknown"], gap);
+    assert.equal(card.filterNotice.hidden, true, gap);
+    card.hass = { ...card.ha, states: { ...card.ha.states, [fan]: { ...cached[fan] } } };
+    assert.deepEqual(pathStates(card, "supply"), ["running", "running"]);
+    assert.equal(card.filterNotice.hidden, true);
+    card.hass = { ...card.ha, states: { ...card.ha.states, [filter]: { ...cached[filter] } } };
+    assert.equal(card.filterNotice.hidden, false);
+  }
+});
+
+test("a second installation cannot reset a configured gateway's measurement period", () => {
+  const { card, setStates, advance } = harness();
+  const fan = entities.supply_rpm, filter = entities.filter_days;
+  const registry = {
+    [entities.connection]: registered(entities.connection, "connection"),
+    [entities.last_update]: registered(entities.last_update, "last_valid_received"),
+    [fan]: registered(fan, "fan_supply_rpm"),
+    [filter]: registered(filter, "filter_days"),
+  };
+  card.setConfig({ entities });
+  setStates({ filter_days: "0" }, undefined, { entities: registry });
+  const cached = card.ha.states;
+  card.hass = { ...card.ha, states: { [entities.connection]: { state: "off" } } };
+  advance(1000);
+  const states = {
+    ...cached, [fan]: { state: "1200" }, [entities.connection]: { state: "on" },
+    [entities.last_update]: { state: new Date(initialTime+1000).toISOString() },
+  };
+  const two = { ...registry, "sensor.other": registered("sensor.other", "temperature_fresh", "garage") };
+  for (const entities of [registry, two, registry]) {
+    card.hass = { ...card.ha, entities, states };
+    assert.deepEqual(pathStates(card, "supply"), ["running", "running"]);
+    assert.equal(card.filterNotice.hidden, true);
+  }
+});
+
+test("a previous third-party reading cannot animate a newly assigned P2 fan", () => {
+  const { card, setStates } = harness();
+  const fan = entities.supply_rpm;
+  card.setConfig({});
+  const registry = { [entities.outside_temperature]: registered(entities.outside_temperature, "temperature_fresh") };
+  setStates({}, undefined, { entities: { ...registry, [fan]: registered(fan, "probe", "old", "mqtt") } });
+  const cached = card.ha.states[fan];
+  card.hass = { ...card.ha, entities: { ...registry, [fan]: registered(fan, "fan_supply_rpm") } };
+  assert.deepEqual(pathStates(card, "supply"), ["unknown", "unknown"]);
+  card.hass = { ...card.ha, states: { [fan]: { ...cached } } };
+  assert.deepEqual(pathStates(card, "supply"), ["running", "running"]);
 });
 
 test("TCP reconnect alone cannot reuse a recent receipt from the preceding session", () => {
@@ -1147,6 +1393,48 @@ test("switching diagnostics or devices cannot clear another gateway's pending re
   card.setConfig({ device_id: "central" });
   assert.equal(card.receiver.textContent, "Daten veraltet");
   assert.equal(timers.size, 0);
+});
+
+test("a delayed receipt cannot lower the threshold for a visible or hidden gateway disconnect", () => {
+  for (const detached of [false, true]) {
+    const { card, setStates, advance, timers } = harness();
+    card.setConfig({ entities });
+    setStates();
+    const earlier = new Date(initialTime - 1000).toISOString();
+    setStates({ last_update: earlier });
+    if (detached) {
+      card.isConnected = false;
+      card.disconnectedCallback();
+    }
+    setStates({ connection: "off", last_update: earlier });
+    setStates();
+    assert.equal(timers.size, 0);
+    if (detached) {
+      card.isConnected = true;
+      card.connectedCallback();
+    }
+    assert.equal(card.receiver.textContent, "Daten veraltet");
+    advance(1000);
+    setStates({ last_update: new Date(initialTime + 1000).toISOString() });
+    assert.equal(card.receiver.textContent, "Empfang aktiv");
+    assert.equal(timers.size, 1);
+  }
+});
+
+test("temporarily hiding a connected card preserves a valid receipt and its deadline", () => {
+  const { card, setStates, advance, timers } = harness();
+  card.setConfig({ entities });
+  setStates();
+  card.isConnected = false;
+  card.disconnectedCallback();
+  advance(10000);
+  card.hass = card.ha;
+  assert.equal(timers.size, 0);
+  card.isConnected = true;
+  card.connectedCallback();
+  assert.equal(card.receiver.textContent, "Empfang aktiv");
+  assert.equal(timers.size, 1);
+  assert.equal([...timers.values()][0].delay, 20000);
 });
 
 test("an older timestamp during a disconnect cannot rewind the last good receipt", () => {

@@ -940,13 +940,17 @@
 
   function resolveBindings(registry, { deviceId, overrides }) {
     const devices = new Map();
+    const sources = new Map();
     for (const entity of Object.values(registry ?? {})) {
       if (entity?.platform !== DOMAIN || !entity.device_id || typeof entity.entity_id !== "string") continue;
       const role = ROLES.get(entity.translation_key);
       if (!role) continue;
       const domain = BINARY_KEYS.has(role) ? "binary_sensor" : "sensor";
-      if (entity.disabled_by) continue;
       if (!entity.entity_id.startsWith(`${domain}.`)) continue;
+      // The registry can move an ID to the selected unit before the new
+      // state arrives. Track its source even while another unit is selected.
+      sources.set(entity.entity_id, [entity.device_id, role, entity.config_entry_id, entity.disabled_by]);
+      if (entity.disabled_by) continue;
       if (!devices.has(entity.device_id)) devices.set(entity.device_id, {});
       const fields = devices.get(entity.device_id);
       // During a registry transition the old and new entity may coexist.
@@ -958,26 +962,51 @@
     }
     const selected = deviceId ?? (devices.size === 1 ? devices.keys().next().value : undefined);
     const detected = devices.get(selected);
+    const entities = { ...detected, ...overrides };
+    // Explicit bindings still identify their gateway if auto-selection
+    // becomes ambiguous when a second installation appears.
+    const gatewayUnit = sources.get(entities.connection)?.[0] ?? deviceId ?? overrides.connection ?? selected;
+    const connections = new Map();
+    for (const [device, fields] of devices) {
+      if (device !== gatewayUnit && fields.connection) connections.set(fields.connection, device);
+    }
+    if (entities.connection) connections.set(entities.connection, gatewayUnit);
+    for (const [key, id] of Object.entries(overrides)) {
+      if (!id || sources.has(id)) continue;
+      // An explicit external entity still belongs to its own registry entry.
+      const external = registry?.[id];
+      sources.set(id, [external?.device_id ?? gatewayUnit, key, external?.config_entry_id, external?.disabled_by]);
+    }
     return {
       selected,
       detected,
+      gatewayUnit,
+      connections,
+      sources,
+      displayed: new Set(Object.values(entities)),
       // Duplicate diagnostics are not equivalent to disabled diagnostics.
       ambiguousGateway: ["connection", "last_update"].some(key =>
         detected?.[key] === null && !Object.hasOwn(overrides, key)),
-      entities: { ...detected, ...overrides },
+      entities,
       missingDevice: !detected && !Object.keys(overrides).length
         ? !deviceId && devices.size > 1 ? "Bitte PROXON-Zentralgerät auswählen" : "Kein PROXON-Zentralgerät gefunden"
         : undefined,
     };
   }
 
+  function receiptTime(value) {
+    if (typeof value !== "string" || !/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)$/.test(value)) return NaN;
+    // Validate the calendar day before adjusting for the supplied offset.
+    // Date.parse alone silently rolls a nonexistent day into the next month.
+    const time = Date.parse(value);
+    const day = value.slice(0, 10);
+    return Number.isFinite(time) && new Date(day).toISOString().startsWith(day) ? time : NaN;
+  }
+
   function receiverState(states, bindings, now, { maximumAge, showSwitchStates }, gateway) {
     const { entities, detected, missingDevice } = bindings;
     if (missingDevice) return { status: missingDevice };
-    const receipt = stateOf(states[entities.last_update]);
-    const received = /^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)$/.test(receipt ?? "")
-      ? Date.parse(receipt)
-      : NaN;
+    const received = receiptTime(stateOf(states[entities.last_update]));
     const valid = Number.isFinite(received) && received <= now;
     if (entities.connection) {
       const connection = stateOf(states[entities.connection]);
@@ -1008,7 +1037,8 @@
     if (gateway.disconnected && gateway.lastSeen !== undefined && received <= gateway.lastSeen) {
       return { status: "Daten veraltet" };
     }
-    gateway.lastSeen = received;
+    // A delayed HA update must not lower the threshold for the next reconnect.
+    if (gateway.lastSeen === undefined || received > gateway.lastSeen) gateway.lastSeen = received;
     gateway.disconnected = false;
     const expires = received + maximumAge;
     if (expires <= now) return { status: "Daten veraltet" };
@@ -1100,8 +1130,10 @@
     constructor() {
       super();
       this.origins = new WeakMap();
+      this.revocations = new Map();
       this.session = 0;
       this.gateways = new Map();
+      this.measurementPeriods = new Map();
       this.attachShadow({ mode: "open" }).innerHTML = TEMPLATE;
       this.heading = this.shadowRoot.querySelector("h2");
       this.receiver = this.shadowRoot.querySelector(".receiver");
@@ -1225,6 +1257,7 @@
 
     set hass(hass) {
       hass ??= { connected: false, language: this.ha?.language, themes: this.ha?.themes };
+      const previous = this.ha;
       this.ha = hass;
       setIfChanged(this.diagram.dataset, "theme", hass.themes?.darkMode === true ? "dark" : "light");
       if (this.language !== hass.language) {
@@ -1238,7 +1271,7 @@
         }
         setIfChanged(this.receiver, "title", this.text("Gateway-Details öffnen"));
       }
-      this.render();
+      this.render(previous);
     }
 
     connectedCallback() {
@@ -1278,22 +1311,42 @@
 
     // HA can reuse the previous state objects when reconnecting or replacing
     // registry entries. New reports may legitimately have unchanged timestamps.
-    currentReports(online) {
+    currentReports(online, previous) {
       const reports = Object.create(null);
       if (!online) this.session++;
-      for (const [key, id] of Object.entries(this.bindings.entities)) {
-        const obj = id && this.ha.states?.[id];
+      const { connections, displayed, gatewayUnit, sources } = this.bindings;
+      const lost = new Set();
+      for (const [id, [device, key, entry, disabled]] of sources) {
+        // HA may drop the state before publishing the disabled registry row.
+        // Retire that ID's previous reports even when no object is present.
+        if (disabled && previous?.entities !== this.ha.entities) {
+          this.revocations.set(id, (this.revocations.get(id) ?? 0) + 1);
+        }
+        // A newly assigned ID may still carry an unrelated integration's state.
+        const old = previous?.entities !== this.ha.entities && previous?.entities?.[id] && previous.states?.[id];
+        if (old && typeof old === "object" && !this.origins.has(old)) this.origins.set(old, null);
+        const obj = this.ha.states?.[id];
         if (!obj || typeof obj !== "object") continue;
-        const origin = [this.session, this.bindings.selected, key, id].join("/");
-        if (!online) this.origins.set(obj, null);
+        const unit = displayed.has(id) ? gatewayUnit : device;
+        const diagnostic = key === "connection" || key === "last_update";
+        const period = diagnostic ? 0 : this.measurementPeriods.get(unit) ?? 0;
+        const origin = [this.session, device, entry, key, id, period, this.revocations.get(id)].join("/");
+        if (!online || disabled) this.origins.set(obj, null);
         else if (!this.origins.has(obj)) this.origins.set(obj, origin);
-        if (this.origins.get(obj) === origin) reports[id] = obj;
+        if (this.origins.get(obj) !== origin) continue;
+        if (displayed.has(id)) reports[id] = obj;
+        if (connections.has(id) && stateOf(obj) === "off") lost.add(connections.get(id));
+      }
+      // Retire the entire period, including measurements absent from this
+      // snapshot. An off snapshot itself still belongs to the old period.
+      for (const unit of lost) {
+        this.measurementPeriods.set(unit, (this.measurementPeriods.get(unit) ?? 0) + 1);
       }
       return reports;
     }
 
-    render() {
-      if (!this.config || !this.ha || !this.isConnected) return;
+    render(previous) {
+      if (!this.config || !this.ha) return;
       const registry = this.ha.entities;
       const now = Date.now();
       if (!this.bindings || this.registry !== registry) {
@@ -1315,9 +1368,12 @@
       }
       // The companion app can retain the last HA snapshot while disconnected.
       const offline = this.ha.connected === false || this.ha.connection?.connected === false;
-      this.reports = this.currentReports(!offline);
+      this.reports = this.currentReports(!offline, previous);
       const receiver = offline ? { status: "HA getrennt" }
         : receiverState(this.reports, this.bindings, now, this.config, this.gateway);
+      // HA can still supply connection and registry changes on a hidden tab.
+      // Retain those boundaries, but only paint and schedule expiry when mounted.
+      if (!this.isConnected) return;
       this.renderReadings(this.reports, this.bindings.entities, receiver, receiver.fresh === true);
       clearTimeout(this.timer);
       this.timer = receiver.expires === undefined ? undefined : setTimeout(() => this.render(), receiver.expires - now);

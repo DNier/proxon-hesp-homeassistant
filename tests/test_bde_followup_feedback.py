@@ -78,6 +78,7 @@ async def test_fragmented_reply_only_cancels_dependent_continuation(
         expected = "eco_winter"
     else:
         await panel.receive(101, b"".join(cycle(COMFORT)))
+        await panel.receive(101.5, cycle(COMFORT)[53])
         await hass.services.async_call(
             "switch",
             "turn_off",
@@ -305,6 +306,8 @@ async def test_restored_comfort_readback_stops_script(
     ctx = Context()
     room = frame("118000", 0x226, struct.pack("<f", 21.25))
     await panel.receive(101, b"".join(cycle(COMFORT)) + room)
+    # Both operations require 0227 after the change from Eco to Comfort.
+    await panel.receive(101.5, cycle(COMFORT)[53])
     await hass.services.async_call(
         domain,
         action,

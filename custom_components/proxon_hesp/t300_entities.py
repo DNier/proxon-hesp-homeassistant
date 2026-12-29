@@ -153,6 +153,38 @@ REFERENCE_BINARY_SENSOR_DESCRIPTIONS = (
 )
 
 
+CLOCK_CHECK = SensorEntityDescription(
+    key="clock_check_status",
+    translation_key="t300_clock_check_status",
+    device_class=SensorDeviceClass.ENUM,
+    options=[
+        "not_checked",
+        "same_minute",
+        "stalled_calendar",
+        "inconsistent_samples",
+        "device_behind",
+        "device_ahead",
+        "offset_transition",
+        "ha_minute_changed",
+        "ambiguous_host_minute",
+        "ambiguous_local_minute",
+        "nonexistent_local_minute",
+        "invalid_clock_format",
+        "ambiguous_12h_clock",
+        "invalid_clock_calendar",
+        "invalid_clock_weekday",
+        "ha_timezone_changed",
+        "ha_time_discontinuity",
+        "slow_clock_read",
+        "read_failed",
+        "cancelled",
+    ],
+    icon="mdi:clock-alert-outline",
+    entity_category=EntityCategory.DIAGNOSTIC,
+    entity_registry_enabled_default=False,
+)
+
+
 async def async_setup_t300_sensors(
     hass: HomeAssistant,
     entry: T300ConfigEntry,
@@ -163,6 +195,7 @@ async def async_setup_t300_sensors(
     snapshots = []
     if read_strategy(entry.options) in T300_BLOCK_STRATEGIES:
         descriptions = (*descriptions, *REFERENCE_SENSOR_DESCRIPTIONS)
+        snapshots.append(T300ClockCheck(entry, CLOCK_CHECK))
         for key, unit in (
             ("clock_observed_local", None),
             ("clock_difference_at_check", UnitOfTime.MINUTES),
@@ -253,6 +286,9 @@ class T300Sensor(T300Entity, SensorEntity):
 class T300ClockSnapshot(T300Sensor):
     """Historical result of an explicit D06 comparison, never a polling clock."""
 
+    async def async_update(self) -> None:
+        """Entity refreshes must not trigger a device poll or a clock check."""
+
     @property
     def _value(self):
         sample = self.coordinator.last_clock_comparison
@@ -265,6 +301,32 @@ class T300ClockSnapshot(T300Sensor):
             "checked_at_utc": sample.get("checked_at_utc"),
             "assumed_timezone": sample.get("assumed_timezone"),
             "last_check_status": self.coordinator.last_clock_status,
+        }
+
+
+class T300ClockCheck(T300ClockSnapshot):
+    """Local outcome of the last attempt, even before a valid comparison."""
+
+    @property
+    def available(self) -> bool:
+        # A failed poll must not hide the reason for an unsuccessful check.
+        return True
+
+    @property
+    def _value(self) -> str:
+        return self.coordinator.last_clock_status or "not_checked"
+
+    @property
+    def extra_state_attributes(self):
+        sample = self.coordinator.last_clock_comparison or {}
+        return {
+            "last_attempt_utc": self.coordinator.last_clock_attempt_utc,
+            "last_comparison_utc": sample.get("checked_at_utc"),
+            # Keep the historical values with their own time and zone even
+            # when a later poll makes the two snapshot sensors unavailable.
+            "last_device_local": sample.get("clock_observed_local"),
+            "last_device_minus_ha_minutes": sample.get("clock_difference_at_check"),
+            "assumed_timezone": sample.get("assumed_timezone"),
         }
 
 

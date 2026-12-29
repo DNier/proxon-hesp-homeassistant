@@ -2,6 +2,10 @@ name: Publish release
 on:
   workflow_dispatch:
     inputs:
+      reviewed_commit:
+        description: Full SHA of the signed commit reviewed for this release
+        type: string
+        required: true
       experimental:
         description: Publish as an experimental pre-release and keep the latest stable version
         type: boolean
@@ -12,54 +16,78 @@ concurrency:
   group: publish-release
   cancel-in-progress: false
 jobs:
+  checks:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/tests.yml
+  validation:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/validate.yml
   release:
+    needs: [checks, validation]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
         with:
-          python-version: '3.14'
-      - run: uv sync --locked --group dev
-      - run: uv run ruff check custom_components tests tools
-      - run: uv run ruff format --check custom_components tests tools
-      - run: uv run pytest -q
-      - uses: actions/setup-node@v4
+          persist-credentials: false
+      - uses: actions/setup-python@v5
         with:
-          node-version: "22"
-      - run: node --test tests/proxon-*.test.cjs
-      - name: Check P2 on native HA 2026.12
-        run: >-
-          uv run --isolated --no-project --python 3.14
-          --with 'homeassistant==2026.12.0'
-          --with 'modbus-connection[tmodbus]==4.12.8'
-          --with 'tmodbus==1.1.0' --with 'pymodbus==3.13.1'
-          python tools/check_p2_native.py
-      - name: Smoke-test native HA 2026.12 Modbus
-        run: >-
-          uv run --isolated --no-project --python 3.14
-          --with 'homeassistant==2026.12.0'
-          --with 'modbus-connection[tmodbus]==4.12.8'
-          --with 'tmodbus==1.1.0' --with 'pymodbus==3.13.1'
-          python tools/check_t300_native.py
+          python-version: "3.14"
+      - name: Check all tracked files before tagging
+        run: python tools/public_content_check.py --tree "$GITHUB_SHA"
       - name: Publish matching version
+        shell: bash
         env:
+          REVIEWED_COMMIT: ${{ inputs.reviewed_commit }}
           EXPERIMENTAL: ${{ inputs.experimental }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          VERSION=$(python -c 'import json; print(json.load(open("custom_components/proxon_hesp/manifest.json"))["version"])')
-          python -m tools.release_notes --version "$VERSION" --output "$RUNNER_TEMP/release-notes.md"
+          set -euo pipefail
+          stop_release() {
+            echo "::error::$1" >&2
+            exit 1
+          }
+          [[ "$REVIEWED_COMMIT" =~ ^[0-9a-f]{40}$ ]] || stop_release "Expected full reviewed commit ID"
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]] || stop_release "Unexpected checkout"
+          REPO="repos/$GITHUB_REPOSITORY"
+          TREE=$(git rev-parse 'HEAD^{tree}')
+          REVIEWED_TREE=$(gh api "$REPO/commits/$REVIEWED_COMMIT" --jq 'select(.commit.verification.verified == true) | .commit.tree.sha')
+          [[ "$TREE" == "$REVIEWED_TREE" ]] || stop_release "Missing signature or different reviewed content"
+
+          NOTES="$RUNNER_TEMP/release-notes.md"
+          ZIP="$RUNNER_TEMP/source.zip"
+          gh api "$REPO/zipball/$GITHUB_SHA" > "$ZIP"
+          VERSION=$(python -m tools.check_release_archive --tree "$TREE" --archive "$ZIP" --notes "$NOTES")
+          TAG="v$VERSION"
           TITLE="PROXON HESP $VERSION"
-          # Keep the unqualified P2 control build off the stable channel,
-          # even if the optional workflow input was left unchecked.
-          if [[ "$EXPERIMENTAL" == "true" || "$VERSION" == "0.19.0" ]]; then
+          PRERELEASE=true
+          if [[ "$EXPERIMENTAL" == "true" || "$VERSION" =~ ^0\.(19|2[0-4])\. ]]; then
             TITLE+=" (experimentell)"
             RELEASE_FLAGS=(--prerelease --latest=false)
-          elif [[ "$VERSION" =~ (a|b|rc|dev)[0-9]+ ]]; then
+          elif [[ "$VERSION" =~ (a|b|rc|dev)[0-9]+$ ]]; then
             RELEASE_FLAGS=(--prerelease --latest=false)
           else
+            PRERELEASE=false
             RELEASE_FLAGS=(--latest)
           fi
-          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "$TITLE" --notes-file "$RUNNER_TEMP/release-notes.md" "${RELEASE_FLAGS[@]}"
+
+          # Creating a ref fails atomically on collision. Never move an old tag.
+          MAIN=$(gh api "$REPO/commits/main" --jq '.sha')
+          [[ "$MAIN" == "$GITHUB_SHA" ]] || stop_release "The main branch has changed"
+          gh api "$REPO/git/refs" --method POST -f "ref=refs/tags/$TAG" -f "sha=$GITHUB_SHA" --silent
+          check_tag() {
+            local target
+            target=$(gh api "$REPO/git/ref/tags/$TAG" --jq '.object.sha')
+            [[ "$target" == "$GITHUB_SHA" ]] || stop_release "Unexpected release tag target"
+          }
+          check_tag
+          gh release create "$TAG" --verify-tag --title "$TITLE" --notes-file "$NOTES" "${RELEASE_FLAGS[@]}"
+          gh api "$REPO/releases/tags/$TAG" | jq -e --arg tag "$TAG" --arg title "$TITLE" \
+            --argjson pre "$PRERELEASE" --rawfile notes "$NOTES" '
+            .tag_name == $tag and .name == $title and .draft == false and .prerelease == $pre
+            and ((.body | gsub("\r\n"; "\n") | rtrimstr("\n")) == ($notes | rtrimstr("\n")))'
+          gh api "$REPO/zipball/refs/tags/$TAG" > "$ZIP"
+          python -m tools.check_release_archive --tree "$TREE" --archive "$ZIP"
+          check_tag

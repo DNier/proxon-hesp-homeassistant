@@ -8,6 +8,22 @@ from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.proxon_hesp import const as c
 from custom_components.proxon_hesp.t300_control_setup import async_load_control_guard
+from custom_components.proxon_hesp.t300_permissions import (
+    configured_permissions,
+    reference_recovery_enabled,
+    runtime_strategy,
+)
+from tests.test_diagnostic_options import (
+    BASIC,
+    CONTROL,
+    D04,
+    D06,
+    MODE,
+    READ,
+    RECOVERY,
+    REMOVE_CLOCK,
+    REMOVE_INACTIVE_D04,
+)
 from tests.test_endpoint_ownership import configure
 from tests.test_t300_control_setup import INTENT, prepare
 from tests.test_t300_control_setup import context as context
@@ -151,6 +167,94 @@ async def test_uninitialized_grants_do_not_move_with_a_connection(context, grant
         probe.assert_not_called()
     assert item.data == before and item.options == grant
     assert not ledger.exists() and not marker.exists()
+
+
+@pytest.mark.parametrize(
+    ("legacy", "removals"),
+    [
+        ({D06: True}, {REMOVE_CLOCK}),
+        ({MODE: READ, D04: True}, {REMOVE_INACTIVE_D04}),
+        ({MODE: READ, D06: True}, {REMOVE_CLOCK}),
+        (
+            {MODE: c.T300_READ_ESPHOME_CLOCK, D04: True, D06: True},
+            {REMOVE_CLOCK, REMOVE_INACTIVE_D04},
+        ),
+    ],
+)
+async def test_remove_inactive_flags_before_move_without_switching_profile(
+    context, legacy, removals
+):
+    hass, item, ledger, marker = context
+    before = {**legacy, RECOVERY: True, "other": 42}
+    hass.config_entries.async_update_entry(item, options=before)
+    new = {**item.data, "port": 4197, "name": "New"}
+    flow = hass.config_entries.options
+    with (
+        patch(T300_PROBE) as probe,
+        patch.object(hass.config_entries, "async_schedule_reload"),
+    ):
+        blocked = await configure(hass, new, item)
+        assert blocked["errors"] == {"base": "t300_revoke_before_move"}
+        form = await flow.async_init(item.entry_id)
+        assert set(form["data_schema"].schema) == {MODE, *removals}
+        result = await flow.async_configure(
+            form["flow_id"], dict.fromkeys(removals, True)
+        )
+        assert result["type"] == "create_entry"
+        assert not item.options.get(D04) and not item.options.get(D06)
+        assert item.options["other"] == 42
+        assert not configured_permissions(item.options).settings
+        assert runtime_strategy(item.options) == runtime_strategy(before)
+        assert reference_recovery_enabled(item.options) == reference_recovery_enabled(
+            before
+        )
+        probe.assert_not_called()
+        moved = await configure(hass, new, item)
+        assert moved["reason"] == "reconfigure_successful"
+        probe.assert_awaited_once()
+    assert item.data["port"] == 4197
+    assert not ledger.exists() and not marker.exists()
+
+
+@pytest.mark.parametrize(
+    "profile",
+    [BASIC, READ, CONTROL, c.T300_READ_ESPHOME_D04, c.T300_READ_ESPHOME_TARGET],
+)
+async def test_remove_only_clock_flag_preserves_existing_grants(context, profile):
+    hass, item, _, _ = context
+    before = {
+        MODE: profile,
+        D04: True,
+        D06: True,
+        RECOVERY: True,
+        c.CONF_T300_CONTROL_GUARD_CREATED: True,
+    }
+    hass.config_entries.async_update_entry(item, options=before)
+    flow = hass.config_entries.options
+    form = await flow.async_init(item.entry_id)
+    fid = form["flow_id"]
+    other = READ if profile == BASIC else BASIC
+    wrong = await flow.async_configure(fid, {MODE: other, REMOVE_CLOCK: True})
+    assert wrong["errors"] == {"base": "t300_keep_profile"}
+    assert item.options == before
+    result = await flow.async_configure(fid, {REMOVE_CLOCK: True})
+    assert result["type"] == "create_entry"
+    assert item.options == {**before, D06: False}
+    assert configured_permissions(item.options) == configured_permissions(before)
+    form = await flow.async_init(item.entry_id)
+    assert REMOVE_CLOCK not in form["data_schema"].schema
+
+
+async def test_retire_dormant_d04_without_revoking_the_target(context):
+    hass, item, _, _ = context
+    before = {MODE: c.T300_READ_ESPHOME_TARGET, D04: True, D06: True}
+    hass.config_entries.async_update_entry(item, options=before)
+    flow = hass.config_entries.options
+    form = await flow.async_init(item.entry_id)
+    result = await flow.async_configure(form["flow_id"], {REMOVE_INACTIVE_D04: True})
+    assert result["type"] == "create_entry"
+    assert item.options == {**before, D04: False}
+    assert configured_permissions(item.options).settings == {"target_temperature"}
 
 
 @pytest.mark.parametrize("with_grant", [False, True])

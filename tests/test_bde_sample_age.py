@@ -8,10 +8,12 @@ from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.proxon_hesp.const import STALE_SECONDS
 from custom_components.proxon_hesp.hesp import transport
+from tests.test_bde_display import COMFORT_BLANK_SOURCES
 from tests.test_bde_ha_replay import cycle
 from tests.test_bde_result import _check, _select_mode
 from tests.test_bde_result import panel as panel
 from tests.test_bde_transaction import ECO3, frame, reply
+from tests.test_heat_recovery import CYCLE, ESTIMATE
 
 START = 101.0
 LIMIT = START + STALE_SECONDS
@@ -140,3 +142,81 @@ async def test_merged_direct_response_cannot_release_an_earlier_result(hass, pan
     assert error.value.translation_key == "bde_control_panel_conflict"
     await panel.receive(START, MODE)
     await verify_fresh(hass, panel)
+
+
+@pytest.mark.parametrize("cut", [1, 8, -1])
+async def test_display_led_and_stage_keep_their_own_receipt_deadlines(panel, cut):
+    rt = panel.session.runtime
+    mode, status, valve, rpm = COMFORT_BLANK_SOURCES
+    for at in (101, 106, 111, 116):
+        await panel.receive(at, mode + status + valve + rpm)
+    assert rt.get_bde_operating_display() == "blank"
+    await panel.receive(117, mode[:cut])
+    await panel.receive(120, mode[cut:] + status + valve + rpm)
+    assert rt.values["operating_mode"][1] == 117
+    assert rt.values["raw_0208"][1] == 120
+    await panel.receive(123, TARGET)
+    assert rt.get_bde_operating_display() == "blank"
+    await panel.receive(123.001, TARGET)
+    assert rt.get_bde_operating_display_state() == "stale_sources"
+    assert rt.get("controller_fan_level").value == 3
+    await panel.receive(125, TARGET)
+    assert rt.bde_display.green_led_basis(125) == "display_reference"
+    await panel.receive(125.001, TARGET)
+    assert rt.get("controller_fan_level") is None
+    assert rt.bde_display.green_led_basis(125.001) == "inferred_continuity"
+    await panel.receive(129.001, TARGET)
+    assert rt.get_bde_green_led() is None
+    assert rt.get("operating_mode").value == "comfort"
+    panel.writer.write.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("index", "limit"), [(0, 30), (1, 30), (2, 15), (3, 15), (4, 30)]
+)
+@pytest.mark.parametrize("delay", ["fragment", "queued", "merged"])
+async def test_heat_recovery_ages_each_input_from_its_first_byte(
+    panel, monkeypatch, index, limit, delay
+):
+    rt = panel.session.runtime
+    all_frames = b"".join(CYCLE)
+    other = b"".join(CYCLE[:index] + CYCLE[index + 1 :])
+    for at in range(101, 162, 5):
+        await panel.receive(at, all_frames)
+    assert rt.get_heat_recovery_estimate() == ESTIMATE
+
+    sample = CYCLE[index]
+    if delay == "fragment":
+        await panel.receive(162, sample[:3])
+        await panel.receive(163, sample[3:-1])
+        await panel.receive(165, sample[-1:] + other)
+    else:
+        # Defer the real reader task and optionally combine two callbacks.
+        with monkeypatch.context() as clock:
+            clock.setattr(transport.time, "monotonic", lambda: 162)
+            rt._reader.feed_data(sample)
+            clock.setattr(transport.time, "monotonic", lambda: 165)
+            if delay == "merged":
+                rt._reader.feed_data(other)
+            await asyncio.sleep(0)
+            assert not rt._reader.has_pending_data
+    deadline = 162 + limit
+    for at in range(166, deadline, 5):
+        await panel.receive(at, other)
+    await panel.receive(deadline, other)
+    assert rt.get_heat_recovery_estimate() == ESTIMATE
+    await panel.receive(deadline + 0.001, other)
+    assert rt.get_heat_recovery_estimate() is None
+    await panel.receive(deadline + 1, all_frames)
+    if index == 4:
+        # Temperatures alone do not interrupt a continuous guard interval.
+        assert rt.get_heat_recovery_estimate() == ESTIMATE
+    else:
+        assert rt.get_heat_recovery_estimate() is None
+        for at in range(deadline + 6, deadline + 61, 5):
+            await panel.receive(at, all_frames)
+            assert rt.get_heat_recovery_estimate() is None
+        await panel.receive(deadline + 61, all_frames)
+        assert rt.get_heat_recovery_estimate() == ESTIMATE
+    assert rt.application_bytes_sent == 0
+    panel.writer.write.assert_not_called()

@@ -10,8 +10,10 @@ import argparse
 import json
 import math
 import re
+from bisect import bisect_right
 from collections import Counter
 from datetime import datetime, timedelta
+from itertools import pairwise
 from pathlib import Path
 
 from custom_components.proxon_hesp import capture as manual
@@ -230,11 +232,14 @@ def _window(record, summary, partial, warn, *, event=False, archived=False):
         _check(reason in manual.STATUSES, "manual_status")
         manual.validate_duration(configured)
         manual.validate_duration(duration)
+    # A delayed stop can increase the elapsed time but cannot admit new
+    # bytes or markers. Use the actual window, including event extensions.
+    data_end_ms = min(end_ms, round(duration * 1000))
     markers = _timed(
         record["observations"],
         record["observation_count"],
         manual.MAX_OBSERVATIONS,
-        min(end_ms, round(duration * 1000)),
+        data_end_ms,
         "marker_count",
     )
     _check(record["max_observations"] == manual.MAX_OBSERVATIONS, "marker_limits")
@@ -259,7 +264,13 @@ def _window(record, summary, partial, warn, *, event=False, archived=False):
         _check(record["stopped_utc"] is None, "running_stop")
         partial("recording")
     else:
-        _check(_utc(record["stopped_utc"]) >= start, "stop_before_start")
+        stop = _utc(record["stopped_utc"])
+        _check(stop >= start, "stop_before_start")
+        # A wall-clock jump leaves the bytes readable but can misplace an
+        # observation in UTC. The monotonic duration is rounded to milliseconds.
+        tolerance = timedelta(seconds=events.MAX_CLOCK_SKEW_SECONDS, microseconds=500)
+        if abs((stop - start) - timedelta(seconds=elapsed)) > tolerance:
+            partial("duration_clock")
         if reason not in ("manual", "duration_limit"):
             partial(reason)
         elif (
@@ -272,11 +283,23 @@ def _window(record, summary, partial, warn, *, event=False, archived=False):
         elif reason == "duration_limit" and elapsed + 0.001 < duration:
             partial("short_duration")
     summary.update(windows=1)
-    _stream(record, summary, end_ms, partial, warn)
-    if event and pre > 0:
-        # Positive prehistory starts at the first retained ring chunk.
-        rows = record["chunks"]
-        _check(rows and rows[0]["elapsed_ms"] == 0, "prehistory_start")
+    _stream(record, summary, data_end_ms, partial, warn)
+    if not event:
+        return
+    times = [row["elapsed_ms"] for row in record["chunks"]]
+    if pre > 0 or triggers[0]["type"] == "diagnostic_trigger":
+        # A first explicit trigger needs a ring chunk even at rounded zero.
+        _check(times and times[0] == 0, "prehistory_start")
+    for trigger in triggers:
+        if trigger["type"] != "diagnostic_trigger":
+            continue
+        # Also check triggers joining an existing capture. Rounding can put
+        # a valid sub-30-second interval exactly on the boundary.
+        at = trigger["elapsed_ms"]
+        end = bisect_right(times, at)
+        if not end or at - times[end - 1] > events.STALE_SECONDS * 1000:
+            partial("trigger_context")
+            break
 
 
 def _passive(record, summary, partial, warn):
@@ -414,6 +437,14 @@ def verify(path: Path) -> dict:
         section = "archive"
         for record in previous:
             _window(record, totals[section], partial, warn, event=True, archived=True)
+        # A later pre-roll may overlap the earlier window. Its first trigger
+        # cannot precede the earlier stop, allowing half a millisecond for
+        # the rounded offset. A UTC clock jump can also explain a conflict.
+        for earlier, later in pairwise([*previous, current]):
+            overlap = _utc(earlier["stopped_utc"]) - _utc(later["started_utc"])
+            trigger_ms = later["events"][0]["elapsed_ms"]
+            if overlap > timedelta(milliseconds=trigger_ms, microseconds=500):
+                partial("window_order")
         section = "passive"
         snapshot = current["passive_capture"]
         if snapshot is not None:

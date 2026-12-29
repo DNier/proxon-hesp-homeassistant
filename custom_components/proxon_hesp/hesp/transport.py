@@ -5,12 +5,26 @@ import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
+from select import select
 
 from .decoder import Decoder, Reading
 
 
 class NoSupportedData(Exception):
     """TCP works but the supported checksum-verified HESP subset was not seen."""
+
+
+def socket_input_pending(writer: asyncio.StreamWriter) -> bool:
+    """Data or EOF can precede the asyncio reader callback. Never consume it."""
+    try:
+        sock = writer.get_extra_info("socket")
+        if sock is None:
+            return True
+        readable, _, errors = select([sock], [], [sock], 0)
+        return bool(readable or errors)
+    except AttributeError, OSError, TypeError, ValueError, OverflowError:
+        # A local descriptor failure cannot establish a quiet input.
+        return True
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,6 +62,7 @@ class ReceiptReader(asyncio.StreamReader):
         # A lower bound for cache expiry only. It cannot date individual
         # replies or authorize a transmission in a merged or partial read.
         self.oldest_received_at: float | None = None
+        self.on_delivery: Callable[[float], None] | None = None
 
     @property
     def has_pending_data(self) -> bool:
@@ -61,6 +76,8 @@ class ReceiptReader(asyncio.StreamReader):
                 self._first = self._last
             self._callbacks += 1
             self._queued_size += len(data)
+            if self.on_delivery is not None:
+                self.on_delivery(self._last)
         super().feed_data(data)
 
     async def read(self, n: int = -1) -> bytes:
@@ -154,13 +171,14 @@ async def receive(
             deadline = loop.time() + timeout
             yield readings
         elif include_rejected and (
-            decoder.stats.value_rejected > rejected_before
+            decoder.rejected_candidate
+            or decoder.stats.value_rejected > rejected_before
             or decoder.stats.bde_boost_replies > boost_before
             or decoder.stats.bde_duration_replies > duration_before
             or decoder.stats.bde_fan_replies > fan_before
             or decoder.stats.bde_mode_replies > mode_before
         ):
-            # A direct reply may change a timer or stored Eco choice.
+            # A direct reply or a rejection may withdraw a stored Eco choice.
             # It cannot refresh telemetry or defer a reconnect.
             yield readings
         if on_processed is not None:

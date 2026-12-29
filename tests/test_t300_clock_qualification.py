@@ -183,12 +183,14 @@ async def test_invalid_calendar_or_non_plus_two_rejects_before_any_io(
 
 
 @pytest.mark.parametrize("fail_at", [1, 2, 8, 9, 15])
-@pytest.mark.parametrize("failure", ["io", "cancel", "revoke"])
+@pytest.mark.parametrize("failure", ["io", "cancel", "revoke", "reconnect", "firmware"])
 async def test_interrupted_reconciliation_keeps_pending(tmp_path, fail_at, failure):
     results = []
     cmd, guard, path = await setup(tmp_path, on_result=results.append)
     token = await seed_clock(guard)
     original = path.read_bytes()
+    cmd.port.generation = 1
+    cmd.port.clock_firmware_epoch = object()
 
     def interrupt(_fc, _addr):
         if len(cmd.port.calls) != fail_at:
@@ -197,6 +199,12 @@ async def test_interrupted_reconciliation_keeps_pending(tmp_path, fail_at, failu
             raise OSError("private synthetic fault")
         if failure == "cancel":
             raise asyncio.CancelledError
+        if failure == "reconnect":
+            cmd.port.generation += 1
+            return
+        if failure == "firmware":
+            cmd.port.clock_firmware_epoch = None
+            return
         cmd.revoke_intents()
 
     cmd.port.hook = interrupt
@@ -362,6 +370,7 @@ async def test_old_d04_v1_history_remains_byte_prefix_and_replays(tmp_path):
         ("address", 206),
         ("requested_raw", 33),
         ("before_raw", 31),
+        ("before_raw", 30.0),
         ("source_id", "GLT2150"),
     ],
 )

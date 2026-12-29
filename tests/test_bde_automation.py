@@ -114,7 +114,11 @@ async def test_script_waits_for_its_own_confirmation(
                 if reversal:
                     with pytest.raises(HomeAssistantError) as error:
                         await task
-                    assert error.value.translation_key == "bde_control_unconfirmed"
+                    assert error.value.translation_key == (
+                        "bde_control_boost_stop_unconfirmed"
+                        if before.boost
+                        else "bde_control_unconfirmed"
+                    )
                 else:
                     assert await task
         finally:

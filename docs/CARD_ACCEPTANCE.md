@@ -9,16 +9,34 @@ Raumkarten bleiben in Home Assistant.
 
 | Eingang | Erwartung |
 |---|---|
-| P2 mit Empfangszeit | Eine abgelaufene oder fehlende Zeit sperrt die Anzeige. Nach einer beobachteten Gateway-Trennung reicht der alte Zeitstempel auch dann nicht, wenn er noch jung ist. |
+| P2 mit Empfangszeit | Eine abgelaufene oder fehlende Zeit sperrt die Anzeige. Nach einer beobachteten Gateway-Trennung muss der Zeitstempel neuer sein als der letzte gültige Höchstwert. Eine verspätete Meldung setzt diese Grenze nicht zurück. |
 | P2 ohne aktivierte Empfangszeit | Die Karte verwendet die Verfügbarkeit der einzelnen Entitäten. Die Integration überwacht den Empfang für jeden Messwert. Ein fehlender T3-Wert lässt die anderen Temperaturen sichtbar. |
 | T300 | Bei fehlendem Fühler bleiben unabhängige Werte erhalten. Die Karte lässt das geschätzte Heizende bei fehlender Grundlage, widersprechenden Zuständen oder Ablauf von `valid_until` verschwinden. |
-| Home Assistant getrennt | Beide Karten verbergen die aktuellen Werte und stoppen die Bewegung. Wiederhergestellte Platzhalter ersetzen keine neue Meldung. |
+| Home Assistant getrennt | Beide Karten verbergen die aktuellen Werte und stoppen die Bewegung. Das gilt auch bei einem Wechsel der Ansicht, wenn die ausgeblendete Karte die Trennung mitbekommt. Jede Entität braucht danach eine neue HA-Meldung. |
+| Entitäts-ID wechselt die Quelle | Beide Karten verwerfen den zwischengespeicherten Wert der bisherigen Quelle. Das gilt auch bei einem Wechsel von einer fremden Integration oder einer zuvor ungewählten Anlage. Sendet HA mit der neuen Zuordnung bereits einen neuen Zustand, ist dieser sofort nutzbar. Andere Messwerte bleiben sichtbar. |
+| Entität deaktiviert und erneut aktiviert | Ein alter HA-Zustand bleibt ausgeblendet, bis die Quelle erneut meldet. Das gilt auch für einen per YAML zugeordneten Filter. |
 | Unveränderter Wert | Ein altes `last_updated` kann zu einer weiterhin bestätigten Temperatur gehören. Ein gewöhnlicher T300-Fühler hat in der Karte keinen eigenen Zeitstempel für den letzten Abruf. Bei einer lautlos eingefrorenen Oberfläche ist sein Alter daher unbekannt. |
 | Doppelte Zuordnung | Bei uneindeutiger automatischer Zuordnung bleibt der Wert offen. Eine ausdrücklich konfigurierte P2-Quelle hat Vorrang. |
 
 Der P2-Empfangsstempel belegt den Gesamtempfang. Er ersetzt keine fehlende
-Messung. Bei einem Verbindungsabbruch, den die Oberfläche nie gesehen hat,
+Messung. Nach einer beobachteten Trennung des Gateways gibt auch eine
+neue Empfangszeit allein frühere Lüfterwerte oder Warnungen nicht frei.
+Das gilt auch für Messwerte, die beim Abbruch gefehlt haben, vorübergehend
+doppelt zugeordnet waren oder bereits als nicht verfügbar gemeldet wurden.
+Jeder frische Wert erscheint einzeln. Eine zweite Anlage behält ihre Werte.
+Ungültige Kalendertage und Uhrzeiten gelten als fehlende Empfangszeit.
+Bei einem Verbindungsabbruch, den die Oberfläche nie gesehen hat,
 kann sie den Beginn einer neuen Verbindung nicht selbst rekonstruieren.
+
+Bei der T300 kann sich der Sollwert ändern, bevor HA das geschätzte
+Heizende aktualisiert. Die Karte verwirft die bisherige Prognose bei
+einem Sollwertwechsel oder einem Sprung eines Tankfühlers um mehr als
+0,5 K zwischen zwei Messungen. Dasselbe gilt, wenn der Verdichter oder
+der Betrieb abschaltet oder wenn Heizstab, Boost oder Abtauung aktiv werden.
+Eine Rückstellung allein lässt die alte Endzeit ausgeblendet. Zeigt ein
+älterer Relaiszustand noch Stillstand, wartet eine neu eingetroffene
+Prognose auf die Bestätigung des laufenden Verdichters. Die Berechnung
+bleibt im [Prognosemodell](../custom_components/proxon_hesp/t300_forecast.py).
 
 ## Offline nachstellen
 
@@ -50,10 +68,21 @@ Ansichten unter `output/playwright/` außerhalb der Versionsverwaltung.
 - Elf Kombinationen aus Fenster- und Kartenbreite decken schmale Spalten auf
   dem Desktop und Handybreiten ab. Beide Farbschemata werden auf Deutsch mit
   Bewegung und auf Englisch mit reduzierter Bewegung geprüft.
-- Pro Kombination folgen laufender Betrieb, Stillstand, fehlende Einzelwerte
+- Pro Kombination folgen laufender Betrieb, erneute Aktivierung einzelner
+  Sensoren, Stillstand, fehlende Einzelwerte
   mit Filterwarnung, veraltete Daten, wiederhergestellte Platzhalter,
-  HA-Verbindungsverlust und Rückkehr. Das ergibt 308 Zustände je Browser mit
-  beiden Karten. Die aufklappbaren Messwerte werden mitgeprüft.
+  HA-Verbindungsverlust, Wiederöffnung mit alten Zustandsobjekten nach einer
+  Trennung im Hintergrund, teilweise Rückkehr und vollständige Rückkehr.
+  Das ergibt 440 Zustände je Browser mit beiden Karten. Bei der erneuten
+  Aktivierung liefert HA zunächst die alten Zustandsobjekte. Bis zur neuen
+  Meldung bleiben die Frischlufttemperatur der P2 und der Verdichterstatus
+  der T300 unbekannt. Die Heizprognose bleibt ausgeblendet. Unabhängige
+  Messwerte wie die Speichertemperatur bleiben sichtbar. Bei der teilweisen
+  Rückkehr meldet die P2 zunächst nur Empfang und Zulufttemperatur.
+  Gleichzeitig steigt der T300-Sollwert von 49,5 auf 50 °C, während HA
+  noch die vorherige Endzeit liefert. Die aufklappbaren Messwerte und
+  die zugänglichen Namen der beiden Messstellen vor den Registern werden
+  mitgeprüft.
 - Der Prüfer vergleicht Klickflächen und sichtbare Textbreiten, Animationen,
   Empfang, Tankstatus und Filterhinweis. Zusätzlich prüft er, ob ein Klick
   die richtige Entitätskennung an den HA-Detaildialog übergibt und ob die

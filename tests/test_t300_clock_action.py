@@ -486,6 +486,87 @@ async def test_counter_snapshot_link_loss_retains_history_only(calendar_entry):
     assert calls == [(4, 47, 10)] * 2 + list(REFERENCE_RANGES)
 
 
+async def _expect_counter_unavailable(hass, entry):
+    with pytest.raises(ServiceValidationError) as error:
+        await hass.services.async_call(
+            c.DOMAIN,
+            "read_t300_counter_words",
+            {"config_entry_id": entry.entry_id},
+            blocking=True,
+            return_response=True,
+        )
+    assert error.value.translation_key == "t300_counter_read_unavailable"
+
+
+@pytest.mark.parametrize("strategy", [c.T300_READ_ESPHOME_REFERENCE])
+async def test_counter_refuses_contradicted_firmware_after_reopen(hass, calendar_entry):
+    entry, calls, words, clock, mode = calendar_entry
+    pending = await restore_pending_clock(hass, calendar_entry)
+    owner = entry.runtime_data
+    guard = owner.reference_guard
+    journal = guard._path.read_bytes()
+    previous = await owner.async_read_counter_words()
+    mode[0] = "counter_timeout"
+    with pytest.raises(strict.StrictPortTimeoutError):
+        await owner.async_read_counter_words()
+    mode[0] = None
+    await owner.async_refresh()
+    assert calls == [(4, 47, 10)] * 2 + list(REFERENCE_RANGES)
+    assert not owner.unit.reference_firmware_verified
+    calls.clear()
+
+    # A pending D06 reconciliation rechecks I81 on the reopened reader.
+    words[4, 81] = 37
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            c.DOMAIN,
+            "reconcile_t300_clock_minute",
+            {
+                "config_entry_id": entry.entry_id,
+                "expected_words": list(clock),
+                "operation_id": pending["operation_id"],
+            },
+            blocking=True,
+            return_response=True,
+        )
+    assert calls == [(4, 81, 1)]
+    assert owner.unit.clock_firmware_epoch is None
+    calls.clear()
+    await _expect_counter_unavailable(hass, entry)
+    assert not calls
+    assert owner.read_diagnostics["reference"]["last_manual_counter_reply"] == previous
+    assert guard.pending == pending and guard._path.read_bytes() == journal
+
+
+@pytest.mark.parametrize("strategy", [c.T300_READ_ESPHOME_REFERENCE])
+@pytest.mark.parametrize("phase", ["dispatch", "reply"])
+@pytest.mark.parametrize("change", ["lost", "replaced"])
+async def test_counter_requires_continuous_firmware(
+    hass, calendar_entry, monkeypatch, phase, change
+):
+    entry, calls, _, _, _ = calendar_entry
+    owner = entry.runtime_data
+    unit = owner.unit
+    previous = await owner.async_read_counter_words()
+    calls.clear()
+    read = unit.read_counter_words
+    replacement = None if change == "lost" else object()
+
+    async def interrupted(check_current):
+        if phase == "dispatch":
+            unit._clock_firmware_epoch = replacement
+        reply = await read(check_current)
+        if phase == "reply":
+            unit._clock_firmware_epoch = replacement
+            reply[0] += 1
+        return reply
+
+    monkeypatch.setattr(unit, "read_counter_words", interrupted)
+    await _expect_counter_unavailable(hass, entry)
+    assert calls == ([(4, 47, 10)] if phase == "reply" else [])
+    assert owner.read_diagnostics["reference"]["last_manual_counter_reply"] == previous
+
+
 @pytest.mark.parametrize("strategy", [c.T300_READ_ESPHOME_REFERENCE])
 @pytest.mark.parametrize("fault", ["short_counter", "counter_timeout"])
 async def test_counter_failure_no_fallback(hass, calendar_entry, fault):
@@ -729,6 +810,96 @@ async def restore_pending_clock(hass, calendar_entry):
 
 
 @pytest.mark.parametrize("strategy", [c.T300_READ_ESPHOME_CLOCK])
+async def test_removing_retired_clock_flag_keeps_counter_block_and_pending(
+    hass, calendar_entry
+):
+    entry, calls, _, _, _ = calendar_entry
+    pending = await restore_pending_clock(hass, calendar_entry)
+    flow = hass.config_entries.options
+    fid = (await flow.async_init(entry.entry_id))["flow_id"]
+    result = await flow.async_configure(fid, {"remove_clock_minute": True})
+    assert result["type"] == "create_entry"
+    await hass.async_block_till_done()
+    assert entry.options[c.CONF_T300_CLOCK_MINUTE_QUALIFICATION] is False
+    assert entry.options[c.CONF_T300_LEGIONELLA_CONTROL] is True
+    owner = entry.runtime_data
+    assert owner.reference_guard.pending == pending
+    assert owner.commands is None and not owner.control_capabilities
+    assert owner.reference_read_only and not owner.reference_recovery_enabled
+    assert calls == [(4, 81, 1), *REFERENCE_RANGES]
+    calls.clear()
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            c.DOMAIN,
+            "read_t300_counter_words",
+            {"config_entry_id": entry.entry_id},
+            blocking=True,
+            return_response=True,
+        )
+    with pytest.raises(strict.StrictPortError):
+        await owner.unit.read_counter_words(lambda: None)
+    assert not calls
+
+
+@pytest.mark.parametrize("strategy", [c.T300_READ_ESPHOME_CLOCK])
+@pytest.mark.parametrize("change", ["retry", "grant_then_revoke", "repair"])
+async def test_retired_clock_reader_cannot_gain_counter_reads(
+    hass, calendar_entry, change
+):
+    """Keep the seven blocks across an options reload and an old D06 journal."""
+    entry, calls, _, _, _ = calendar_entry
+    pending = await restore_pending_clock(hass, calendar_entry)
+    entries = hass.config_entries
+    flow = entries.options
+    choice = c.CONF_T300_CONTROL_SETTINGS
+    startup = [(4, 81, 1), *REFERENCE_RANGES]
+    if change == "repair":
+        assert await entries.async_unload(entry.entry_id)
+        entries.async_update_entry(
+            entry, options={**entry.options, choice: ["display_standby"]}
+        )
+        assert not await entries.async_setup(entry.entry_id)
+        repair = await flow.async_init(entry.entry_id)
+        assert repair["step_id"] == "t300_restore_readonly"
+        await flow.async_configure(repair["flow_id"], {"confirm": True})
+    else:
+        fid = (await flow.async_init(entry.entry_id))["flow_id"]
+        await flow.async_configure(fid, {})
+        if change == "retry":
+            await flow.async_configure(fid, {c.CONF_T300_REFERENCE_RECOVERY: True})
+        else:
+            await flow.async_configure(fid, {choice: ["boost_configured"]})
+            await flow.async_configure(fid, {"confirm": True})
+            await hass.async_block_till_done()
+            assert calls == startup
+            assert entry.runtime_data.control_capabilities == {"boost_configured"}
+            assert entry.runtime_data.commands.inhibited
+            calls.clear()
+            fid = (await flow.async_init(entry.entry_id))["flow_id"]
+            await flow.async_configure(fid, {})
+            await flow.async_configure(fid, {choice: []})
+            await flow.async_configure(fid, {"confirm": True})
+    await hass.async_block_till_done()
+    runtime = entry.runtime_data
+    assert calls == startup
+    assert runtime.reference_guard.pending == pending
+    assert runtime.reference_read_only and not runtime.control_capabilities
+    assert runtime.reference_recovery_enabled is (change == "retry")
+    calls.clear()
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            c.DOMAIN,
+            "read_t300_counter_words",
+            {"config_entry_id": entry.entry_id},
+            blocking=True,
+            return_response=True,
+        )
+    with pytest.raises(strict.StrictPortError):
+        await runtime.unit.read_counter_words(lambda: None)
+    assert not calls
+
+
+@pytest.mark.parametrize("strategy", [c.T300_READ_ESPHOME_CLOCK])
 async def test_old_clock_pending_inhibits_new_grant_until_read_only_check(
     hass, calendar_entry
 ):
@@ -782,6 +953,51 @@ async def test_old_clock_pending_inhibits_new_grant_until_read_only_check(
     assert guard.pending is None and not runtime.commands.inhibited
     assert runtime.control_capabilities == {"boost_configured"}
     assert not hasattr(runtime.commands, "qualify_clock_minute")
+
+
+@pytest.mark.parametrize("strategy", [c.T300_READ_ESPHOME_CLOCK])
+@pytest.mark.parametrize("change", ["connection", "firmware", "lost_firmware"])
+@pytest.mark.parametrize("at_copy", [1, 2])
+async def test_reconciliation_requires_one_continuous_source(
+    hass, calendar_entry, monkeypatch, change, at_copy
+):
+    """Even matching D06 words from a different source cannot clear the ledger."""
+    entry, calls, _, clock, _ = calendar_entry
+    pending = await restore_pending_clock(hass, calendar_entry)
+    runtime = entry.runtime_data
+    unit = runtime.unit
+    read = unit.read_clock_words
+    original = runtime.reference_guard._path.read_bytes()
+
+    async def replaced_source(check_current):
+        response = await read(check_current)
+        if len(calls) == at_copy:
+            if change == "connection":
+                unit.generation += 1
+            else:
+                unit._clock_firmware_epoch = (
+                    None if change == "lost_firmware" else object()
+                )
+        return response
+
+    monkeypatch.setattr(unit, "read_clock_words", replaced_source)
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call(
+            c.DOMAIN,
+            "reconcile_t300_clock_minute",
+            {
+                "config_entry_id": entry.entry_id,
+                "expected_words": list(clock),
+                "operation_id": pending["operation_id"],
+            },
+            blocking=True,
+            return_response=True,
+        )
+    assert err.value.translation_key == "t300_reconciliation_failed"
+    assert calls == [(3, 200, 7)] * at_copy
+    assert runtime.reference_guard.pending == pending
+    assert runtime.reference_guard._path.read_bytes() == original
+    assert runtime.control_state["clock_words"] is None
 
 
 @pytest.mark.parametrize("strategy", [c.T300_READ_ESPHOME_CLOCK])

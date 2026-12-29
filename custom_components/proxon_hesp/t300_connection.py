@@ -26,12 +26,18 @@ from .const import (
     PROFILE_T300,
     T300_BLOCK_CONTROLS,
     T300_BLOCK_STRATEGIES,
-    T300_READ_ESPHOME_REFERENCE,
+    T300_READ_STANDARD,
 )
 from .hesp.transport import NoSupportedData
 from .t300 import T300Coordinator, _ReadingNotAllowed
 from .t300_commands import WritePolicy
-from .t300_permissions import configured_permissions, runtime_strategy
+from .t300_permissions import (
+    configured_permissions,
+    counter_snapshot_allowed,
+    inactive_flags,
+    remove_inactive_flags,
+    runtime_strategy,
+)
 from .t300_reference import (
     REFERENCE_SPACING_SECONDS,
     REFERENCE_TIMEOUT_SECONDS,
@@ -216,13 +222,37 @@ class _SetupRevision:
                 raise ConfigEntryError("Invalid T300 permissions") from err
             # An old enabled flag can be dormant in an extended reader.
             # Only the explicit seven-setting selection may add rights.
+            removed = {
+                key
+                for key in inactive_flags(self.options)
+                if entry.options.get(key) is False
+            }
             if (
-                entry.options == self.options
+                entry.options == remove_inactive_flags(self.options, removed)
                 or current < previous
                 or CONF_T300_CONTROL_SETTINGS in entry.options
+                # Returning from a read-only block profile to Basic clears
+                # dormant flags but does not reduce an already empty grant set.
+                or (
+                    not current
+                    and read_strategy(self.options) != T300_READ_STANDARD
+                    and read_strategy(entry.options) == T300_READ_STANDARD
+                    and not entry.options.get(CONF_T300_CLOCK_MINUTE_QUALIFICATION)
+                )
             ):
                 raise _OptionsReplaced("T300 configuration replaced during setup")
         raise ConfigEntryError("T300 configuration changed during setup")
+
+    async def start_owner(self, owner):
+        from .t300_control_setup import ControlSelectionError
+
+        try:
+            await owner.async_start()
+        except ControlSelectionError:
+            # A reviewed edit can retire the owner while its journal is being
+            # verified. Only the normal revision check can authorize a retry.
+            self.check()
+            raise
 
     async def publish(self, coordinator):
         try:
@@ -247,6 +277,9 @@ class _SetupRevision:
                 coordinator.commands.close()
             entries.async_schedule_reload(self.entry.entry_id)
             return
+        coordinator.acquisition.bind(
+            self.entry.entry_id, command_guard_binding(self.entry)
+        )
         self.entry.async_on_unload(
             self.entry.add_update_listener(async_update_t300_entry)
         )
@@ -314,7 +347,7 @@ async def async_setup_t300_entry(hass: HomeAssistant, entry: ConfigEntry) -> boo
             )
             configure_unit(unit)
         else:
-            await owner.async_start()
+            await setup.start_owner(owner)
             unit = owner.port
         setup.check()
         coordinator = T300Coordinator(hass, entry, unit)
@@ -395,15 +428,14 @@ async def _async_setup_reference_entry(
                     message_spacing_seconds=REFERENCE_SPACING_SECONDS,
                 ),
                 reference_read_only=True,
-                counter_snapshot_allowed=read_strategy(options)
-                == T300_READ_ESPHOME_REFERENCE,
+                counter_snapshot_allowed=counter_snapshot_allowed(options),
             )
         setup.check()
         opening = True
         if owner is None:
             await unit.start()
         else:
-            await owner.async_start()
+            await setup.start_owner(owner)
         opening = False
         setup.check()
         coordinator = T300Coordinator(hass, entry, unit)
@@ -522,6 +554,7 @@ async def async_unload_t300_entry(hass: HomeAssistant, entry: ConfigEntry) -> bo
         if entry.runtime_data.reference_read_only:
             entry.runtime_data.retire_reference_readbacks()
         await entry.runtime_data.acquisition.stop("entry_unload")
+        entry.runtime_data.acquisition.retain_failure(entry.entry_id)
     unloaded = await hass.config_entries.async_unload_platforms(
         entry, _platforms(entry.runtime_data)
     )

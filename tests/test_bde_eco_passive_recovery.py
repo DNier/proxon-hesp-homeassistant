@@ -10,6 +10,7 @@ from homeassistant.exceptions import HomeAssistantError
 from custom_components.proxon_hesp import bde_session, coordinator
 from custom_components.proxon_hesp.bde_journal import BdeJournal
 from custom_components.proxon_hesp.hesp.transport import ReceiptReader
+from tests.test_bde_command_feedback import status
 from tests.test_bde_control_entities import command_state
 from tests.test_bde_ha_replay import cycle
 from tests.test_bde_recovery import restart
@@ -63,6 +64,8 @@ async def test_panel_choice_with_fresh_cycles_unlocks_without_sending(
         await hass.async_block_till_done()
         assert not session.blocked and issue() is None
         assert command_state(hass) == ("reconciled", "eco_level")
+        assert status(hass).attributes["resolution"] == "panel"
+        assert status(hass).attributes["missing_confirmation"] == "unknown"
         assert session.attempted == session.confirmed == session.sent_bytes == 0
         reopened = BdeJournal()
         await reopened.open(hass, session.entry)
@@ -177,6 +180,8 @@ async def test_manual_comparison_needs_fresh_eco_feedback_after_a_delayed_rotati
         assert session.journal.record == replace(
             initial, resolution="manual", observed=2
         )
+        assert status(hass).attributes["resolution"] == "manual"
+        assert status(hass).attributes["missing_confirmation"] == "unknown"
         assert session.attempted == session.confirmed == session.sent_bytes == 0
 
 
@@ -265,6 +270,35 @@ def test_stored_selection_audit_never_borrows_a_preceding_rotation(tmp_path):
     result = audit(files)
     assert result["with_stored_eco_sequence"] == 1
     assert "private" not in repr(result)
+
+
+@pytest.mark.parametrize("observed", [COMFORT, BOOST], ids=["off", "on"])
+async def test_delayed_fragment_cannot_reconcile_boost_after_fan_feedback_expired(
+    hass, monkeypatch, tmp_path, observed
+):
+    async with restart(
+        hass, monkeypatch, tmp_path, "boost", True, False, revoked=True
+    ) as (session, feed, issue, clock):
+        monkeypatch.setattr(coordinator, "time", bde_session.time)
+        receive = _receiver(session, feed, clock)
+        original = session.journal.record
+        regular = cycle(observed)
+        receive(*(regular * 3), TRIGGER + NEXT[:-4])
+        assert session.runtime.fan_comparison()["status"] == "matching"
+        # A regular request arrives in fragments. The stream remains live
+        # while the last mode, fan levels and intensive flag all expire.
+        receive(*(bytes([byte]) for byte in NEXT[-4:]), delay=1.2)
+        await hass.async_block_till_done()
+        assert session.runtime.fan_comparison() is None
+        assert session.blocked and session.journal.record == original
+        assert issue() is not None
+        receive(b"".join(regular[2:]))
+        await hass.async_block_till_done()
+        assert not session.blocked and issue() is None
+        assert session.journal.record == replace(
+            original, resolution="passive", observed=observed.boost
+        )
+        assert not session.permissions and session.sent_bytes == 0
 
 
 @pytest.mark.parametrize("position", ["first", "last", "next"])

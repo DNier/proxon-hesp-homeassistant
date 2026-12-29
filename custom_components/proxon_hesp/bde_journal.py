@@ -93,8 +93,10 @@ class Intent:
 
 def _load(path: Path) -> Intent | None:
     data = load_record(path)
-    if data is None:
-        return None
+    return parse_record(data) if data is not None else None
+
+
+def parse_record(data: dict) -> Intent:
     # Older records predate the optional signal name. Keep the original
     # outcome and all mandatory interlock fields, without rewriting files.
     data.setdefault("conflict", None)

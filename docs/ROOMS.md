@@ -69,6 +69,11 @@ weder den Heiz-/Kühlbetrieb noch den Abtauzustand des zentralen Verdichters.
   kann nicht erkennen, ob zwei unterschiedliche Sensoren denselben Strom messen.
 - Derselbe Schalter oder Leistungssensor darf innerhalb eines Integrationseintrags
   nur einem Raum zugeordnet werden. Temperaturquellen dürfen geteilt werden.
+- Erhält ein registrierter Leistungssensor oder Heizschalter beim Umbenennen
+  die Kennung einer nur über ihren Namen verknüpften Quelle, bleibt er
+  seinem bisherigen Raum zugeordnet. Die betroffene Namensverknüpfung
+  liefert vorerst keinen Wert. Prüfe dann im Heizraum die Zuordnung.
+  HA zählt auch innerhalb eines Raums dieselbe Leistung nur einmal.
 - Die Schwelle gilt für die **Summe** des Raums und wird strikt überschritten.
   Standard: 10 W. Dieser Wert ist ein Ausgangspunkt, kein universell bestätigter
   Grenzwert. Oberhalb des gemessenen Standby-Verbrauchs einstellen.
@@ -80,7 +85,10 @@ weder den Heiz-/Kühlbetrieb noch den Abtauzustand des zentralen Verdichters.
   entsprechend gewählte Grenze oder eine regelmäßig meldende Messquelle.
 - `unknown`, `unavailable`, wiederhergestellte Platzhalter, negative oder nicht
   endliche Zahlen sowie andere Einheiten werden nicht als gültige Leistung
-  verwendet. Fehlende Werte werden niemals in 0 W umgewandelt.
+  verwendet. Auch deaktivierte Quellen und Meldungen mit Zeitstempel in der
+  Zukunft fallen aus der Berechnung. Ein ungültiges Ergebnis nach der
+  Umrechnung in Watt oder beim Addieren lässt die Gesamtleistung unbekannt.
+  Fehlende Werte werden niemals in 0 W umgewandelt.
 - Die Frischekontrolle bewertet HA-Meldungen. Sie kann nicht erkennen, ob eine
   vorgeschaltete Integration intern alte Hardwaremessungen erneut meldet.
 

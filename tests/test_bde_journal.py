@@ -133,8 +133,15 @@ async def test_pre_conflict_journal_keeps_original_outcome_without_rewrite(
     writer.write.assert_not_called()
 
 
-async def test_disk_full_during_reservation_never_starts_pre_read(panel, monkeypatch):
-    rt, writer, _, simulate = panel
+@pytest.mark.parametrize("old_result", [False, True])
+async def test_disk_full_during_reservation_never_starts_pre_read(
+    panel, monkeypatch, old_result
+):
+    rt, writer, entry, simulate = panel
+    session = rt._bde_session
+    if old_result:
+        await session.journal.reserve(entry, "boost", True, False)
+        await session.journal.finish("confirmed", None)
     monkeypatch.setattr(
         p2_journal, "write_utf8_file_atomic", Mock(side_effect=OSError())
     )
@@ -143,6 +150,9 @@ async def test_disk_full_during_reservation_never_starts_pre_read(panel, monkeyp
     assert error.value.translation_key == "bde_control_storage"
     assert rt._bde_session.blocked
     assert rt._bde_session.command_status() == ("storage_error", "target")
+    details = session.diagnostics()
+    assert details["status"] == "aborted" and details["last_setting"] == "target"
+    assert details["operation_id"] is None and details["requested"] is None
     simulate()
     writer.write.assert_not_called()
 
@@ -162,6 +172,10 @@ async def test_failed_outcome_storage_leaves_reservation_on_disk(panel, monkeypa
     reopened = BdeJournal()
     await reopened.open(rt.hass, entry)
     assert reopened.blocked and not reopened.error
+    details = rt._bde_session.diagnostics()
+    assert details["status"] == reopened.record.status == "unconfirmed"
+    assert details["operation_id"] == reopened.record.operation_id
+    assert details["missing_confirmation"] == "unknown"
     assert sum(c.args[0][0] == 0x31 for c in writer.write.call_args_list) == 1
 
 

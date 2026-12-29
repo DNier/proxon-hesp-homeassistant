@@ -3,6 +3,79 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.19.1 – Empfang der P2 prüfen und Bedienkonflikte erkennen
+
+Diese **Vorabversion** richtet sich an die P2 mit BDE Comfort und die
+T300 mit Software 0038. Die Bedienung über Home Assistant bleibt
+experimentell. Die Prüfung der Intensivlüftung am Referenzgerät über HA
+steht aus. Betriebsartwechsel über HA bleiben gesperrt.
+
+### Was sich seit 0.19.0 ändert
+
+- Die Details des Schalters **BDE-Intensivlüftung** zeigen jetzt die
+  zurückgelesene Vorwahl, die Dauer beim Start und die geschätzte
+  Restzeit, soweit bekannt. Die optionalen Zeitsensoren können aus bleiben.
+
+- Die Aktion `proxon_hesp.get_p2_receive_timing` kann 15 Sekunden lang
+  lokale Verzögerungen oder 45 Sekunden lang die Zeitfenster der
+  Intensivlüftung prüfen. Sie zeigt die längste Folge und getrennt davon
+  den Stand am Messende. Beide Optionen nutzen den laufenden Empfang.
+  Sie senden keine Anfrage und schalten die Lüftung nicht ein.
+- Die P2-Diagnose trennt den Grund einer Ablehnung vom späteren Abgleich.
+  Beim Vergleich von Ein und Aus erkennt sie auch Verdichterstarts und
+  fehlende Messungen zwischen den Schaltvorgängen. Nach einer
+  Empfangsunterbrechung wird keine frühere Startdauer übernommen.
+- Die Offline-Prüfung der Intensivlüftung berücksichtigt den Nachlauf
+  beider Lüfter und die genaue Empfangszeit der gespeicherten Meldungen.
+  Dauerangaben zwischen direkter und zyklischer Meldung eines Wechsels
+  bleiben vom alten und vom nächsten Lauf getrennt.
+- P2 und T300 erkennen auch über mehrere Ablesungen, wenn die Geräteuhr
+  zu schnell oder zu langsam vorläuft. Die P2 lässt in diesem Fall eine
+  automatische Korrektur aus. Die T300 meldet den Befund zur Prüfung.
+- Nach einer unlesbaren oder veralteten Betriebsart wartet das Sollwertfeld
+  auf eine neue Temperaturvorgabe für Komfort. Ein alter Sollwert kann
+  damit keinen Auftrag mehr als bereits erfüllt bestätigen. Auch bei
+  passendem Sollwert müssen Reglerstufe und beide Lüfteransteuerungen
+  übereinstimmen, bevor HA einen Folgeschritt bestätigen kann.
+- Bei widersprüchlichen Rückmeldungen bricht die P2 weitere Schritte ab.
+  Bei der T300 kann auch eine zwischenzeitlich beobachtete und wieder
+  zurückgenommene Bedienung einen wartenden Auftrag stoppen.
+- Beide Gerätekarten verwerfen alte Werte, wenn eine Entitätskennung
+  einem anderen Gerät zugeordnet wird oder die HA-Verbindung abreißt.
+- Die P2-Diagnose zeigt bei übereinstimmenden Antworten auf `023F` und
+  `028F` kurz die beobachtete Wärmeelementfreigabe in Komfort. HA
+  sendet dafür keine Anfrage. Die Freigabe bleibt über HA gesperrt.
+- Für den Nachweis der Intensivlüftung prüft die Auswertung die
+  Stufenfolge 3 → 4 → 3 und verworfene Lüfterwerte. Ältere Exporte ohne
+  die dafür nötigen Angaben bleiben als unvollständig erkennbar.
+  Der erste Diagnoseexport lässt sich mit `--baseline` schon vor dem
+  Versuch prüfen. Ein kurzer Stufenwechsel vor dem Einschalten oder nach
+  der Rückkehr zu Stufe 3 bleibt im Vergleich erkennbar.
+- Der Luftstufenvergleich in Eco Winter zeigt, ob die Anforderung und
+  die Reglerstufe zur bestätigten Auswahl passen.
+- Beim erneuten Freigeben der P2-Uhr verlieren alte Aufrufe ihre Wirkung.
+  Die T300-Uhrdiagnose unterscheidet einen fehlgeschlagenen Versuch
+  vom letzten gültigen Vergleich. Die Warmwasserprognose berücksichtigt
+  auch Messungen kurz vor dem Ende eines Heizabschnitts.
+- Die Prüfung gesicherter Aufnahmen erkennt widersprüchliche Zeitfolgen
+  und Änderungen während eines Vergleichs. Widersprüchliche Abschlüsse
+  im T300-Auftragsjournal stoppen den Referenzleser vor der Verbindung.
+
+### Update und Rückweg
+
+Laufende Aufnahmen abschließen, P2-Mitschnitte exportieren und die
+aktuellen Auftragsjournale, Einstellungen und den Verlauf sichern.
+Bestehende Einträge behalten. Geöffnete Dashboards nach dem Wechsel
+vollständig neu laden.
+
+Beim Rückweg auf 0.19.0 in gespeicherten Aufrufen von
+`get_p2_receive_timing` die Felder `observe_readiness` und
+`observe_boost_sequence` auch bei `false` entfernen. Auswertungen von
+`readiness` deaktivieren. Vor einem Rückweg auf 0.18.1 zusätzlich
+die früheren Bedienrechte und offenen Aufträge prüfen.
+
+[Anleitung zur Datensicherung und zum Rückweg](https://github.com/DNier/proxon-hesp-homeassistant/blob/v0.19.1/docs/CONTROL_UPGRADE.md)
+
 ## 0.19.0 – P2-Aufträge und Rückmeldungen nach einem Neustart
 
 Diese **Vorabversion** richtet sich an Nutzer der P2 mit BDE Comfort und

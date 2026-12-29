@@ -28,7 +28,8 @@ for the evidence available so far and the remaining device checks.
 
 The integration requires Home Assistant 2026.12.0 or later and Python 3.14.2 or
 later. Development dependencies, including
-the Home Assistant test harness, are pinned through `uv.lock`.
+the Home Assistant test harness, are pinned through `uv.lock`. The offline
+release tests use Git, Bash and `jq`. They run without a GitHub client or token.
 
 ```sh
 uv sync --locked --group dev
@@ -54,7 +55,7 @@ tools are development dependencies only. Keep personal dashboards in HA.
 |---|---|
 | `custom_components/proxon_hesp/` | Installable Home Assistant integration |
 | `custom_components/proxon_hesp/hesp/` | Protocol decoding and transport modules |
-| `custom_components/proxon_hesp/t300*.py` | Separate read-only T300 Modbus connection, coordinator and entities |
+| `custom_components/proxon_hesp/t300*.py` | Separate T300 Modbus connection, coordinator, entities and opt-in controls |
 | `tests/` | Protocol, Home Assistant and lifecycle regression tests |
 | `tests/fixtures/` | Minimal reviewed recorded test vectors |
 | `tools/` | Offline analysis, checksum derivation and protocol research helpers |
@@ -147,10 +148,35 @@ Before a functional release:
 3. Update the manifest version, project version, lockfile and release notes.
 4. Run the public-content check and review the public diff for private data and
    unresolved claims.
-5. Publish the reviewed changes, then run **Publish release** on `main` to create
-   the matching tag and GitHub release. The workflow extracts only the matching
-   version section from `RELEASE_NOTES.md`; missing, empty or duplicate sections
-   fail publication. Do not overwrite an existing release.
+5. Record the full ID of the signed commit that passed review. Confirm the
+   required device evidence and obtain release approval separately. After
+   merging, run **Publish release** on `main` with that ID as `reviewed_commit`.
+   If the merge changed the tree, review the new content before proceeding.
+
+The [release workflow](.github/workflows/release.yml) runs the project checks,
+HACS and Hassfest against the dispatch revision. It compares the GitHub-verified
+reviewed commit's tree to the checkout, checks every tracked file for private
+content, and compares GitHub's source ZIP to the same tree. The first release
+section must match the packaged version and be unique and nonempty. The six
+development series from 0.19.x through 0.24.x always use the pre-release
+channel, as do alpha, beta, development and release candidate versions.
+
+The workflow creates a new tag only if `main` still points at the tested commit.
+An existing tag stops publication. It verifies the tag, published notes, channel
+and tagged source archive. A failure after tag creation may leave the tag or
+release in place. Inspect both before taking further action. Never move or
+delete an existing tag or overwrite a release. Check the version actually
+offered in HACS separately.
+
+To check a local source archive offline, use the reviewed commit's full hash.
+The [archive checker](tools/check_release_archive.py) reads the ZIP without
+extracting files. The wrapper directory can differ. The complete file list,
+contents and executable flags must match the reviewed tree.
+
+```sh
+python tools/public_content_check.py --tree "$REVIEWED_COMMIT"
+python -m tools.check_release_archive --tree "$(git rev-parse "$REVIEWED_COMMIT^{tree}")" --archive "$SOURCE_ZIP"
+```
 
 A development push does not publish a release or update a user's installation.
 Users install releases through Home Assistant's built-in Marketplace (formerly

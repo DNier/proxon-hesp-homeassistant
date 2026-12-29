@@ -410,6 +410,36 @@ async def test_loss_of_evidence_in_ha(hass, monkeypatch, tmp_path, reason):
         writer.write.assert_not_called()
 
 
+async def test_boost_switch_shows_time_without_optional_sensors(
+    hass, monkeypatch, tmp_path
+):
+    hass.config.config_dir = str(tmp_path)
+    async with replay(hass, monkeypatch, COMFORT) as (session, writer, receive):
+        registry = er.async_get(hass)
+        switch = registry.async_get_entity_id(
+            "switch", DOMAIN, "panel_bde_control_boost"
+        )
+        for key in ("bde_boost_timer", "bde_boost_remaining"):
+            assert (
+                hass.states.get(
+                    registry.async_get_entity_id("sensor", DOMAIN, f"panel_{key}")
+                )
+                is None
+            )
+        await receive(101, reply(0x195, 30))
+        await receive(104.9, b"".join(cycle(BOOST)))
+        session.runtime.confirm_boost_start(103, 104.9, 30)
+        session.runtime._notify()
+        assert hass.states.get(switch).attributes["remaining_minutes"] == 30
+        for i in range(1, 14):
+            await receive(104.9 + i * 4.9, b"".join(cycle(BOOST)))
+        attrs = hass.states.get(switch).attributes
+        assert attrs["remaining_minutes"] == 29
+        assert attrs["duration_at_start_minutes"] == 30
+        assert "preset_readback_minutes" not in attrs
+        writer.write.assert_not_called()
+
+
 async def test_manual_stop_and_restart_do_not_reuse_confirmed_start(
     hass, monkeypatch, tmp_path
 ):
@@ -421,6 +451,9 @@ async def test_manual_stop_and_restart_do_not_reuse_confirmed_start(
     ):
         rt = session.runtime
         registry = er.async_get(hass)
+        switch = registry.async_get_entity_id(
+            "switch", DOMAIN, "panel_bde_control_boost"
+        )
         status = registry.async_get_entity_id("sensor", DOMAIN, "panel_bde_boost_timer")
         minutes = registry.async_get_entity_id(
             "sensor", DOMAIN, "panel_bde_boost_remaining"
@@ -442,13 +475,23 @@ async def test_manual_stop_and_restart_do_not_reuse_confirmed_start(
         )
         assert hass.states.is_state(status, "active_estimated")
         assert hass.states.is_state(minutes, "30")
+        attrs = hass.states.get(switch).attributes
+        assert attrs["time_status"] == "active_estimated"
+        assert attrs["remaining_minutes"] == attrs["duration_at_start_minutes"] == 30
+        assert attrs["preset_readback_minutes"] == 30
         await receive(109.8, b"".join(cycle(COMFORT)))
+        assert hass.states.get(switch).attributes["remaining_minutes"] == 0
+        assert "duration_at_start_minutes" not in hass.states.get(switch).attributes
         assert hass.states.is_state(status, "off")
         assert hass.states.is_state(minutes, "0")
         assert rt.boost_timing.expires_at is None
         await receive(110.2, reply(0x195, 30) + reply(0x19A, 1))
         assert hass.states.is_state(status, "off")
         await receive(114.7, b"".join(cycle(BOOST)))
+        attrs = hass.states.get(switch).attributes
+        assert attrs["time_status"] == "active_unknown"
+        assert "remaining_minutes" not in attrs
+        assert "duration_at_start_minutes" not in attrs
         assert hass.states.is_state(status, "active_unknown")
         assert hass.states.is_state(minutes, "unknown")
         # Even a late journal completion for the previous run cannot bind here.

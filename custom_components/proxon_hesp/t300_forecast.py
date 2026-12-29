@@ -36,6 +36,9 @@ class HeatingForecast:
     def __init__(self) -> None:
         self._rates: deque[float] = deque(maxlen=_KEPT_CYCLES)
         self._samples: deque[_Sample] = deque(maxlen=185)
+        self._last: _Sample | None = None
+        self._bottom_peaks: deque[tuple[datetime, float]] = deque()
+        self._middle_peaks: deque[tuple[datetime, float]] = deque()
         self._eligible_since: datetime | None = None
 
     @property
@@ -54,6 +57,9 @@ class HeatingForecast:
     def reset(self) -> None:
         """A missing poll is never a stop event."""
         self._samples.clear()
+        self._last = None
+        self._bottom_peaks.clear()
+        self._middle_peaks.clear()
         self._eligible_since = None
 
     def observe(self, now: datetime, data: dict) -> datetime | None:
@@ -78,21 +84,33 @@ class HeatingForecast:
             return None
 
         sample = _Sample(now, bottom, middle, target)
-        if self._samples:
-            prev = self._samples[-1]
-            if (
-                prev.target != target
-                or not timedelta(0) < now - prev.time < MAX_GAP
-                or abs(bottom - prev.bottom) > 0.5
-                or abs(middle - prev.middle) > 0.5
-            ):
-                self.reset()
+        prev = self._last
+        if prev is not None and (
+            prev.target != target
+            or not timedelta(0) < now - prev.time < MAX_GAP
+            or abs(bottom - prev.bottom) > 0.5
+            or abs(middle - prev.middle) > 0.5
+        ):
+            self.reset()
         if not running:
             self._learn(sample)
             self.reset()
             return None
 
-        # A burst of manual cache refreshes cannot crowd out a full hour.
+        # Keep continuity and five-minute peaks at full resolution. A newer
+        # equal or higher reading always outlives the older one. At 0.1 K
+        # resolution each probe can retain at most one entry per temperature.
+        self._last = sample
+        for peaks, value in (
+            (self._bottom_peaks, bottom),
+            (self._middle_peaks, middle),
+        ):
+            while peaks and now - peaks[0][0] > 5 * _MINUTE:
+                peaks.popleft()
+            while peaks and peaks[-1][1] <= value:
+                peaks.pop()
+            peaks.append((now, value))
+        # Only the trend is thinned so a burst cannot crowd out a full hour.
         if not self._samples or now - self._samples[-1].time >= timedelta(seconds=20):
             self._samples.append(sample)
         # A single favourable reading at the edge of a plateau should not
@@ -106,9 +124,9 @@ class HeatingForecast:
         return estimate if now - self._eligible_since >= 2 * _MINUTE else None
 
     def _learn(self, stop: _Sample) -> None:
-        if not self._samples:
+        prev = self._last
+        if prev is None:
             return
-        prev = self._samples[-1]
         if (
             round(abs(stop.bottom - stop.target), 6) > 0.3
             or round(abs(prev.bottom - stop.target), 6) > 0.3
@@ -150,8 +168,8 @@ class HeatingForecast:
         gap = median(s.deficit for s in recent)
         if (
             round(median(s.deficit for s in older) - gap, 6) < 0.1
-            or round(max(s.bottom for s in recent) - current.bottom, 6) > 0.2
-            or round(max(s.middle for s in recent) - current.middle, 6) > 0.2
+            or round(self._bottom_peaks[0][1] - current.bottom, 6) > 0.2
+            or round(self._middle_peaks[0][1] - current.middle, 6) > 0.2
         ):
             return None
 

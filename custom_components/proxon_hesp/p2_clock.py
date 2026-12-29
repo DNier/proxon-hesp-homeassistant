@@ -10,27 +10,57 @@ from zoneinfo import ZoneInfo
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 
 from .bde_session import P2EntryRevision
 from .clock_journal import DAILY_SOURCES, ClockJournal
-from .clock_observation import ClockSample, check_pair, matches_dst_shift, unique_local
+from .clock_observation import (
+    ClockSample,
+    MinuteBounds,
+    check_pair,
+    matches_dst_shift,
+    unique_local,
+)
 from .const import (
     CONF_AUTO_CLOCK_SYNC,
     CONF_P2_REFERENCE_DISPLAY,
     CONF_PROFILE,
     CONF_RECONNECT_CLOCK_SYNC,
+    DOMAIN,
     PROFILE,
     STALE_SECONDS,
 )
 from .endpoint import owns_endpoint
 from .hesp.calendar import calendar_frame, calendar_payload
+from .hesp.transport import socket_input_pending
 
 _LOGGER = logging.getLogger(__name__)
 RECOVERY_GAP = 300
 MIN_SAMPLE_SPACING = 4
 MAX_RECOVERY_WINDOW = 90
 _BUTTON_READY = {"idle", "already_current", "confirmed", "aborted"}
+_TRIGGER_ENTITIES = {
+    "initial": ("switch", CONF_AUTO_CLOCK_SYNC),
+    "dst": ("switch", CONF_AUTO_CLOCK_SYNC),
+    "reconnect": ("switch", CONF_RECONNECT_CLOCK_SYNC),
+    "manual_button": ("button", "clock_sync"),
+    "scheduled_button": ("button", "clock_sync"),
+}
 _CONFIRMATION_SECONDS = 20
+COMPARISONS = ("same_minute", "device_ahead", "device_behind", "offset_transition")
+CLOCK_OBSERVATIONS = (
+    "not_checked",
+    *COMPARISONS,
+    "invalid_calendar",
+    "invalid_host_time",
+    "ambiguous_local_time",
+    "uncertain_delivery",
+    "stalled_calendar",
+    "inconsistent_samples",
+    "changed_before_send",
+    "pending_confirmation",
+    "unconfirmed",
+)
 _CALENDAR_HEADER = bytes.fromhex("2240002e03000008")
 _HEADER_PREFIXES = tuple(_CALENDAR_HEADER[:n] for n in range(1, len(_CALENDAR_HEADER)))
 
@@ -50,6 +80,21 @@ def _continuous(start, stamp, local, max_age):
     )
 
 
+class _ReconnectRevision(P2EntryRevision):
+    """Keep the original opt-in through the second sample and queued work."""
+
+    def __init__(self, clock):
+        super().__init__(clock.entry)
+        self.trigger = clock._trigger_entity(_TRIGGER_ENTITIES["reconnect"])
+
+    def current(self, clock):
+        return (
+            self.matches(clock.entry)
+            and self.trigger is not None
+            and self.trigger is clock._trigger_entity(_TRIGGER_ENTITIES["reconnect"])
+        )
+
+
 class P2Clock:
     """Keep live evidence separate from the durable outcome of the last attempt."""
 
@@ -61,17 +106,17 @@ class P2Clock:
         self._idle = asyncio.Event()
         self._idle.set()
         self._last_rx = None
-        self._recovery: tuple[float, P2EntryRevision] | None = None
+        self._recovery: tuple[float, _ReconnectRevision] | None = None
         self._first = self.latest = None
         self._batch_rollover = False
-        self._before_rollover = None
-        self._minute_since = None
+        self._minute: MinuteBounds | None = None
         self._armed = False
         self._worker = None
         self._scheduled_until = None
         self._dispatched = None
         self._echo_lost = False
         self.last_comparison = None
+        self.last_observation = {"status": "not_checked", "checked_at_utc": None}
         self.last_check = None
 
     async def open(self, entry):
@@ -111,6 +156,7 @@ class P2Clock:
             self._echo_lost = True
         self._first = self.latest = None
         self._recovery = None
+        self._observation(reason)
         self._note("receive", reason)
 
     @property
@@ -154,10 +200,47 @@ class P2Clock:
             "checked_at_utc": datetime.now(UTC).isoformat(timespec="seconds"),
         }
 
+    def _observation(self, status, sample=None):
+        """A rejected receipt must not replace the last usable comparison."""
+        when = sample.host_time.astimezone(UTC) if sample else datetime.now(UTC)
+        self.last_observation = {
+            "status": status,
+            "checked_at_utc": when.isoformat(timespec="seconds"),
+        }
+
+    def _compare(self, sample):
+        if sample.reason:
+            self._observation(sample.reason, sample)
+            return
+        local = sample.host_time
+        if sample.device.replace(tzinfo=local.tzinfo).utcoffset() != local.utcoffset():
+            status = "offset_transition"
+        elif sample.difference == 0:
+            status = "same_minute"
+        else:
+            status = "device_ahead" if sample.difference > 0 else "device_behind"
+        self._observation(status, sample)
+        self.last_comparison = {
+            "device_local": sample.device.isoformat(timespec="minutes"),
+            "device_minus_ha_minutes": sample.difference,
+            "checked_at_utc": self.last_observation["checked_at_utc"],
+            "assumed_timezone": local.tzinfo.key,
+        }
+
+    @property
+    def current_difference(self):
+        """Keep the internal timing baseline separate from the display value."""
+        if self.latest is None or self.last_observation["status"] not in COMPARISONS:
+            return None
+        return self.latest.difference
+
     def _stalled(self, sample):
-        """One displayed minute cannot span a full minute of receipts."""
-        return (
-            self._minute_since is not None and sample.stamp - self._minute_since >= 60
+        """A stalled minute stays blocked until we observe progress."""
+        return self._minute is not None and sample.stamp >= self._minute.by + 60
+
+    def _begin_progress(self, current, rollover):
+        self._minute = MinuteBounds.observed(
+            current.stamp, current.stamp, rollover=rollover
         )
 
     def received(self, now, supported, calendar_seen):
@@ -175,7 +258,7 @@ class P2Clock:
         if supported and self._armed and self.entry is not None:
             if self._last_rx is not None and now - self._last_rx >= RECOVERY_GAP:
                 self._first = self.latest = None
-                self._recovery = now + MAX_RECOVERY_WINDOW, P2EntryRevision(self.entry)
+                self._recovery = now + MAX_RECOVERY_WINDOW, _ReconnectRevision(self)
                 self._note("reconnect", "waiting_for_calendar")
             self._last_rx = now
         if self._recovery is not None and now > self._recovery[0]:
@@ -185,6 +268,7 @@ class P2Clock:
             return
         reading = self.rt.get("device_datetime")
         if reading is None:
+            self._observation("invalid_calendar")
             if self._echo_observed:
                 self._echo_lost = True
             self._first = self.latest = None
@@ -199,16 +283,15 @@ class P2Clock:
         current = ClockSample(datetime.fromisoformat(reading.value), local, now)
         previous = self.latest
         self.latest = current
-        if current.reason is None:
-            self.last_comparison = {
-                "device_local": reading.value,
-                "device_minus_ha_minutes": current.difference,
-                "checked_at_utc": local.astimezone(UTC).isoformat(timespec="seconds"),
-            }
         if (pending := self.rt._clock_pending) is not None:
+            self._observation(
+                "changed_before_send"
+                if self._dispatched is None
+                else "pending_confirmation",
+                current,
+            )
             self._first = None
-            self._before_rollover = None
-            self._minute_since = now
+            self._begin_progress(current, False)
             if self._dispatched is not None and not self._dispatch_current(
                 processed_local
             ):
@@ -229,33 +312,48 @@ class P2Clock:
                 ):
                     self._echo_lost = True
             return
-        if previous is None or now - previous.stamp >= STALE_SECONDS:
+        if previous is not None and self._stalled(current):
+            # A pause in calendar reports on the same connection cannot
+            # turn another copy of a stalled minute into a fresh baseline.
+            if current.device == previous.device:
+                self._first = self._recovery = None
+                self._observation("stalled_calendar", current)
+                self._note("receive", "stalled_calendar")
+                return
+            # The first minute in a rollover batch is also observed now.
+            # Its stalled value invalidates the batch, even if the last
+            # calendar alone would look like normal progress.
+            if rollover and current.device - previous.device == timedelta(minutes=1):
+                self.reject_batch("stalled_calendar")
+                return
+        if previous is None:
             self._first = None
-            self._before_rollover = now if rollover else None
-            self._minute_since = now
-            return
-        if current.device == previous.device and self._stalled(current):
-            # Keep the last reading so more copies cannot start a fresh pair.
-            self._first = self._recovery = None
-            self._note("receive", "stalled_calendar")
+            self._begin_progress(current, rollover)
+            self._compare(current)
             return
         if self._stalled(previous) or not current.follows(previous):
             self._first = None
-            self._before_rollover = now if rollover else None
-            self._minute_since = now
+            self._begin_progress(current, rollover)
+            self._observation(current.reason or "inconsistent_samples", current)
             if self._recovery is not None:
                 self._note("reconnect", current.reason or "inconsistent_samples")
                 self._recovery = None
             return
-        if current.device > previous.device:
-            # Each adjacent pair may straddle a minute. Two such advances
-            # need more than 60 seconds since we last saw the older minute,
-            # even if it appeared only at the start of a combined delivery.
-            if self._before_rollover is not None and now - self._before_rollover <= 60:
-                self.reject_batch("inconsistent_samples")
-                return
-            self._before_rollover = now if rollover else previous.stamp
-            self._minute_since = now
+        # Adjacent samples can look plausible while the sequence as a whole
+        # is impossible. Older observations may veto, never qualify a pair.
+        bounds = MinuteBounds.observed(now, now, rollover=rollover).follow(
+            self._minute, current.device - previous.device
+        )
+        if isinstance(bounds, str):
+            self.reject_batch(bounds)
+            return
+        self._minute = bounds
+        self._compare(current)
+        # A stale reading cannot qualify a pair, but its minute still
+        # constrains progress on this connection. Forget only the pair.
+        if now - previous.stamp >= STALE_SECONDS:
+            self._first = None
+            return
         if (
             self._first is None
             or now - self._first.stamp >= STALE_SECONDS
@@ -327,7 +425,7 @@ class P2Clock:
                     await self.journal.resolve(aligned=self._aligned(sample))
                     self._note("passive", "current_state_observed")
                 return
-            if revision is None or not revision.matches(self.entry):
+            if revision is None or not revision.current(self):
                 self._note(source, "state_changed")
                 return
             await self.rt.sync_clock(source=source)
@@ -339,7 +437,7 @@ class P2Clock:
             self.rt._notify_diagnostics()
             self.rt._notify()
 
-    def _bound(self):
+    def _current_entry(self):
         entry, rt = self.entry, self.rt
         return (
             entry is not None
@@ -353,6 +451,12 @@ class P2Clock:
             and owns_endpoint(rt.hass, entry)
             and getattr(entry, "runtime_data", None) is rt
             and not rt.hass.is_stopping
+        )
+
+    def _bound(self):
+        rt = self.rt
+        return (
+            self._current_entry()
             and rt.connected
             and not rt.receiver_closed
             and rt.writer is not None
@@ -370,7 +474,7 @@ class P2Clock:
         )
 
     def _calendar_error(self, local):
-        if self._in_flight():
+        if self._in_flight() or socket_input_pending(self.rt.writer):
             return "pending_input"
         reading = self.rt.get("device_datetime")
         current = self.latest
@@ -385,6 +489,10 @@ class P2Clock:
             return current.reason
         if self._stalled(current):
             return "stalled_calendar"
+        # A jump starts a new timing baseline. It cannot authorize a manual
+        # correction until a subsequent observation confirms its progression.
+        if self.last_observation["status"] == "inconsistent_samples":
+            return "inconsistent_samples"
         if not _continuous(current.host_time, current.stamp, local, STALE_SECONDS):
             return "host_time_changed"
         return None
@@ -530,10 +638,45 @@ class P2Clock:
         self._note(source, reason)
         raise HomeAssistantError(f"Device clock check stopped: {reason}")
 
+    def _trigger_entity(self, trigger):
+        """Bind a pending HA action to its enabled, immutable registry entry."""
+        if self.entry is None:
+            return None
+        domain, key = trigger
+        registry = er.async_get(self.rt.hass)
+        entity_id = registry.async_get_entity_id(
+            domain, DOMAIN, f"{self.entry.unique_id}_{key}"
+        )
+        entity = registry.async_get(entity_id) if entity_id else None
+        if (
+            entity is None
+            or entity.disabled_by is not None
+            or entity.config_entry_id != self.entry.entry_id
+        ):
+            return None
+        return entity
+
+    def require_trigger(self, source, control):
+        """Check the calling HA instance before saving a choice or scheduling I/O."""
+        if (
+            not self._current_entry()
+            or not self.reference
+            or control.registry_entry is None
+            or self._trigger_entity(_TRIGGER_ENTITIES[source])
+            is not control.registry_entry
+        ):
+            self._reject(source, "state_changed")
+
     async def sync(self, source):
         rt = self.rt
+        trigger = _TRIGGER_ENTITIES.get(source)
+        if source == "manual_button":
+            source = "manual"
         if rt._clock_pending is not None:
             raise HomeAssistantError("A device time update is already in progress")
+        entity = self._trigger_entity(trigger) if trigger else None
+        if trigger and entity is None:
+            self._reject(source, "state_changed")
         now = time.monotonic()
         local = datetime.now(ZoneInfo(rt.hass.config.time_zone))
         if rt._clock_last_attempt is not None and now - rt._clock_last_attempt < 30:
@@ -574,6 +717,7 @@ class P2Clock:
         writer = rt.writer
         sample = self.latest
         revision = P2EntryRevision(self.entry)
+        previous = self.journal.record
         pending = rt._clock_pending = asyncio.get_running_loop().create_future()
         self._idle.clear()
         try:
@@ -587,11 +731,15 @@ class P2Clock:
                 pending.done()
                 or rt.writer is not writer
                 or not revision.matches(self.entry)
+                # Disabling an entity leaves its saved options untouched.
+                # Re-enabling it must not revive the original reservation.
+                or (trigger and self._trigger_entity(trigger) is not entity)
                 or self.latest is not sample
                 or check.tzinfo != local.tzinfo
                 or calendar_payload(check) != calendar_payload(local)
                 or self._check(source, check)
                 or rt.get("uptime").value != before
+                or socket_input_pending(writer)
             ):
                 await self.journal.finish("aborted")
                 rt.clock_sync_status = "aborted"
@@ -609,19 +757,37 @@ class P2Clock:
             if (
                 not confirmed
                 or not self._bound()
+                or not self.reference
+                or not revision.matches(self.entry)
+                # The echo can arrive while drain still yields to HA. A
+                # revoked trigger leaves the sent attempt unresolved.
+                or (trigger and self._trigger_entity(trigger) is not entity)
                 or self.latest is None
                 or rt.writer is not writer
                 or not rt.decoder.last_calendar_valid
                 or latest is None
                 or not self.confirmable(latest.value)
+                # Keep the first echo observable while draining. Unread
+                # input can veto final acceptance, never erase that echo.
+                or socket_input_pending(writer)
             ):
                 raise HomeAssistantError("Expected device time not confirmed")
             await self.journal.finish("confirmed")
-            rt.clock_bytes_confirmed += len(frame)
-            rt.clock_sync_status = "confirmed"
-            self._note(source, "confirmed")
         except asyncio.CancelledError:
-            rt.clock_sync_status = "unconfirmed"
+            # Cancellation can reach reserve() while the filesystem write
+            # is in progress. Only a known pre-dispatch cancellation can
+            # close that reservation. A process crash leaves it unresolved.
+            if (
+                self._dispatched is None
+                and self.journal.record is not previous
+                and not self.journal.error
+                and self.journal.blocked
+            ):
+                try:
+                    await self.journal.finish("aborted")
+                except ValueError:
+                    # Preserve cancellation and the unresolved interlock.
+                    pass
             raise
         except (OSError, TimeoutError, ValueError, HomeAssistantError) as err:
             if rt.clock_sync_status == "aborted":
@@ -634,8 +800,33 @@ class P2Clock:
                 else "Could not secure the device time update"
             ) from err
         finally:
+            if rt.clock_sync_status == "waiting":
+                # The journal drains executor work before propagating even
+                # repeated cancellations. Its settled outcome is authoritative.
+                saved = self.journal.record
+                if saved is None or saved is previous:
+                    rt.clock_sync_status = "not_sent"
+                elif self.journal.error:
+                    rt.clock_sync_status = "unconfirmed"
+                else:
+                    rt.clock_sync_status = saved.status
+                    if saved.status == "confirmed":
+                        rt.clock_bytes_confirmed += len(frame)
+                self._note(source, rt.clock_sync_status)
             if not pending.done():
                 pending.cancel()
+            if self.last_observation["status"] == "pending_confirmation":
+                if (
+                    rt.clock_sync_status == "confirmed"
+                    and self.latest
+                    and not self._echo_lost
+                ):
+                    self._compare(self.latest)
+                else:
+                    self.last_observation = {
+                        **self.last_observation,
+                        "status": "unconfirmed",
+                    }
             self._dispatched = None
             self._echo_lost = False
             rt._clock_pending = None
@@ -658,6 +849,7 @@ class P2Clock:
             "reference_selected": self.reference,
             "saved_options": saved,
             "last_comparison": self.last_comparison,
+            "last_observation": self.last_observation,
             "last_check": self.last_check,
             "journal_error": self.journal.error,
             "automatic_paused": self.journal.automatic_paused,

@@ -209,6 +209,9 @@ async def test_individual_grants_and_revocation_preserve_receiver_and_capture(
         await edit(hass, entry, {GRANTS["mode"]: True})
         assert runtime.bde_permissions == {"mode"}
         assert ids(hass)["mode"] == entities["mode"]
+        assert hass.states.is_state(entities["mode"], "unavailable")
+        assert runtime.get("operating_mode").value == "comfort"
+        panel_state(runtime)
         assert hass.states.is_state(entities["mode"], "comfort")
         assert entry.runtime_data is runtime
         assert runtime.capture.reason == "recording"
@@ -301,6 +304,8 @@ async def test_native_commands_use_only_passive_state_and_do_not_predict_success
         ("fan_level", 3.0),
         ("intensive_ventilation", 0),
         ("operating_mode", 3),
+        ("raw_006c", "65000000"),
+        ("raw_006c", "45000000"),
     ],
 )
 def test_current_value_requires_exact_decoded_types(field, bad):
@@ -314,7 +319,7 @@ def test_current_value_requires_exact_decoded_types(field, bad):
         "room_temperature": 21.3,
     }
     runtime = Mock()
-    runtime.validated_input.side_effect = lambda name: Reading(name, values[name])
+    runtime.control_input.side_effect = lambda name: Reading(name, values[name])
     assert bde_current_value(runtime, "mode") == "comfort"
     assert bde_current_value(runtime, "boost") is False
     assert bde_current_value(runtime, "target") == 21.0
@@ -386,8 +391,11 @@ async def test_expired_compressor_sample_blocks_even_before_the_ha_sweep(hass, f
 
 @pytest.mark.parametrize("operation", ["disable", "remove"])
 async def test_retiring_control_stops_only_its_pending_action(
-    hass, frames, operation, tmp_path
+    hass, frames, operation, tmp_path, monkeypatch
 ):
+    from custom_components.proxon_hesp.hesp import transport
+
+    monkeypatch.setattr(transport, "select", Mock(return_value=([], [], [])))
     hass.config.config_dir = str(tmp_path)
     async with setup_panel(hass, frames, {REF: True, **ALL}) as (entry, command):
         runtime = entry.runtime_data

@@ -13,19 +13,31 @@ from math import isclose
 from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 
-from .bde_display import SETTING_READBACKS, BdeDisplay
+from .bde_controls import visible_controls
+from .bde_display import FAN_FEEDBACK_SIZES, SETTING_READBACKS, SOURCE_KEYS, BdeDisplay
 from .bde_session import BdeSession
 from .boost_response import BoostFanResponse
-from .boost_timing import BoostTiming
+from .boost_timing import BOOST_SOURCES, BoostTiming
 from .capture import DURATION, Capture
-from .const import DOMAIN, FAN_CURVE_TOLERANCE, PROFILE, STALE_SECONDS
+from .const import (
+    BDE_CONTROL_OPTIONS,
+    DOMAIN,
+    FAN_CURVE_TOLERANCE,
+    PROFILE,
+    STALE_SECONDS,
+)
+from .cooling_observation import CoolingObservation
 from .event_capture import EventCapture
 from .fan_observation import FanObservation
 from .heat_recovery import HeatRecoveryEstimate
+from .hesp.bde_ptc import PtcObservation
 from .hesp.decoder import (
     BDE_BOOST_KEY,
+    BDE_COOLING_KEY,
+    BDE_COOLING_REPORT,
     BDE_DURATION_KEY,
     BDE_FAN_LEVELS,
+    CONTROLLER_FAN_LEVELS,
     Decoder,
     Reading,
     Statistics,
@@ -39,18 +51,37 @@ _LOGGER = logging.getLogger(__name__)
 # immediate rescheduling if the event loop wakes a timer slightly early.
 _BDE_EXPIRY_MARGIN = 0.001
 _DIRECT_REPLIES = frozenset({BDE_BOOST_KEY, *SETTING_READBACKS, *BDE_FAN_LEVELS})
+_COOLING_WORDS = (BDE_COOLING_KEY, BDE_COOLING_REPORT)
+_LEVEL_BY_RAW_WORD = {
+    code.to_bytes(4, "little").hex(): level
+    for code, level in CONTROLLER_FAN_LEVELS.items()
+}
+_OBSERVER_ONLY = _DIRECT_REPLIES.union(_COOLING_WORDS)
+_PANEL_INPUTS = _DIRECT_REPLIES.union(
+    SOURCE_KEYS, FAN_FEEDBACK_SIZES, {"fan_level", "intensive_ventilation"}
+)
+_PANEL_STATES = frozenset(
+    {
+        "bde_operating_display",
+        "bde_green_led",
+        "controller_fan_level",
+        "bde_eco_selection",
+        "fan_level_comparison",
+    }
+)
 
 # These consumers need the most recent validated sample of each input.
 # An older, still fresh sensor value cannot replace a rejected measurement.
-_INPUT_BY_SOURCE = {
-    "temperatures": "temperature_fresh",
-    "fan_speeds": "fan_supply_rpm",
-    "raw_051c": "compressor_rpm",
-    "target_temperature": "target_temperature",
-    "room_temperature": "room_temperature",
-    "operating_mode": "operating_mode",
-    "fan_level": "fan_level",
-    "intensive_ventilation": "intensive_ventilation",
+_INPUTS_BY_SOURCE = {
+    "temperatures": ("temperature_fresh",),
+    "fan_speeds": ("fan_supply_rpm", "fan_extract_rpm"),
+    "fan_controls": ("fan_supply_control", "fan_extract_control"),
+    "raw_051c": ("compressor_rpm",),
+    "target_temperature": ("target_temperature",),
+    "room_temperature": ("room_temperature",),
+    "operating_mode": ("operating_mode",),
+    "fan_level": ("fan_level",),
+    "intensive_ventilation": ("intensive_ventilation",),
 }
 
 
@@ -87,7 +118,8 @@ class ProxonRuntime:
         self.connected = False
         self.values: dict[str, tuple[Reading, float]] = {}
         self._rejected_inputs: set[str] = set()
-        self.listeners: dict[Callable[[], None], str | None] = {}
+        self.listeners: dict[Callable[[], None], frozenset[str] | None] = {}
+        self._last_control_visibility: frozenset[str] = frozenset()
         self._failed_listeners: set[Callable[[], None]] = set()
         self.ready = asyncio.Event()
         self.last_error: str | None = None
@@ -100,6 +132,7 @@ class ProxonRuntime:
             enabled=p2_reference_display and profile == PROFILE
         )
         self._observation_changed = False
+        self._observed_sources: set[str] = set()
         self.previous_stats = Statistics()
         self.task: asyncio.Task | None = None
         self.timer: asyncio.TimerHandle | None = None
@@ -116,10 +149,14 @@ class ProxonRuntime:
         self.clock = P2Clock(self)
         self._clock_last_attempt: float | None = None
         self._bde_session = BdeSession(self, p2_reference_display)
+        self._reference_since: float | None = None
+        self.cooling_observation = CoolingObservation()
+        self.ptc_observation = PtcObservation()
         self.decoder = self._new_decoder()
         self.boost_timing = BoostTiming()
         self.boost_response = BoostFanResponse()
         self._received_at: float | None = None
+        self._latest_delivery: float | None = None
         self._delivery_size = 0
         self._batch_since: float | None = None
         self._tail_times: list[float | None] = []
@@ -132,7 +169,30 @@ class ProxonRuntime:
         return Decoder(
             self._observe_validated_frame,
             on_validated_packet=self._bde_session.observe_reservation,
+            on_rejected_candidate=self._reject_candidate,
         )
+
+    def _reject_candidate(self, source: str) -> None:
+        """Withdraw uncertain evidence without publishing a damaged value."""
+        self.cooling_observation.reject(source)
+        if not self._bde_session.reference:
+            return
+        now = time.monotonic()
+        if not self._bde_session.reject_candidate(source, now):
+            if source == "fan_speeds":
+                # A damaged speed frame breaks the trial evidence even though
+                # the speed measurement is not a command prerequisite.
+                self.boost_response.observe(source, [], None, now)
+            return
+        self._observed_sources.add(source)
+        self._observation_changed = True
+        self.fan_observation.observe(
+            source, [], None, processed_at=now, delivery_at=self._received_at
+        )
+        self.boost_timing.reject(source, received_at=self._received_at)
+        self.boost_response.observe(source, [], None, now)
+        if source in _DIRECT_REPLIES:
+            self.bde_display.observe(source, [], now)
 
     @property
     def bde_permissions(self) -> frozenset[str]:
@@ -181,17 +241,25 @@ class ProxonRuntime:
         finally:
             self.task = None
             retain_captures(self, entry)
+        self._clear_received_state()
+        self.listeners.clear()
+        self.diagnostic_listeners.clear()
+        self._failed_listeners.clear()
+
+    def _clear_received_state(self) -> None:
+        """Invalidate observations without losing counters or stored recordings."""
         self.connected = False
+        self._reader = None
+        self._latest_delivery = None
         self.bde_display.reset()
         self.boost_timing.reset()
         self.boost_response.reset()
+        self.cooling_observation.reset()
+        self.ptc_observation.reset()
         self.fan_observation.reset()
         self.heat_recovery.reset()
         self.values.clear()
         self._rejected_inputs.clear()
-        self.listeners.clear()
-        self.diagnostic_listeners.clear()
-        self._failed_listeners.clear()
 
     async def _run(self) -> None:
         delay = 1
@@ -286,19 +354,9 @@ class ProxonRuntime:
                 self.last_error = type(err).__name__
                 _LOGGER.debug("Receiver reconnect: %s", self.last_error)
             finally:
-                self._reader = None
+                # Also handle receivers that did not publish a writer. Report
+                # the final error once the transport has finished closing.
                 self._set_writer(None)
-                self.connected = False
-                self.bde_display.reset()
-                self.boost_timing.reset()
-                self.boost_response.reset()
-                self.fan_observation.reset()
-                self.heat_recovery.reset()
-                self.values.clear()
-                self._rejected_inputs.clear()
-                self.event_capture.disconnect()
-                self.capture.stop("disconnected")
-                self._notify()
                 self._notify_diagnostics()
             for name, value in asdict(self.decoder.stats).items():
                 setattr(
@@ -321,22 +379,37 @@ class ProxonRuntime:
         )
         return now if since is None else since
 
+    def _panel_receipt(self, received: float | None) -> float | None:
+        """A read already queued when the panel was selected cannot qualify."""
+        if self._reference_since is None or (
+            received is not None and received > self._reference_since
+        ):
+            return received
+        return None
+
     def _observe_validated_frame(self, source: str, readings: list[Reading]) -> None:
+        # A rejected field can withdraw a derived state without producing a
+        # Reading. Keep the sources of all frames in this read, in particular
+        # when a later, unrelated frame would otherwise hide the rejection.
+        self._observed_sources.add(source)
         # The decoder notifies before consuming this frame. If it holds
         # more bytes than this read supplied, the frame began earlier.
         retained = len(self.decoder.buffer) - self._delivery_size
         split_frame = retained > 0
-        if 0 < retained <= len(self._tail_times) and source not in _DIRECT_REPLIES:
-            # Direct panel replies are observed but never enter receive()'s
+        since = self._batch_since
+        if 0 < retained <= len(self._tail_times) and source not in _OBSERVER_ONLY:
+            # Diagnostic frames are observed but never enter receive()'s
             # list of periodic readings. One packet can yield several values.
-            self._fragment_times.extend([self._tail_times[-retained]] * len(readings))
+            since = self._tail_times[-retained]
+            self._fragment_times.extend([since] * len(readings))
         if source == "uptime":
             self._calendar_seen = True
             self._split_calendar |= split_frame
             self._bad_calendar_batch |= not self.decoder.last_calendar_valid
             self._observation_changed = True
         # Inspect in wire order, including empty results in a multi-frame read.
-        if key := _INPUT_BY_SOURCE.get(source):
+        # Each fan channel can be rejected independently in the same frame.
+        for key in _INPUTS_BY_SOURCE.get(source, ()):
             if any(reading.key == key for reading in readings):
                 self._rejected_inputs.discard(key)
             else:
@@ -346,27 +419,57 @@ class ProxonRuntime:
         # Publish only after the receive loop has cached this batch's readings.
         now = time.monotonic()
         # A checksum completed in a later read does not date the whole frame.
-        received = None if split_frame else self._received_at
+        received = None if split_frame else self._panel_receipt(self._received_at)
+        if self._bde_session.reference:
+            self.cooling_observation.observe(source, readings, received, now)
+        if source in _COOLING_WORDS:
+            return
         if self._bde_session.reference:
             self._bde_session.observe_setting(source, readings, received, now)
             self.boost_response.observe(source, readings, received, now)
-            self.boost_timing.observe(source, readings, received, processed_at=now)
+            self.boost_timing.observe(
+                source,
+                readings,
+                received,
+                processed_at=now,
+                preset_code=self.decoder.duration_code,
+                latest_delivery=self._latest_delivery,
+                # Validated 124000/0195 has eight header bytes, one value and
+                # two checksum bytes. Split frames already lack a receipt.
+                preset_isolated=self._delivery_size == 11,
+            )
             # An unmapped preset can cancel the estimate while leaving
             # both the flag deadline and the confirmed start duration intact.
             self._observation_changed |= source == BDE_DURATION_KEY
             self._observation_changed |= self.fan_observation.observe(
-                source, readings, received, processed_at=now
+                source,
+                readings,
+                received,
+                processed_at=now,
+                delivery_at=self._received_at,
             )
         if source in _DIRECT_REPLIES:
-            # Clear just this reply if its transport time is ambiguous. The
-            # direct diagnostics must expire even when HA resumes late.
-            if received is None or not 0 <= now - received < STALE_SECONDS:
+            # A rejected value can already have removed the older sample.
+            # Compare with the delivery order, even when the cache is empty.
+            if (
+                received is None
+                or received != self._latest_delivery
+                or not 0 <= now - received < STALE_SECONDS
+            ):
                 self.bde_display.observe(source, [], now)
             else:
                 self.bde_display.observe(source, readings, received)
         else:
-            self._observation_changed |= self.bde_display.observe(source, readings, now)
-        self._observation_changed |= self.heat_recovery.observe(source, readings, now)
+            # Derived states and the regular sensor cache must age from the
+            # same first bytes. Only the direct observers above need an exact,
+            # unambiguous callback. Decoding a late checksum adds no lifetime.
+            stamp = now if since is None else since
+            self._observation_changed |= self.bde_display.observe(
+                source, readings, stamp
+            )
+            self._observation_changed |= self.heat_recovery.observe(
+                source, readings, stamp
+            )
         if (
             self.timer is not None
             and previous_deadlines != self._observation_deadlines()
@@ -442,12 +545,17 @@ class ProxonRuntime:
         enabled = enabled and self.profile == PROFILE
         if self._bde_session.reference != enabled:
             self._bde_session.disconnect()
+            # Keep telemetry and captures, but never let selecting the panel
+            # again clear a veto and immediately reuse its old prerequisites.
+            self._reference_since = time.monotonic() if enabled else None
         self._bde_session.reference = enabled
         if not enabled:
             self._bde_session.configure(frozenset())
         if self.bde_display.configure_p2_reference(enabled):
             self.boost_timing.reset()
             self.boost_response.reset()
+            self.cooling_observation.reset()
+            self.ptc_observation.reset()
             self.fan_observation.reset()
             self.heat_recovery.enabled = enabled
             self.heat_recovery.reset()
@@ -457,13 +565,20 @@ class ProxonRuntime:
 
     @callback
     def _set_writer(self, writer) -> None:
-        if self.writer is not writer:
+        previous = self.writer
+        if previous is not writer:
             self._bde_session.disconnect()
-            self.boost_timing.reset()
-            self.boost_response.reset()
-            self.fan_observation.reset()
             self.clock.disconnect()
-        self.writer = writer
+            self.writer = writer
+        # open_receiver withdraws the writer before awaiting wait_closed().
+        # Publish the loss immediately, once per stream, including replacement.
+        replaced = previous is not None and previous is not writer
+        if self.connected and (writer is None or replaced):
+            self._clear_received_state()
+            self.event_capture.disconnect()
+            self.capture.stop("disconnected")
+            self._notify()
+            self._notify_diagnostics()
 
     @property
     def pending_input(self) -> bool:
@@ -494,6 +609,7 @@ class ProxonRuntime:
     ) -> None:
         # A queued or merged read cannot establish a new receipt timestamp.
         self._received_at = received_at
+        self._observed_sources.clear()
         # Keep one timestamp per byte only for the decoder's short suffix.
         # It can span many reads and contain discarded bytes before a header.
         tail = len(self.decoder.buffer)
@@ -512,15 +628,33 @@ class ProxonRuntime:
             self._bde_session.feed(data, None, batch=reader.batch)
         else:
             self._bde_session.feed(data, received_at)
+        if self._bde_session.reference:
+            receipt = self._panel_receipt(received_at)
+            # A merged read has no single timestamp. Its last callback can
+            # still rule out an earlier delivery, never date an individual reply.
+            bound = receipt
+            if isinstance(reader, ReceiptReader) and reader.batch is not None:
+                bound = reader.batch.last
+            if bound is not None and (
+                self._latest_delivery is None or bound > self._latest_delivery
+            ):
+                self._latest_delivery = bound
+            self.cooling_observation.receive(data, receipt)
+            self.ptc_observation.receive(data, receipt)
         self.capture.feed(data)
         self.event_capture.feed(data)
 
     @callback
     def listen(
-        self, listener: Callable[[], None], *, source: str | None = None
+        self,
+        listener: Callable[[], None],
+        *,
+        source: str | frozenset[str] | None = None,
     ) -> Callable[[], None]:
-        """Subscribe to one directly measured field or every derived-state update."""
-        self.listeners[listener] = source
+        """Notify once per receive for any subscribed input, or all if omitted."""
+        self.listeners[listener] = (
+            frozenset((source,)) if isinstance(source, str) else source
+        )
 
         def remove() -> None:
             self.listeners.pop(listener, None)
@@ -548,16 +682,60 @@ class ProxonRuntime:
         # frame. Also invalidate stale fields between the regular sweeps.
         # Disconnect, expiry and configuration still update all.
         sources = None
+        # A previous display projection only selects listeners. It is never
+        # used to read a value, grant permission or approve an operation.
+        access = visible_controls(self, self._bde_session.entry)
         if readings is not None:
             sources = {r.key for r in readings}
+            sources.update(
+                BDE_CONTROL_OPTIONS[k] for k in access ^ self._last_control_visibility
+            )
+            # A rejected measurement can withdraw a control even if the
+            # decoder only returned unrelated readings from the same block.
+            # Do not publish the previous sensor value as a fresh sample.
+            if self._rejected_inputs and any(
+                key in self._rejected_inputs
+                for source in self._observed_sources
+                for key in _INPUTS_BY_SOURCE.get(source, ())
+            ):
+                sources.update(BDE_CONTROL_OPTIONS.values())
             if "raw_118000_01f8" in sources:
                 sources.add("intensive_ventilation")
-            cutoff = time.monotonic() - STALE_SECONDS
+            now = time.monotonic()
+            cutoff = now - STALE_SECONDS
             sources.update(
-                k for k, (_, stamp) in self.values.items() if stamp <= cutoff
+                k
+                for k, (_, stamp) in self.values.items()
+                if stamp <= cutoff or stamp > now
             )
-        for listener, source in tuple(self.listeners.items()):
-            if sources is None or source is None or source in sources:
+            if "uptime" in self._observed_sources:
+                sources.add("device_datetime")
+            # A timer can run after a pending read. In that case even an
+            # unrelated receive must refresh an expiring indication.
+            expired = any(
+                t is not None and t <= now for t in self._observation_deadlines()
+            )
+            if (
+                expired
+                or not self._observed_sources.isdisjoint(_PANEL_INPUTS)
+                or "intensive_ventilation" in sources
+            ):
+                sources.update(_PANEL_STATES)
+            # Stored Eco level (0196) is independent of the boost timer.
+            if (
+                expired
+                or not self._observed_sources.isdisjoint(BOOST_SOURCES)
+                or "intensive_ventilation" in sources
+            ):
+                sources.update(("bde_boost_timer", "bde_boost_remaining"))
+        self._last_control_visibility = access
+        for listener, inputs in tuple(self.listeners.items()):
+            if (
+                sources is None
+                or inputs is None
+                or not inputs.isdisjoint(sources)
+                or listener in self._failed_listeners
+            ):
                 self._notify_listener(listener)
 
     @callback
@@ -642,6 +820,14 @@ class ProxonRuntime:
         """Only use a field when its latest validated source frame supplied it."""
         return None if key in self._rejected_inputs else self.get(key)
 
+    def control_input(self, key: str) -> Reading | None:
+        """Only accept telemetry received after the current panel selection."""
+        if self._reference_since is not None:
+            sample = self.values.get(key)
+            if sample is None or sample[1] <= self._reference_since:
+                return None
+        return self.validated_input(key)
+
     def get_heat_recovery_estimate(self) -> int | None:
         """Read the passive estimate within the currently connected session."""
         if not self.connected:
@@ -672,9 +858,18 @@ class ProxonRuntime:
                 return level, "derived_status_word"
             return self.bde_display.comfort_fan_level(now)
         reading = self._reading_at("controller_fan_level", now)
-        if reading is not None:
-            return reading.value, "reported_status_word"
-        return None, None
+        # A valid but unmapped 0208 updates only the raw word. The cache
+        # still holds the last decoded stage, even in the same TCP delivery.
+        # Only the latest complete word can support that generic stage.
+        if reading is None or (
+            self._bde_session.reference
+            and (
+                status is None
+                or _LEVEL_BY_RAW_WORD.get(status[0].value) != reading.value
+            )
+        ):
+            return None, None
+        return reading.value, "reported_status_word"
 
     def fan_control(self, direction: str) -> dict:
         """Describe a received control and how it matches its curve."""
@@ -716,6 +911,18 @@ class ProxonRuntime:
             "status": status,
         }
 
+    def _boost_fan_state(self, now: float) -> dict | None:
+        """Report current cyclic levels independently of the stored boost edges."""
+        if not self.connected or not self._bde_session.reference:
+            return None
+        requested = self.control_input("fan_level")
+        controller, basis = self.controller_fan_level(now)
+        return {
+            "requested": requested.value if requested is not None else None,
+            "controller": controller,
+            "controller_basis": basis,
+        }
+
     def diagnostics(self) -> dict:
         now = time.monotonic()
         counters = {
@@ -723,7 +930,15 @@ class ProxonRuntime:
             for name, value in asdict(self.decoder.stats).items()
         }
         controls = self._bde_session.diagnostics()
-        rejected = self._rejected_inputs - {"temperature_fresh", "fan_supply_rpm"}
+        # An ACK, a new selection or EOF may already have reached the reader
+        # while the old permission comparisons are still in memory.
+        permissions_current = (
+            self.connected
+            and self._bde_session.reference
+            and not self.pending_input
+            and not self.receiver_closed
+        )
+        rejected = self._rejected_inputs - {"temperature_fresh"}
         if rejected:
             controls["rejected_inputs"] = sorted(rejected)
         return {
@@ -752,9 +967,38 @@ class ProxonRuntime:
             BDE_BOOST_KEY: (
                 self.bde_display.boost_readback(now) if self.connected else None
             ),
+            "bde_cooling": (
+                self.cooling_observation.snapshot(now) if permissions_current else None
+            ),
+            "bde_ptc_pair": (
+                self.ptc_observation.snapshot(now, STALE_SECONDS)
+                if permissions_current
+                else None
+            ),
+            "bde_permission_comparison": (
+                self.ptc_observation.permission_comparison(now, STALE_SECONDS)
+                if permissions_current
+                else None
+            ),
             "bde_boost_timer": self.boost_status(),
+            "bde_boost_preset_comparison": (
+                self.boost_timing.preset_comparison(now)
+                if self.connected and self._bde_session.reference
+                else None
+            ),
             "bde_boost_series": (
                 self.boost_response.series(now)
+                if self.connected and self._bde_session.reference
+                else None
+            ),
+            "bde_boost_compressor": (
+                self.boost_response.compressor(now)
+                if self.connected and self._bde_session.reference
+                else None
+            ),
+            "bde_boost_fan_state": self._boost_fan_state(now),
+            "bde_boost_trial_context": (
+                self.boost_response.trial_context(now)
                 if self.connected and self._bde_session.reference
                 else None
             ),
@@ -773,6 +1017,11 @@ class ProxonRuntime:
                 if self.connected and self._bde_session.reference
                 else None
             ),
+            "bde_boost_duration_comparison": (
+                self.boost_timing.duration_comparison(now)
+                if self.connected and self._bde_session.reference
+                else None
+            ),
             **{
                 key: self.bde_display.setting_readback(key, now)
                 if self.connected
@@ -783,7 +1032,12 @@ class ProxonRuntime:
                 key: self.bde_display.fan_readback(key, now) if self.connected else None
                 for key in BDE_FAN_LEVELS
             },
-            "fresh_keys": sorted(key for key in self.values if self.get(key)),
+            # A context-qualified level may never have had a generic reading.
+            "fresh_keys": sorted(
+                key
+                for key in self.values.keys() | {"controller_fan_level"}
+                if self.get(key)
+            ),
             "fan_control": {
                 direction: self.fan_control(direction)
                 for direction in ("supply", "extract")

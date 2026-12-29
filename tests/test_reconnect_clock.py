@@ -128,6 +128,9 @@ async def gateway(
     monkeypatch.setattr(p2_clock, "time", clock)
     monkeypatch.setattr("custom_components.proxon_hesp.hesp.transport.time", clock)
     monkeypatch.setattr(
+        "custom_components.proxon_hesp.hesp.transport.select", lambda *_: ([], [], [])
+    )
+    monkeypatch.setattr(
         "custom_components.proxon_hesp.hesp.transport.open_stream", peer.connect
     )
     entry = peer.entry = MockConfigEntry(

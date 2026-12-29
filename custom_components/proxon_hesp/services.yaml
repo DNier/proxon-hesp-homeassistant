@@ -31,6 +31,14 @@ get_p2_receive_timing:
       selector:
         config_entry:
           integration: proxon_hesp
+    observe_readiness:
+      default: false
+      selector:
+        boolean:
+    observe_boost_sequence:
+      default: false
+      selector:
+        boolean:
 reconcile_bde_eco_level:
   fields:
     config_entry_id:

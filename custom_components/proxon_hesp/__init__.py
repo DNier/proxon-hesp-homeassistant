@@ -3,6 +3,7 @@
 from pathlib import Path
 from types import MappingProxyType
 
+from homeassistant.auth import EVENT_USER_REMOVED, EVENT_USER_UPDATED
 from homeassistant.components import frontend
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState, ConfigSubentry
@@ -143,6 +144,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ProxonConfigEntry) -> bo
         await runtime.stop()
         raise
     entry.async_on_unload(entry.add_update_listener(async_update_entry))
+    for event_type in (EVENT_USER_UPDATED, EVENT_USER_REMOVED):
+        entry.async_on_unload(
+            hass.bus.async_listen(event_type, runtime._bde_session.user_changed)
+        )
     return True
 
 
@@ -185,6 +190,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: ProxonConfigEntry) -> b
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Drop the obsolete repair without releasing pending device operations."""
+    from .t300_acquisition import forget_failed_capture
+
+    forget_failed_capture(hass, entry.entry_id)
     forget_captures(hass, entry)
     clear_history_warning(hass, entry)
 

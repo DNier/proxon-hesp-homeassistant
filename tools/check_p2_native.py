@@ -10,6 +10,7 @@ import shutil
 import struct
 import sys
 import tempfile
+from datetime import UTC, datetime, timedelta
 from importlib.metadata import version
 from pathlib import Path
 from types import MappingProxyType
@@ -29,6 +30,7 @@ def telemetry(mode, *, status="1a100080"):
         (
             frame("224000", 0x006C, bytes.fromhex("25000000")),
             frame("224000", 0x051C, bytes(4)),
+            frame("118000", 0x0226, struct.pack("<f", 21.25)),
             frame("118000", 0x0227, struct.pack("<f", 21.0)),
             frame("118000", 0x020A, mode.to_bytes(2, "little")),
             frame("224000", 0x0208, bytes.fromhex(status)),
@@ -80,6 +82,7 @@ async def check(directory):
     from custom_components.proxon_hesp.diagnostics import (
         async_get_config_entry_diagnostics,
     )
+    from custom_components.proxon_hesp.hesp.calendar import calendar_payload
 
     assert Path(source).is_relative_to(directory), "wrong integration checkout"
 
@@ -91,7 +94,16 @@ async def check(directory):
         done = asyncio.Event()
         connections.append((writer, done))
         try:
-            writer.write(telemetry(3 if len(connections) == 1 else 2))
+            mode = 3 if len(connections) == 1 else 2
+            cooling = (mode - 2).to_bytes(2, "little")
+            # One mode report and two equal words do not bracket a selection.
+            # Check this independently on both sides of the HA reload.
+            writer.write(
+                telemetry(mode)
+                + frame("118000", 0x022C, cooling)
+                + frame("124000", 0x022A, cooling)
+                + frame("118000", 0x022A, struct.pack("<f", 21.0))
+            )
             await writer.drain()
             while data := await reader.read(1024):
                 observed.extend(data)
@@ -135,21 +147,138 @@ async def check(directory):
         finally:
             unsubscribe()
 
-    def check_comparison(entity, status, controller):
+    def check_comparison(entity, status, controller, *, selection_match=None):
         state = hass.states.get(entity)
         assert state.state == status
         assert state.attributes["requested_level"] == 3
         assert state.attributes["controller_level"] == controller
+        if selection_match is None:
+            assert "stored_level" not in state.attributes
+            assert "selection_match" not in state.attributes
+        else:
+            assert state.attributes["stored_level"] == 3
+            assert state.attributes["selection_match"] == selection_match
 
-    async def require_mode(entity, mode, context):
+    async def require_result(entity, expected, context):
         return await hass.services.async_call(
             DOMAIN,
             "require_bde_result",
-            {"control": entity, "expected": mode},
+            {"control": entity, "expected": expected},
             context=context,
             blocking=True,
             return_response=True,
         )
+
+    async def check_return_to_comfort(selector):
+        target = registry.async_get_entity_id(
+            "number", DOMAIN, "native_panel_bde_control_target"
+        )
+        boost = registry.async_get_entity_id(
+            "switch", DOMAIN, "native_panel_bde_control_boost"
+        )
+        assert boost and hass.states.is_state(boost, "off")
+        assert target and hass.states.is_state(target, "21.0")
+        await deliver(telemetry(2), selector, "eco_winter")
+        # 0227 precedes 020A in telemetry(). This one can still belong to Eco.
+        await deliver(telemetry(3), selector, "comfort")
+        assert hass.states.is_state(target, "unavailable")
+        assert hass.states.is_state(boost, "unavailable")
+
+        async def repeat_off(context):
+            await hass.services.async_call(
+                "switch",
+                "turn_off",
+                {"entity_id": boost},
+                blocking=True,
+                context=context,
+            )
+
+        async def set_and_check(value):
+            context = Context(user_id=owner.id)
+            await hass.services.async_call(
+                "number",
+                "set_value",
+                {"entity_id": target, "value": value},
+                blocking=True,
+                context=context,
+            )
+            report = await async_get_config_entry_diagnostics(hass, entry)
+            assert report["bde_controls"]["reservations_started"] == 0
+            assert report["application_bytes_sent"] == 0 and not observed
+            return await require_result(target, str(value), context)
+
+        # HA can skip an unavailable number without raising. A follow-up
+        # must still fail explicitly for that service call's context.
+        try:
+            await set_and_check(21.0)
+        except HomeAssistantError as error:
+            assert error.translation_key == "bde_result_missing"
+        else:
+            raise AssertionError("Previous mode's target authorized a follow-up")
+        # A fresh setpoint alone does not establish the running fan level.
+        # The peer has not reported 00D7 yet.
+        await deliver(frame("118000", 0x0227, struct.pack("<f", 20.5)), target, "20.5")
+        try:
+            await set_and_check(20.5)
+        except HomeAssistantError as error:
+            assert error.translation_key == "bde_control_panel_conflict"
+        else:
+            raise AssertionError("Missing drive report confirmed the target")
+        report = await async_get_config_entry_diagnostics(hass, entry)
+        assert report["bde_controls"]["panel_conflict"] == "fan_controls"
+        assert report["bde_controls"]["reservations_started"] == 0
+        assert report["application_bytes_sent"] == 0 and not observed
+        # Apply the drive observation before the next, observable setpoint edge.
+        await deliver(
+            frame("224000", 0x00D7, struct.pack("<ff", 5200, 5200))
+            + frame("124000", 0x0195, bytes([60]))
+            + frame("118000", 0x0227, struct.pack("<f", 21.0)),
+            target,
+            "21.0",
+        )
+        assert (await set_and_check(21.0))["status"] == "unchanged"
+        assert hass.states.is_state(boost, "off")
+        refused = Context(user_id=owner.id)
+        try:
+            await repeat_off(refused)
+        except HomeAssistantError as error:
+            assert error.translation_key == "bde_control_panel_conflict"
+        else:
+            raise AssertionError("Unexpected duration confirmed a repeated OFF")
+        report = await async_get_config_entry_diagnostics(hass, entry)
+        assert report["bde_controls"]["panel_conflict"] == "duration"
+        assert report["bde_controls"]["reservations_started"] == 0
+        assert report["application_bytes_sent"] == 0 and not observed
+        await deliver(
+            frame("124000", 0x0195, bytes([30]))
+            + frame("118000", 0x0227, struct.pack("<f", 20.5)),
+            target,
+            "20.5",
+        )
+        assert (await set_and_check(20.5))["status"] == "unchanged"
+        # The mode selector is available only at the reference value.
+        await deliver(frame("118000", 0x0227, struct.pack("<f", 21.0)), target, "21.0")
+        assert hass.states.is_state(selector, "comfort")
+        retry = Context(user_id=owner.id)
+        await repeat_off(retry)
+        assert (await require_result(boost, "off", retry))["status"] == "unchanged"
+
+        # No visible mode switch is needed. A rejected 020A followed by
+        # Comfort in one delivery also breaks the binding to the old 0227.
+        await deliver(
+            frame("118000", 0x020A, b"\xff\xff") + frame("118000", 0x020A, b"\x03\x00"),
+            target,
+            "unavailable",
+        )
+        assert hass.states.is_state(selector, "comfort")
+        try:
+            await set_and_check(21.0)
+        except HomeAssistantError as error:
+            assert error.translation_key == "bde_result_missing"
+        else:
+            raise AssertionError("Rejected mode restored an older target")
+        await deliver(frame("118000", 0x0227, struct.pack("<f", 20.5)), target, "20.5")
+        assert (await set_and_check(20.5))["status"] == "unchanged"
 
     async with await asyncio.start_server(responder, local, 0) as server:
         port = server.sockets[0].getsockname()[1]
@@ -194,6 +323,18 @@ async def check(directory):
                 await select(selector, other, "bde_control_mode_preservation")
                 report = await async_get_config_entry_diagnostics(hass, entry)
                 assert report["bde_mode_readback"]["mode"] == current
+                # Both the no-op and the refusal precede reservation, even
+                # after HA reloads the same entry in another observed mode.
+                assert report["bde_controls"]["reservations_started"] == 0
+                assert report["bde_controls"]["handoff_rejections"] == {}
+                cooling = report["bde_cooling"]
+                expected = int(current == "comfort")
+                assert cooling["readback"]["value"] == expected
+                assert cooling["report"]["value"] == expected
+                assert cooling["comparison"] is None
+                assert cooling["comfort_selection_at_readback"] is None
+                assert report["statistics"]["bde_cooling_replies"] == 1
+                assert report["statistics"]["bde_cooling_reports"] == 1
                 snapshot = await hass.services.async_call(
                     DOMAIN,
                     "get_p2_receive_timing",
@@ -215,7 +356,14 @@ async def check(directory):
                     "interrupted_by_clock": False,
                     "timing": report["bde_controls"]["timing"],
                 }
-                assert snapshot["timing"]["receives"] > 0
+                timing = snapshot["timing"]
+                assert timing["receives"] > 0
+                assert timing["complete_bundles"] == (
+                    timing["bundles_one_callback"]
+                    + timing["bundles_multiple_callbacks"]
+                    + timing["bundles_unknown_callbacks"]
+                )
+                assert timing["timing_candidates"] == 0
                 assert not observed
                 assert report["bde_controls"]["mode_refusal"]["status"] == "not_sent"
                 assert report["application_bytes_sent"] == 0
@@ -238,10 +386,25 @@ async def check(directory):
                 remaining = registry.async_get_entity_id(
                     "sensor", DOMAIN, "native_panel_bde_boost_remaining"
                 )
+                clock = registry.async_get_entity_id(
+                    "sensor", DOMAIN, "native_panel_device_clock_check_status"
+                )
+                difference = registry.async_get_entity_id(
+                    "sensor", DOMAIN, "native_panel_device_clock_difference"
+                )
                 assert stored and comparison and timer and remaining
+                assert clock and difference
                 if current == "comfort":
                     assert hass.states.is_state(eco, "unavailable")
-                    for sensor in (stored, comparison, timer, remaining):
+                    await check_return_to_comfort(selector)
+                    for sensor in (
+                        stored,
+                        comparison,
+                        timer,
+                        remaining,
+                        clock,
+                        difference,
+                    ):
                         assert registry.async_get(sensor).disabled
                         registry.async_update_entity(sensor, disabled_by=None)
                     continue
@@ -263,7 +426,7 @@ async def check(directory):
                 assert report["bde_controls"]["panel_conflict"] == "operating_mode"
                 await deliver(telemetry(2), comparison, "matching")
                 try:
-                    await require_mode(selector, current, ctx)
+                    await require_result(selector, current, ctx)
                 except HomeAssistantError as error:
                     assert error.translation_key == "bde_result_missing"
                 else:
@@ -290,14 +453,14 @@ async def check(directory):
                 assert report["bde_mode_readback"] is None
                 await deliver(telemetry(2), comparison, "matching")
                 try:
-                    await require_mode(selector, current, interrupted)
+                    await require_result(selector, current, interrupted)
                 except HomeAssistantError as error:
                     assert error.translation_key == "bde_result_missing"
                 else:
                     raise AssertionError("A split reply authorized a follow-up")
                 fresh = Context(user_id=owner.id)
                 await select(selector, current, context=fresh)
-                result = await require_mode(selector, current, fresh)
+                result = await require_result(selector, current, fresh)
                 assert result["status"] == "unchanged"
                 assert not observed
                 assert hass.states.is_state(eco, "3")
@@ -323,9 +486,12 @@ async def check(directory):
                 await deliver(frame("124000", 0x0196, b"\x03\x00"), stored, "3")
                 assert hass.states.get(eco).attributes["stored_level"] == 3
                 assert hass.states.is_state(stored, "3")
+                check_comparison(comparison, "matching", 3, selection_match="both")
                 await select(eco, "3")
                 report = await async_get_config_entry_diagnostics(hass, entry)
                 assert report["bde_controls"]["already_current"] == "eco_level"
+                assert report["bde_controls"]["reservations_started"] == 0
+                assert report["bde_controls"]["handoff_rejections"] == {}
                 assert report["application_bytes_sent"] == 0
 
                 # Extra identical demand outside the cyclic sequence. The
@@ -335,9 +501,10 @@ async def check(directory):
                 await deliver(frame("118000", 0x00E1, bytes([3, 0])), stored, "unknown")
                 assert hass.states.is_state(eco, "3")
                 assert hass.states.get(eco).attributes["stored_level"] is None
+                check_comparison(comparison, "matching", 3)
                 await deliver(frame("124000", 0x0196, b"\x03\x00"), stored, "3")
                 try:
-                    await require_mode(selector, current, repeated)
+                    await require_result(selector, current, repeated)
                 except HomeAssistantError as error:
                     assert error.translation_key == "bde_result_missing"
                 else:
@@ -347,7 +514,9 @@ async def check(directory):
                     comparison,
                     "different",
                 )
-                check_comparison(comparison, "different", 2)
+                check_comparison(
+                    comparison, "different", 2, selection_match="request_only"
+                )
                 assert hass.states.is_state(eco, "3")
                 assert hass.states.is_state(stored, "3")
 
@@ -377,6 +546,26 @@ async def check(directory):
                 assert run["preset_before_start_minutes"] == 30
                 assert run["confirmed_start_minutes"] is None
                 assert report["application_bytes_sent"] == 0
+
+                # Check that a later invalid weekday cannot refresh the clock.
+                # The calendar comparison works without clock sync permissions.
+                assert hass.states.is_state(clock, "not_checked")
+                earlier = datetime.now(UTC) - timedelta(days=2)
+                valid = frame("224000", 0x032E, calendar_payload(earlier))
+                invalid = frame("224000", 0x032E, bytes.fromhex("0cc02202"))
+                assert hass.states.is_state(difference, "unavailable")
+                await deliver(valid, clock, "device_behind")
+                prior = hass.states.get(clock).attributes
+                assert prior["last_device_local"] == earlier.strftime("%Y-%m-%dT%H:%M")
+                assert (
+                    int(hass.states.get(difference).state)
+                    == prior["last_device_minus_ha_minutes"]
+                )
+                await deliver(invalid, clock, "invalid_calendar")
+                assert hass.states.is_state(difference, "unavailable")
+                latest = hass.states.get(clock).attributes
+                assert latest["last_comparison_utc"] == prior["last_comparison_utc"]
+                assert latest["last_device_local"] == prior["last_device_local"]
         finally:
             if entry.state is config_entries.ConfigEntryState.LOADED:
                 assert await hass.config_entries.async_unload(entry.entry_id)
@@ -394,8 +583,15 @@ async def check(directory):
                 "panel_override_preflight": True,
                 "split_reply_revoked_result": True,
                 "eco_stored_verified": True,
+                "eco_comparison_attributes_verified": True,
                 "repeated_demand_revoked_result": True,
+                "comfort_target_after_mode_verified": True,
+                "boost_target_after_mode_verified": True,
+                "boost_preset_conflict_verified": True,
+                "target_without_drive_refused": True,
                 "passive_timing_verified": True,
+                "passive_clock_history_verified": True,
+                "cooling_comparison_without_permission": True,
                 "passive_boost_verified": True,
                 "fan_comparisons": ["matching", "different"],
                 "connections_closed": len(connections),

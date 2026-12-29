@@ -107,17 +107,15 @@ class Capture:
         if self.reason != "recording" or not data:
             return
         # The event loop may deliver buffered data before an overdue timer.
-        if time.monotonic() - self.monotonic_start >= self.recording_duration:
+        # Timestamp the same instant that admitted the chunk. A delay while
+        # copying it must not move an accepted receipt outside the window.
+        elapsed = time.monotonic() - self.monotonic_start
+        if elapsed >= self.recording_duration:
             self.stop("duration_limit")
             return
         remaining = MAX_BYTES - self.size
         part = data[:remaining]
-        self.chunks.append(
-            {
-                "elapsed_ms": round((time.monotonic() - self.monotonic_start) * 1000),
-                "hex": part.hex(),
-            }
-        )
+        self.chunks.append({"elapsed_ms": round(elapsed * 1000), "hex": part.hex()})
         self.size += len(part)
         if self.size >= MAX_BYTES:
             self.stop("byte_limit")

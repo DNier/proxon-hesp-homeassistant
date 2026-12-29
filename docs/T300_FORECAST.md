@@ -56,11 +56,20 @@ mindestens 0,1 K betragen. Ein Rückgang um mehr als 0,2 K an einem Fühler in
 fünf Minuten stoppt die Anzeige. Sprünge über 0,5 K zwischen zwei Messungen,
 ein Sollwertwechsel oder ungültige Daten verwerfen die laufende Beobachtung.
 
+Für den Trend speichert die Integration höchstens alle 20 Sekunden einen
+Messpunkt. Für die [Prüfung auf Sprünge, Abkühlung und Lücken](../tests/test_t300_forecast_cadence.py)
+zählt jede vollständige Messung, auch bei kürzeren Abständen. Sinkt etwa
+T20 innerhalb weniger Sekunden von 49,7 auf 49,4 °C, verschwindet die
+Prognose. Sobald alle Bedingungen wieder erfüllt sind, beginnt die
+zweiminütige Bestätigungszeit von vorn.
+
 Zu Beginn rechnet der Sensor mit etwa 50 Minuten pro Kelvin. Nach drei
 geeigneten Abschaltungen verwendet er den Median aus bis zu sieben eigenen
 Heizphasen. Pro Phase zählt ein Wert aus dem Abschnitt 30 bis 60 Minuten
 vor R2 Aus. Dazu müssen mindestens zehn Minuten auswertbar sein, die Temperatur
-gestiegen sein und die untere Temperatur beim Abschalten nahe am Soll liegen.
+gestiegen sein und die untere Temperatur sowohl in der letzten Messung
+mit laufendem Verdichter als auch beim Abschalten höchstens 0,3 K vom
+Sollwert abweichen.
 Nur Werte zwischen 25 und 90 Minuten pro Kelvin werden übernommen.
 
 Die Berechnung nutzt die regulären Messwerte des T300-Eintrags. Sie liest
@@ -82,7 +91,14 @@ rund 16 Minuten. Im größten Ausreißer erschien eine um etwa 56 Minuten zu
 frühe Uhrzeit. Der untere Fühler näherte sich dem Soll und kühlte wieder ab.
 Die kleine Stichprobe enthält auch Abschnitte mit unbekanntem Heizbeginn.
 Die Abtastung alle 30 Sekunden bildet den HA-Verlauf näherungsweise nach.
-Eine unabhängige Prüfung an neuen Heizzyklen steht aus.
+
+In sieben späteren Heizabschnitten wich die **damals in HA aufgezeichnete**
+erste Schätzung im Median um rund sieben Minuten ab, im ungünstigsten Fall
+um rund 55 Minuten. Beim Nachspielen derselben Abschnitte ohne übernommene
+Lernwerte lag der Median je nach Abtastung bei rund 15 Minuten (30 Sekunden)
+oder sieben Minuten (31 Sekunden). Kleine Unterschiede können entscheiden,
+wann die erste Prognose erscheint. Aus den Zustandsänderungen lassen sich
+die genauen Abstände aller Geräteabfragen nicht rekonstruieren.
 
 Die Idee einer Zeitprognose mit beiden Fühlern haben wir auch bei
 [Olf1337/ha-proxon-control](https://github.com/Olf1337/ha-proxon-control/blob/2e75ed45929bbbf9620e3ce99aedc5d34e8245d8/custom_components/proxon_control/coordinator.py#L280-L323)

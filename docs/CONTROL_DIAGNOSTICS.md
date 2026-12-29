@@ -25,7 +25,7 @@ wie Schalter und Zahlenfelder gelten die separaten Freigaben der
 | Aktion | Wirkung eines zulässigen Aufrufs |
 |---|---|
 | `mark_observation`, `start_event_capture` | Markierung oder Aufnahme für den laufenden P2-Empfang. Keine Geräteabfrage. |
-| `get_p2_receive_timing` | Wertet die bereits empfangenen P2-Telegramme aus. Erfordert ein angemeldetes Administratorkonto. |
+| `get_p2_receive_timing` | Zeigt den bisherigen P2-Empfang. Optional misst `observe_readiness` 15 Sekunden lang die [lokale Wartezeit](DIAGNOSTICS.md#empfangszeiten-der-p2). `observe_boost_sequence` vergleicht 45 Sekunden lang zusätzlich die [Zeitfenster der Intensivlüftung](DIAGNOSTICS.md#vier-zeitfenster-für-die-intensivlüftung). Nur für Administratoren, ohne Geräteabfrage. |
 | `require_bde_result` | Prüft das Ergebnis des vorigen Bedienschritts im selben HA-Kontext. Sendet keinen neuen Auftrag. |
 | `reconcile_bde_eco_level` | Ein angemeldeter Administrator vergleicht die am BDE abgelesene Feststufe mit dem laufenden Empfang. Bei Übereinstimmung kann HA den offenen Auftrag lokal abschließen. |
 | `start_t300_acquisition` | Ohne Zusatzgruppen zeichnet HA den gewählten Leseplan auf. Nur im Basisprofil können [Zusatzgruppen](T300.md#begrenzte-registerdiagnose) weitere Leseabfragen auslösen. |

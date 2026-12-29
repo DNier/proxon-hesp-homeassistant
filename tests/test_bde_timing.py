@@ -14,6 +14,46 @@ from tests.test_bde_window import NEXT, REQUEST, TRIGGER, _time
 
 
 @pytest.mark.parametrize(
+    ("delay", "arrival", "dispatch", "delivery_only", "reader_gap"),
+    [
+        (0.020, 0.360, 0.360, 1, 0),
+        (0.020, 0.350, 0.350, 0, 0),
+        (0.020, 0.370, 0.370, 1, 0),
+        (0.000, 0.340, 0.360, 0, 1),
+        (0.000, 0.360, 0.360, 0, 1),
+    ],
+)
+def test_delivery_gap_can_be_hidden_by_dispatch_delay(
+    delay, arrival, dispatch, delivery_only, reader_gap
+):
+    timing = BdeTiming()
+    timing.feed(TRIGGER, 10 + delay, delivered_at=10)
+    timing.feed(NEXT, 10 + dispatch, delivered_at=10 + arrival)
+    report = timing.diagnostics()
+    assert report["gaps_over_350ms"] == reader_gap
+    assert report["delivery_only_gaps_over_350ms"] == delivery_only
+    assert report["window_resets"] == reader_gap + delivery_only
+
+
+@pytest.mark.parametrize("reason", ["ambiguous", "missing", "interrupt", "invalid"])
+def test_delivery_gap_requires_two_adjacent_unambiguous_receipts(reason):
+    timing = BdeTiming()
+    timing.feed(
+        TRIGGER,
+        10.02,
+        delivered_at={"missing": None, "invalid": 10.03}.get(reason, 10),
+        ambiguous=reason == "ambiguous",
+    )
+    if reason == "interrupt":
+        timing.interrupt()
+    timing.feed(NEXT, 10.37, delivered_at=10.37)
+    assert timing.diagnostics()["delivery_only_gaps_over_350ms"] == 0
+    timing.feed(TRIGGER, 10.70, delivered_at=10.69)
+    timing.feed(NEXT, 11.05, delivered_at=11.05, ambiguous=True)
+    assert timing.diagnostics()["delivery_only_gaps_over_350ms"] == 0
+
+
+@pytest.mark.parametrize(
     ("ticks", "longest", "stalled"),
     [
         ([], 800, 1),

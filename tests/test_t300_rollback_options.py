@@ -9,6 +9,7 @@ from homeassistant.data_entry_flow import InvalidData
 from custom_components.proxon_hesp import const as c
 from custom_components.proxon_hesp.t300_permissions import (
     configured_permissions,
+    counter_snapshot_allowed,
     reference_recovery_enabled,
     runtime_strategy,
 )
@@ -79,6 +80,25 @@ async def test_mixed_profiles_require_explicit_repair_without_grants(
     assert not configured_permissions(item.options).settings
     assert reference_recovery_enabled(item.options) is (profile == COMBINED)
     assert runtime_strategy(item.options) == item.options[PROFILE]
+    assert counter_snapshot_allowed(item.options) is (
+        profile not in (BASIC, c.T300_READ_ESPHOME_CLOCK)
+    )
+
+
+@pytest.mark.parametrize("old", [READ, c.T300_READ_ESPHOME_CLOCK])
+async def test_basic_round_trip_preserves_legacy_counter_scope(hass, old):
+    item = entry_for(hass, {PROFILE: old, D06: True})
+    flow = hass.config_entries.options
+    fid = (await flow.async_init(item.entry_id))["flow_id"]
+    await flow.async_configure(fid, {PROFILE: BASIC})
+    assert item.options[PROFILE] == BASIC
+    assert not counter_snapshot_allowed(item.options)
+    fid = (await flow.async_init(item.entry_id))["flow_id"]
+    await flow.async_configure(fid, {PROFILE: READ})
+    await flow.async_configure(fid, {})
+    assert item.options[PROFILE] == READ
+    assert not configured_permissions(item.options).settings
+    assert counter_snapshot_allowed(item.options) is (old == READ)
 
 
 @pytest.mark.parametrize(
@@ -192,3 +212,33 @@ async def test_failed_setup_repair_keeps_pending_legacy_clock(hass, entry, peer)
     assert runtime.commands.inhibited
     assert runtime.reference_guard.pending["operation_id"] == token
     assert guard._path.read_bytes() == ledger
+
+
+async def test_invalid_legacy_grant_cannot_open_or_rewrite_a_pending_entry(
+    hass, entry, peer
+):
+    """Preserve the previous version's clock lock across a rejected setup."""
+    entries = hass.config_entries
+    guard = entry.runtime_data.reference_guard
+    token = await seed_clock(guard)
+    ledger = guard._path.read_bytes()
+    assert await entries.async_unload(entry.entry_id)
+
+    valid = {PROFILE: c.T300_READ_ESPHOME_TARGET, MARKER: True, D04: False}
+    ambiguous = {**valid, D04: "false"}
+    entries.async_update_entry(entry, options=ambiguous)
+    assert not await entries.async_setup(entry.entry_id)
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert entry.options == ambiguous and not peer.calls
+    assert guard._path.read_bytes() == ledger
+
+    # Restore a known, valid menu B selection. It still cannot bypass D06.
+    entries.async_update_entry(entry, options=valid)
+    assert await entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    runtime = entry.runtime_data
+    assert runtime.control_capabilities == {"target_temperature"}
+    assert runtime.commands.inhibited
+    assert runtime.reference_guard.pending["operation_id"] == token
+    assert guard._path.read_bytes() == ledger
+    assert peer.calls == STARTUP

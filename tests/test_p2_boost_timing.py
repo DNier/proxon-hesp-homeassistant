@@ -56,6 +56,36 @@ FIRST = 4 * 98
 FOURTH = 7 * 98
 
 
+@pytest.mark.parametrize("channel", [0, 1])
+@pytest.mark.parametrize("invalid", [0, -1, 10001, float("nan"), float("inf")])
+def test_positive_fan_feedback_is_separate_from_drive(timing, channel, invalid):
+    stop = FOURTH + 74
+    assert run(timing, 0, stop)["consecutive_closed_slots"] == 4
+    speeds = [1740, 1760]
+    speeds[channel] = invalid
+    at = feed(timing, stop, frame("224000", 0xC9, struct.pack("<ff", *speeds)))
+    recent = timing.recent(at)
+    assert recent["boost"] == {
+        "status": "mismatch",
+        "mismatch_field": ("fan_supply_rpm", "fan_extract_rpm")[channel],
+        "action": None,
+        "consecutive_closed_slots": 0,
+    }
+    assert recent["peak_closed_slots"]["boost"]["turn_on"] == 4
+    assert run(timing, stop + 1, stop + 99)["consecutive_closed_slots"] == 0
+
+
+def test_no_fan_telemetry_never_counts_a_boost_window(timing, monkeypatch):
+    frames = cycle(COMFORT)
+    frames[74] = frame("224000", 0x304A, b"\0")
+    # Even a complete synthetic signature cannot stand in for the missing 00C9.
+    identity = b"".join(f[:-2] if f[0] == 0x10 else f[:8] for f in frames)
+    monkeypatch.setattr(bde_window, "_SIGNATURE", hashlib.sha256(identity).hexdigest())
+    for i in range(FOURTH + 2):
+        at = feed(timing, i, frames[i % 98])
+    assert timing.recent(at)["peak_closed_slots"]["boost"]["turn_on"] == 0
+
+
 @pytest.mark.parametrize(
     ("state", "action"), [(COMFORT, "turn_on"), (BOOST, "turn_off")]
 )
@@ -105,6 +135,10 @@ def test_one_conflicting_sample_clears_the_current_streak_immediately(
     at = feed(timing, FOURTH + position, raw)
     assert timing.recent(at)["boost"] == dict(
         status="mismatch", action=None, mismatch_field=field, consecutive_closed_slots=0
+    )
+    assert timing.recent(at + 0.35)["boost"]["mismatch_field"] == field
+    assert timing.recent(at + 0.350000001)["boost"] == dict(
+        status="stale", action=None, mismatch_field=None, consecutive_closed_slots=0
     )
     result = run(timing, FOURTH + position + 1, FOURTH + 3 * 98 + 2)
     assert result["consecutive_closed_slots"] == 0

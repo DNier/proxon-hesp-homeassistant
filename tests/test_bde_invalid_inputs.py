@@ -20,6 +20,7 @@ def sample(point, value):
 TARGET = sample(0x0227, 21.0)
 ROOM = sample(0x0226, 21.25)
 STOPPED = sample(0x051C, 0.0)
+BAD_MODE = frame("118000", 0x020A, struct.pack("<H", 0xFFFF))
 BAD_TARGET = sample(0x0227, float("nan"))
 BAD_ROOM = sample(0x0226, float("nan"))
 BAD_RPM = sample(0x051C, float("nan"))
@@ -60,7 +61,7 @@ async def assert_refused(runtime, key, value):
         (STOPPED, BAD_RPM),
         (
             frame("118000", 0x20A, struct.pack("<H", 3)),
-            frame("118000", 0x20A, struct.pack("<H", 0xFFFF)),
+            BAD_MODE,
         ),
         (
             frame("118000", 0xE1, struct.pack("<H", 3)),
@@ -96,6 +97,16 @@ async def test_last_validated_sample_controls_availability(
         await assert_refused(runtime, "boost", True)
         await assert_refused(runtime, "mode", "comfort")
     await receive(102, valid)
+    if invalid == BAD_MODE:
+        # A fresh mode cannot assign an older 0227 to Comfort.
+        assert hass.states.is_state(entities["boost"], "unavailable")
+        await assert_refused(runtime, "boost", False)
+        await assert_refused(runtime, "boost", True)
+        assert hass.states.is_state(entities["mode"], "comfort")
+        assert hass.states.is_state(entities["target"], "unavailable")
+        await assert_refused(runtime, "target", 21.0)
+        await assert_refused(runtime, "target", 20.5)
+        await receive(103, TARGET)
     assert hass.states.is_state(entities["target"], "21.0")
     assert hass.states.is_state(entities["boost"], "off")
     assert hass.states.is_state(entities["mode"], "comfort")

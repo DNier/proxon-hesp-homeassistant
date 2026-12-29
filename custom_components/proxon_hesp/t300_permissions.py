@@ -25,6 +25,9 @@ from .const import (
 )
 from .t300_reference import read_strategy
 
+# The retired D06 reader never offered manual counter snapshots.
+COUNTERS_DISABLED = "t300_counter_snapshot_disabled"
+
 # Freeze the scope of "all seven". Extending the register inventory must never
 # implicitly expand an existing consent or a migrated combined profile.
 SETTING_KEYS = frozenset(
@@ -81,6 +84,7 @@ def _validate_options(options: Mapping[str, object]) -> None:
         CONF_T300_REFERENCE_STOPPED,
         CONF_T300_CONTROL_GUARD_CREATED,
         CONF_T300_REFERENCE_RECOVERY,
+        COUNTERS_DISABLED,
     ):
         if type(options.get(key, False)) is not bool:
             raise ValueError("invalid_t300_option")
@@ -146,10 +150,11 @@ def configured_permissions(options: Mapping[str, object]) -> T300Permissions:
 
 def runtime_strategy(options: Mapping[str, object]) -> str:
     """Reuse the qualified block transactions only for an explicit selection."""
-    if (
-        CONF_T300_CONTROL_SETTINGS in options
-        and configured_permissions(options).settings
-    ):
+    if not isinstance(options, Mapping) or CONF_T300_CONTROL_SETTINGS not in options:
+        # Legacy owners also consult this path before opening or reconnecting.
+        # Reject a newly latched stop and malformed flags before any transport.
+        _validate_options(options)
+    elif configured_permissions(options).settings:
         return T300_READ_ESPHOME_COMBINED
     strategy = read_strategy(options)
     if strategy == T300_READ_ESPHOME_CLOCK:
@@ -167,6 +172,59 @@ def reference_recovery_enabled(options: Mapping[str, object]) -> bool:
         strategy == T300_READ_ESPHOME_REFERENCE
         and options.get(CONF_T300_REFERENCE_RECOVERY) is True
     )
+
+
+def counter_snapshot_allowed(options: Mapping[str, object]) -> bool:
+    """Keep the former clock reader's narrower scope after revoking D06."""
+    return (
+        read_strategy(options) == T300_READ_ESPHOME_REFERENCE
+        and options.get(COUNTERS_DISABLED, False) is False
+    )
+
+
+def with_reader_profile(
+    options: Mapping[str, object], *, basic: bool = False
+) -> dict[str, object]:
+    """Keep the former D06 reader's scope through every profile conversion."""
+    updated = dict(options)
+    if read_strategy(options) == T300_READ_ESPHOME_CLOCK:
+        # A retry preference, a grant later revoked or a rollback repair
+        # must not silently enable I47–I56. Keep the marker in Basic too.
+        updated[COUNTERS_DISABLED] = True
+    updated[CONF_T300_READ_STRATEGY] = (
+        T300_READ_STANDARD if basic else T300_READ_ESPHOME_REFERENCE
+    )
+    return updated
+
+
+def inactive_flags(options: Mapping[str, object]) -> set[str]:
+    """Offer only saved flags that do not grant any current control."""
+    flags = set()
+    if options.get(CONF_T300_CLOCK_MINUTE_QUALIFICATION) is True:
+        flags.add(CONF_T300_CLOCK_MINUTE_QUALIFICATION)
+    if (
+        options.get(CONF_T300_LEGIONELLA_CONTROL) is True
+        and "legionella_config" not in configured_permissions(options).settings
+    ):
+        flags.add(CONF_T300_LEGIONELLA_CONTROL)
+    return flags
+
+
+def remove_inactive_flags(options: Mapping[str, object], removed: set[str]) -> dict:
+    """Preserve grants, effective recovery and the read-only rollback path."""
+    if not removed <= inactive_flags(options):
+        raise ValueError("invalid_t300_options")
+    updated = {**options, **dict.fromkeys(removed, False)}
+    if (
+        CONF_T300_CLOCK_MINUTE_QUALIFICATION in removed
+        and read_strategy(options) == T300_READ_ESPHOME_CLOCK
+    ):
+        # The old clock profile requires a true flag. Store the ordinary
+        # block reader instead, without activating dormant retry or counters.
+        updated = with_reader_profile(updated)
+        if CONF_T300_REFERENCE_RECOVERY in updated:
+            updated[CONF_T300_REFERENCE_RECOVERY] = False
+    return updated
 
 
 def rollback_reader(options: Mapping[str, object]) -> dict[str, object]:
@@ -194,7 +252,7 @@ def rollback_reader(options: Mapping[str, object]) -> dict[str, object]:
     reader.pop(CONF_T300_LEGIONELLA_CONTROL, None)
     reader.pop(CONF_T300_CLOCK_MINUTE_QUALIFICATION, None)
     if read_strategy(options) != T300_READ_STANDARD:
-        reader[CONF_T300_READ_STRATEGY] = T300_READ_ESPHOME_REFERENCE
+        reader = with_reader_profile(reader)
         # Preserve the effective retry policy, never a dormant option.
         retry = reference_recovery_enabled(options)
         if retry or CONF_T300_REFERENCE_RECOVERY in reader:

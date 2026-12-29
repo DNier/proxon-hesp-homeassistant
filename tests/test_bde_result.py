@@ -245,6 +245,31 @@ async def test_user_must_have_control_permission_even_for_result(
     panel.writer.write.assert_not_called()
 
 
+@pytest.mark.parametrize("old_target", [False, True])
+async def test_boost_waits_for_a_comfort_target_after_eco(hass, panel, old_target):
+    frames = replay.cycle(COMFORT)
+    await panel.receive(
+        105,
+        b"".join(f for i, f in enumerate(frames) if old_target or i != 53),
+    )
+    control = ids(hass)["boost"]
+    # Even a 21 °C target in this batch precedes the return to Comfort.
+    assert hass.states.get(control).state == "unavailable"
+    previous = Context()
+    with pytest.raises(HomeAssistantError):
+        await panel.session.runtime.async_bde_control("boost", False, context=previous)
+    await panel.receive(105.5, frames[53])
+    assert hass.states.get(control).state == "off"
+    with pytest.raises(HomeAssistantError):
+        await _check(hass, previous, "boost", "off")
+    ctx = Context()
+    await hass.services.async_call(
+        "switch", "turn_off", {"entity_id": control}, blocking=True, context=ctx
+    )
+    assert (await _check(hass, ctx, "boost", "off"))["status"] == "unchanged"
+    panel.writer.write.assert_not_called()
+
+
 async def test_target_matches_degrees_celsius_without_a_second_query(hass, panel):
     ctx = Context()
     await panel.receive(
@@ -252,6 +277,8 @@ async def test_target_matches_degrees_celsius_without_a_second_query(hass, panel
         b"".join(replay.cycle(COMFORT))
         + frame("118000", 0x226, struct.pack("<f", 21.25)),
     )
+    # The first 0227 preceded the change from Eco to Comfort.
+    await panel.receive(105.5, replay.cycle(COMFORT)[53])
     await hass.services.async_call(
         "number",
         "set_value",

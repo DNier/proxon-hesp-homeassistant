@@ -47,7 +47,7 @@
       "t300_acquisition_active": "Der T300-Mitschnitt läuft. Nach dessen Abschluss erneut versuchen.",
       "t300_binding_changed": "Der T300-Eintrag hat sich während der Prüfung geändert. Öffne den Dialog erneut.",
       "t300_binding_locked": "Die vorgeschlagene Verbindung passt nicht zum T300-Auftragsjournal oder das Journal lässt sich nicht prüfen. Verwende die ursprüngliche Adresse, den Port und die Modbus-Geräte-ID. Behalte das Journal und die Markierung.",
-      "t300_revoke_before_move": "Entziehe zuerst die T300-Bedienrechte. Für einen anderen Anschluss müssen die Rechte neu vergeben werden."
+      "t300_revoke_before_move": "Entferne unter „Konfigurieren“ gegebenenfalls inaktive Altfreigaben. Entziehe vor dem Anschlusswechsel auch die aktiven Bedienrechte separat."
     },
     "abort": {
       "endpoint_history": "Ein offener Auftrag eines früheren Eintrags oder ein unlesbares Protokoll verhindert die eindeutige Zuordnung. Prüfe den ursprünglichen Eintrag und die vollständige Sicherung. Erhalte alle Auftragsprotokolle.",
@@ -92,6 +92,13 @@
               "eco_level": "Feste Eco-Luftstufe"
             }
           },
+          "boost_request": {
+            "name": "Ziel des Lüftungsauftrags",
+            "state": {
+              "on": "Einschalten",
+              "off": "Ausschalten"
+            }
+          },
           "conflict": {
             "name": "Abweichung bei",
             "state": {
@@ -106,6 +113,59 @@
               "duration": "Dauer der Intensivlüftung",
               "eco_level": "Gespeicherte Eco-Stufe",
               "rpm": "Verdichterdrehzahl"
+            }
+          },
+          "refusal_reason": {
+            "name": "Grund der Ablehnung",
+            "state": {
+              "mode_preservation": "Erhalt der Freigaben beim Wechsel ungeklärt",
+              "eco_unknown": "Gespeicherte Eco-Stufe unklar oder abweichend",
+              "pending_input": "Empfangene Daten noch unvollständig",
+              "duration": "Unklare oder abweichende Dauer der Intensivlüftung",
+              "operating_mode": "Betriebsart nicht eindeutig",
+              "intensive_ventilation": "Intensivlüftung nicht eindeutig",
+              "target_temperature": "Zentrale Solltemperatur nicht eindeutig",
+              "fan_level": "Angeforderte Luftstufe nicht eindeutig",
+              "controller_fan_level": "Reglerstufe unklar oder abweichend",
+              "eco_level": "Widersprüchliche Eco-Auswahl",
+              "fan_controls": "Lüfteransteuerung fehlt oder weicht ab"
+            }
+          },
+          "abort_step": {
+            "name": "Nicht gesendeter Schritt",
+            "state": {
+              "prerequisite": "Vorwahl abfragen",
+              "baseline": "Ausgangswert abfragen",
+              "set": "Einstellung ändern",
+              "readback": "Einstellung zurücklesen"
+            }
+          },
+          "abort_reason": {
+            "name": "Abbruchgrund",
+            "state": {
+              "previous_processing": "Vorherige Verarbeitung nicht rechtzeitig bestätigt",
+              "no_empty_sample": "Freier Empfang vor dem Starttelegramm nicht belegt",
+              "timing_order": "Empfangszeiten widersprechen sich",
+              "pending_input": "Weitere Daten warten auf Verarbeitung",
+              "transport_not_ready": "Verbindung nicht sendebereit",
+              "time_budget": "Zeitfenster oder verbleibende Zeit nicht ausreichend"
+            }
+          },
+          "missing_confirmation": {
+            "name": "Fehlende Bestätigung im ursprünglichen Auftrag",
+            "state": {
+              "unknown": "Bestätigungsstand unbekannt",
+              "acknowledgement": "Quittung des BDE",
+              "readback": "Direkte Rücklesung",
+              "cyclic_values": "Übereinstimmende Folgemeldungen"
+            }
+          },
+          "resolution": {
+            "name": "Quelle des Abgleichs",
+            "state": {
+              "passive": "Regelmäßige Anlagenmeldungen",
+              "panel": "BDE-Antwort und Anlagenmeldungen",
+              "manual": "Manuelle Prüfung am BDE und Anlagenmeldungen"
             }
           }
         }
@@ -129,6 +189,18 @@
           },
           "controller_level": {
             "name": "Reglerstufe"
+          },
+          "stored_level": {
+            "name": "Gespeicherte Eco-Stufe"
+          },
+          "selection_match": {
+            "name": "Abgleich mit der Eco-Auswahl",
+            "state": {
+              "both": "Anforderung und Regler stimmen mit der Auswahl überein",
+              "request_only": "Nur die Anforderung stimmt mit der Auswahl überein",
+              "controller_only": "Nur die Reglerstufe stimmt mit der Auswahl überein",
+              "neither": "Anforderung und Regler weichen von der Auswahl ab"
+            }
           }
         }
       },
@@ -392,6 +464,42 @@
           "ready": "Aufnahme bereit"
         }
       },
+      "device_clock_check_status": {
+        "name": "Letzte Uhrprüfung",
+        "state": {
+          "not_checked": "Noch nicht geprüft",
+          "same_minute": "Gleiche Minute",
+          "device_ahead": "Geräteanzeige liegt voraus",
+          "device_behind": "Geräteanzeige liegt zurück",
+          "offset_transition": "Zeitumstellung zwischen beiden Anzeigen",
+          "invalid_calendar": "Ungültige Kalenderangabe",
+          "invalid_host_time": "Uhrzeit von Home Assistant unplausibel",
+          "ambiguous_local_time": "Ortszeit nicht eindeutig",
+          "uncertain_delivery": "Empfangszeit nicht eindeutig",
+          "stalled_calendar": "Gerätezeit ist zu wenig vorgerückt",
+          "inconsistent_samples": "Zeitangaben passen nicht zusammen",
+          "changed_before_send": "Neue Kalenderdaten vor dem Senden",
+          "pending_confirmation": "Rückmeldung wird geprüft",
+          "unconfirmed": "Abgleich nicht bestätigt"
+        },
+        "state_attributes": {
+          "last_attempt_utc": {
+            "name": "Letzter Prüfversuch (UTC)"
+          },
+          "last_comparison_utc": {
+            "name": "Letzter gültiger Vergleich (UTC)"
+          },
+          "last_device_local": {
+            "name": "Gerätezeit beim Vergleich"
+          },
+          "last_device_minus_ha_minutes": {
+            "name": "Abweichung beim Vergleich (Minuten)"
+          },
+          "assumed_timezone": {
+            "name": "Verwendete Zeitzone"
+          }
+        }
+      },
       "device_clock_difference": {
         "name": "Abweichung der Geräteuhr"
       },
@@ -456,10 +564,52 @@
         "name": "Gemeldete Lüfterleistung"
       },
       "t300_clock_observed_local": {
-        "name": "Gerätezeit bei letzter Prüfung"
+        "name": "Gerätezeit beim letzten gültigen Vergleich"
       },
       "t300_clock_difference_at_check": {
-        "name": "Uhrabweichung bei letzter Prüfung"
+        "name": "Uhrabweichung beim letzten gültigen Vergleich"
+      },
+      "t300_clock_check_status": {
+        "name": "Letzte Uhrprüfung",
+        "state_attributes": {
+          "last_attempt_utc": {
+            "name": "Letzter Prüfversuch (UTC)"
+          },
+          "last_comparison_utc": {
+            "name": "Letzter gültiger Vergleich (UTC)"
+          },
+          "last_device_local": {
+            "name": "Gerätezeit beim Vergleich"
+          },
+          "last_device_minus_ha_minutes": {
+            "name": "Abweichung beim Vergleich (Minuten)"
+          },
+          "assumed_timezone": {
+            "name": "Verwendete Zeitzone"
+          }
+        },
+        "state": {
+          "not_checked": "Noch nicht geprüft",
+          "same_minute": "Gleiche Minute",
+          "stalled_calendar": "Gerätezeit ist zu wenig vorgerückt",
+          "inconsistent_samples": "Gerätezeit ist zu weit vorgerückt",
+          "device_behind": "Geräteanzeige liegt zurück",
+          "device_ahead": "Geräteanzeige liegt voraus",
+          "offset_transition": "Zeitumstellung zwischen beiden Anzeigen",
+          "ha_minute_changed": "Minutenwechsel während der Prüfung",
+          "ambiguous_host_minute": "Doppelte Ortszeit in Home Assistant",
+          "ambiguous_local_minute": "Doppelte Ortszeit am Gerät",
+          "nonexistent_local_minute": "Übersprungene Ortszeit am Gerät",
+          "invalid_clock_format": "Unbekanntes Zeitformat",
+          "ambiguous_12h_clock": "12-Stunden-Anzeige nicht eindeutig",
+          "invalid_clock_calendar": "Datum oder Uhrzeit ungültig",
+          "invalid_clock_weekday": "Wochentag passt nicht zum Datum",
+          "ha_timezone_changed": "Zeitzone von Home Assistant geändert",
+          "ha_time_discontinuity": "Zeitsprung in Home Assistant",
+          "slow_clock_read": "Antwort zu spät für einen Vergleich",
+          "read_failed": "Uhrprüfung fehlgeschlagen",
+          "cancelled": "Uhrprüfung abgebrochen"
+        }
       },
       "t300_software": {
         "name": "Softwareversion"
@@ -502,7 +652,26 @@
         "name": "PV-Vorrang (D05)"
       },
       "bde_control_boost": {
-        "name": "BDE-Intensivlüftung"
+        "name": "BDE-Intensivlüftung",
+        "state_attributes": {
+          "time_status": {
+            "name": "Zeitstatus",
+            "state": {
+              "off": "Aus",
+              "active_unknown": "Aktiv · Restzeit unbekannt",
+              "active_estimated": "Aktiv · Restzeit geschätzt"
+            }
+          },
+          "remaining_minutes": {
+            "name": "Geschätzte Restzeit in Minuten"
+          },
+          "preset_readback_minutes": {
+            "name": "Zuletzt zurückgelesene Vorwahl in Minuten"
+          },
+          "duration_at_start_minutes": {
+            "name": "Vorwahl beim Start in Minuten"
+          }
+        }
       }
     },
     "binary_sensor": {
@@ -638,9 +807,9 @@
         "data_description": {
           "capture_duration": "30–600 Sekunden; Standard: 120.",
           "event_capture_enabled": "Puffert bis zu 180 Sekunden vor und nach Verdichterstart, Verdichterstopp oder einem Wechsel von Bit 28 (0x0208). Die vier neuesten Aufnahmen bleiben beim Neuladen desselben Anschlusses im Arbeitsspeicher. Vor einem HA-Neustart herunterladen.",
-          "p2_reference_display": "Für PROXON P2 mit LT-ZIM V1.6 und BDE Comfort aktivieren. Setzt das Gerätemodell auf PROXON P2 (HESP) und gibt die Auswertung der oberen grünen LED, den belegten Kühlbetrieb in Komfort und eine Luftstufen-Zuordnung in Eco Winter frei. Die Schaltfläche für den Zeitabgleich wird damit auch für bestehende Automationen wieder nutzbar.",
+          "p2_reference_display": "Nur für P2 mit LT-ZIM V1.6 und BDE Comfort. Setzt das Modell auf PROXON P2 (HESP) und erweitert die Auswertung der oberen grünen LED, der Betriebsanzeige und der Luftstufe laut Steuerung. Eine aktivierte Schaltfläche für den Zeitabgleich kann damit auch für bestehende Automationen wieder nutzbar werden.",
           "outdoor_temperature_sensor": "Unabhängigen, möglichst schattigen Außenfühler in °C oder °F wählen. Für den Vergleich die Diagnose „Frischluftabweichung“ am Gerät aktivieren. Leeren beendet den Vergleich.",
-          "configure_bde_controls": "Öffnet die einzelnen Freigaben für die P2 im nächsten Schritt. Ohne Auswahl bleiben sie unverändert. Das Abwählen der P2-Anzeige löscht alle Bedienfreigaben."
+          "configure_bde_controls": "Öffnet die vier BDE-Berechtigungen im nächsten Schritt. Sonst bleiben sie unverändert. Wenn du die P2-Anzeige abwählst, entziehst du alle vier Rechte und schaltest den automatischen Zeitabgleich bei Zeitumstellung und Wiederverbindung aus."
         }
       },
       "t300": {
@@ -648,10 +817,14 @@
         "description": "Basis zeigt die wichtigsten Messwerte. Erweitert ergänzt weitere Messwerte und die Diagnose nach Lesepausen. Dort kannst du sieben Einstellungen einzeln oder gemeinsam zur Bedienung freigeben. Beim Wechsel zur Basis entfallen diese Freigaben.",
         "data": {
           "t300_read_strategy": "Leseprofil",
-          "t300_reference_reset": "Gespeicherte Lesesperre zurücksetzen"
+          "t300_reference_reset": "Gespeicherte Lesesperre zurücksetzen",
+          "remove_clock_minute": "Inaktive Minutenfreigabe (D06) entfernen",
+          "remove_inactive_legionella": "Inaktive Freigabe der Legionellenfunktion (D04) entfernen"
         },
         "data_description": {
-          "t300_reference_reset": "Nur nach Klärung der Ursache. Profil beibehalten. Der Eintrag bleibt deaktiviert."
+          "t300_reference_reset": "Nur nach Klärung der Ursache. Profil beibehalten. Der Eintrag bleibt deaktiviert.",
+          "remove_clock_minute": "Behalte das aktuelle Profil bei. Das Speichern entfernt die alte Freigabe. Die Uhr und aktive Bedienrechte bleiben unverändert.",
+          "remove_inactive_legionella": "Behalte das aktuelle Profil bei. Das Speichern entfernt die alte Freigabe. Die Einstellung am Gerät bleibt unverändert."
         }
       },
       "t300_restore_readonly": {
@@ -663,7 +836,7 @@
       },
       "t300_read": {
         "title": "Erweitert · Bedienrechte",
-        "description": "Wähle die Funktionen, die Home Assistant und deine Automationen bedienen dürfen. Ohne Auswahl bleiben alle sieben Einstellungen gesperrt. Prüfe geänderte Rechte im nächsten Schritt. Das Speichern verstellt keinen Gerätewert.",
+        "description": "Wähle die Funktionen, die Home Assistant und deine Automationen bedienen dürfen. Ohne Auswahl bleiben alle sieben Einstellungen gesperrt. Prüfe geänderte Rechte im nächsten Schritt. Das Speichern verstellt keinen Gerätewert.\n\nFür D01 (20–70 °C) und D03 (1–300 min) sind die Eingabegrenzen in Home Assistant vorläufig. Die Grenzwerte wurden am Gerät noch nicht geprüft.",
         "data": {
           "t300_control_settings": "Freigegebene Einstellungen",
           "t300_select_all": "Alle freigeben",
@@ -676,7 +849,7 @@
       },
       "t300_controls": {
         "title": "T300 · Bedienrechte prüfen",
-        "description": "**Bisher → nach dem Speichern**  \n✓ freigegeben · – gesperrt\n\n{operation_enabled} A · Betriebsfreigabe  \n{target_temperature} B · Warmwasser-Solltemperatur  \n{boost_configured} C · BOOST  \n{heat_rod_target} D01 · Heizstab-Solltemperatur  \n{display_standby} D03 · Display-Standby  \n{legionella_config} D04 · Legionellenfunktion  \n{pv_priority_configured} D05 · PV-Vorrang\n\nPrüfe bestehende Automationen. D04 kann den Hochtemperaturbetrieb aktivieren. Verlauf und Auftragsprotokoll bleiben erhalten.",
+        "description": "**Bisher → nach dem Speichern**  \n✓ freigegeben · – gesperrt\n\n{operation_enabled} A · Betriebsfreigabe  \n{target_temperature} B · Warmwasser-Solltemperatur  \n{boost_configured} C · BOOST  \n{heat_rod_target} D01 · Heizstab-Solltemperatur  \n{display_standby} D03 · Display-Standby  \n{legionella_config} D04 · Legionellenfunktion  \n{pv_priority_configured} D05 · PV-Vorrang\n\nFür D01 (20–70 °C) und D03 (1–300 min) sind die Eingabegrenzen in Home Assistant vorläufig. Die Grenzwerte wurden am Gerät noch nicht geprüft.\n\nPrüfe bestehende Automationen. D04 kann den Hochtemperaturbetrieb aktivieren. Verlauf und Auftragsprotokoll bleiben erhalten.",
         "data": {
           "confirm": "Gezeigte Bedienrechte übernehmen"
         }
@@ -692,13 +865,13 @@
         "title": "P2 · BDE-Bedienung (experimentell)",
         "description": "Nur für P2 mit LT-ZIM V1.6 und BDE Comfort. Freigegebene Luftstufe, Solltemperatur und Intensivlüftung können auch durch Automationen geändert werden. Der Betriebsartwechsel bleibt gesperrt. Das Speichern sendet nichts. Häkchen entfernen, um die jeweilige Freigabe zu widerrufen. Bedienung nur bei Verdichterstillstand. Außer für die Solltemperatur muss das Soll bei 21,0 °C liegen. Bei gesperrtem Schalter die Intensivlüftung am BDE beenden.",
         "data": {
-          "bde_control_mode": "Betriebsart (Wechsel derzeit gesperrt)",
+          "bde_control_mode": "Betriebsart (Wechsel nur am BDE)",
           "bde_control_eco_level": "Feste Luftstufe ändern (Eco Winter, 2 oder 3)",
           "bde_control_target": "Zentrale Solltemperatur ändern (Komfort, 20,5 oder 21,0 °C)",
           "bde_control_boost": "Intensivlüftung schalten (Komfort, 30 Minuten)"
         },
         "data_description": {
-          "bde_control_mode": "Die Auswahl behält deine Berechtigung und die Anzeige für Komfort und Eco Winter bei. Bitte wechsle am BDE, bis der Erhalt beider Freigaben geklärt ist.",
+          "bde_control_mode": "Das Auswahlfeld zeigt Komfort oder Eco Winter an. Auch mit dieser Berechtigung sperrt Home Assistant den Wechsel, weil unklar ist, ob die Freigaben für Wärmeelemente und aktive Kühlung erhalten bleiben.",
           "bde_control_eco_level": "Das Auswahlfeld zeigt die angeforderte Stufe. Die gespeicherte Stufe erscheint separat nach aktueller Bestätigung vom BDE.",
           "bde_control_boost": "Am BDE müssen bereits 30 Minuten eingestellt sein. Die Dauer bleibt unverändert.",
           "bde_control_target": "Nur bei einer gemessenen Raumtemperatur von 20,5 bis 22 °C."
@@ -710,6 +883,7 @@
       "invalid_input": "Bitte einen gültigen Wert eingeben.",
       "t300_acquisition_active": "Der T300-Mitschnitt läuft. Nach dessen Abschluss erneut versuchen.",
       "t300_reference_reset_requires_disabled": "Nur bei gespeichertem Lesestopp zurücksetzen. Eintrag deaktivieren und Profil unverändert lassen.",
+      "t300_keep_profile": "Behalte zum Entfernen inaktiver Freigaben das aktuelle Profil bei. Wechsle das Profil separat.",
       "invalid_outdoor_temperature_sensor": "Wähle einen unabhängigen, aktivierten Temperatursensor in °C oder °F.",
       "confirmation_required": "Bitte die Auswahl ausdrücklich bestätigen.",
       "bde_reference_required": "Für die Bedienung zuerst die P2-Anzeige auswählen.",
@@ -795,11 +969,19 @@
     },
     "get_p2_receive_timing": {
       "name": "Empfangszeiten der P2 anzeigen",
-      "description": "Zeigt Administratoren Verbindungsstatus, Empfangszeiten und die letzten zehn vollständig beobachteten Minuten. Prüft zudem, ob Zeitfenster und Messwerte zuletzt gemeinsam zum Ein- oder Ausschalten der Intensivlüftung passten. Die Aktion ruft keine Daten von der Anlage ab und startet keine Aufnahme. Die Werte geben keine Bedienung frei.",
+      "description": "Zeigt Administratoren Verbindungsstatus, Empfangszeiten und die letzten zehn vollständig beobachteten Minuten. Vergleicht Zeitfenster und Messwerte für Intensivlüftung, zentralen Sollwert und angeforderte Luftstufen 2 und 3 in Eco Winter. Der Vergleich zeigt keine gespeicherte Stufe an. Die Aktion ruft keine Daten von der Anlage ab und startet keine Aufnahme. Die Werte geben keine Bedienung frei.",
       "fields": {
         "config_entry_id": {
           "name": "P2",
           "description": "Geladenen HESP-Eintrag mit ausgewählter P2-Anzeige wählen."
+        },
+        "observe_readiness": {
+          "name": "Lokale Wartezeit messen",
+          "description": "Beobachtet die bestehende Verbindung 15 Sekunden lang. Zeigt bei der P2, wie viel Zeit vor der Übernahme, in der Warteschlange und bei der Auswertung vergeht."
+        },
+        "observe_boost_sequence": {
+          "name": "Zeitfenster für Intensivlüftung vergleichen",
+          "description": "Misst die lokale Wartezeit für 45 Sekunden und zählt zusammenhängende Zeitfenster je Schaltrichtung. Ersetzt die Kurzprüfung. Die Lüftung bleibt unverändert."
         }
       }
     },
@@ -979,6 +1161,9 @@
     }
   },
   "exceptions": {
+    "p2_observation_failed": {
+      "message": "Die lokale Messung ist nicht verfügbar, läuft bereits oder wurde unterbrochen. Bei stabilem Empfang ohne Bedienung oder Uhrabgleich erneut versuchen."
+    },
     "p2_timing_unavailable": {
       "message": "Für die Empfangszeiten muss die P2-Anzeige im geladenen HESP-Eintrag ausgewählt sein und zum laufenden Empfänger passen."
     },
@@ -1070,7 +1255,7 @@
       "message": "Die T300 meldet über F17 keine Schreibfreigabe. Home Assistant hat keine Änderung gesendet."
     },
     "t300_before_value_changed": {
-      "message": "Der gelesene Wert weicht vom erwarteten Ausgangswert ab. Home Assistant hat keine Änderung gesendet. Prüfe den Wert am Gerät."
+      "message": "Der Ausgangswert hat sich zwischenzeitlich geändert oder war nicht mehr eindeutig. Home Assistant hat keine Änderung gesendet. Prüfe den Wert am Gerät."
     },
     "t300_clock_minute_boundary": {
       "message": "Der Minutenwechsel liegt zu nah am Abruf. Home Assistant hat keine Änderung gesendet. Prüfe die Uhrzeit erneut."
@@ -1125,6 +1310,12 @@
     },
     "bde_control_aborted": {
       "message": "Zeitfenster oder Gerätezustand passten nicht. Es wurde kein Stellbefehl gesendet. Der BDE-Auftragsstatus zeigt erkannte Abweichungen."
+    },
+    "bde_control_boost_stop_aborted": {
+      "message": "Home Assistant hat keinen Ausschaltbefehl gesendet. Prüfe am BDE, ob die Intensivlüftung noch läuft, und beende sie dort bei Bedarf. Der Auftrag wird nicht automatisch wiederholt."
+    },
+    "bde_control_boost_stop_unconfirmed": {
+      "message": "Das Ausschalten der Intensivlüftung ist nicht bestätigt. Prüfe am BDE, ob sie noch läuft, und beende sie dort bei Bedarf. Home Assistant wiederholt den Auftrag nicht. Weitere Hinweise findest du unter Reparaturen."
     },
     "bde_control_unconfirmed": {
       "message": "Die Änderung kann wirksam sein. Weitere Befehle sind bis zur Klärung gesperrt. Hinweise findest du unter Reparaturen."
@@ -1220,6 +1411,10 @@
     "bde_control_eco_level": {
       "title": "P2-Bedienung für {name} gesperrt",
       "description": "Home Assistant wartet auf eine direkte Meldung der gespeicherten Eco-Stufe und drei passende Zyklen. Bleibt die Sperre bestehen, lies in Eco Winter die gespeicherte Auswahl im Luftstufenmenü am BDE ab. Bei fester 2 oder 3 und ausgeschalteter Intensivlüftung kann ein Administrator die Aktion proxon_hesp.reconcile_bde_eco_level mit der Auftrags-ID {operation_id} ausführen. Die Aktion sendet nichts."
+    },
+    "bde_control_boost_stop_waiting": {
+      "title": "Ausschalten der Intensivlüftung bei {name} unbestätigt",
+      "description": "Prüfe am BDE, ob die Intensivlüftung noch läuft, und beende sie dort bei Bedarf. Home Assistant wiederholt den Auftrag nicht. Die P2-Bedienung bleibt gesperrt, bis drei übereinstimmende Meldezyklen in Komfort vorliegen. Prüfe bei anhaltender Sperre den Empfang und die Betriebsart."
     },
     "bde_control_waiting": {
       "title": "P2-Bedienung für {name} gesperrt",

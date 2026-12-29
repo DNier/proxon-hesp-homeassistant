@@ -97,8 +97,10 @@ class ClockRecord:
 
 def _load(path: Path) -> ClockRecord | None:
     data = load_record(path)
-    if data is None:
-        return None
+    return parse_record(data) if data is not None else None
+
+
+def parse_record(data: dict) -> ClockRecord:
     # Older passive resolutions only established a readable clock. They
     # did not prove that the two clocks were back in agreement.
     data.setdefault("automatic_paused", data.get("status") == "unconfirmed")

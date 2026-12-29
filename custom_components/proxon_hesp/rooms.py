@@ -83,6 +83,15 @@ async def async_setup_rooms(hass, entry, add_entities, platform):
 
     async def update():
         rooms = configured_rooms(entry)
+        # A registered heater or meter owns its identity even after a rename
+        # to a name used by a legacy, name-only source in this or another room.
+        claimed = frozenset(
+            ref
+            for room in rooms
+            for field in ("actuators", "power_sensors")
+            for name in room.get(field, [])
+            if (ref := room.get("entity_refs", {}).get(name))
+        )
         desired = {
             (room["id"], key): room
             for room in rooms
@@ -103,12 +112,13 @@ async def async_setup_rooms(hass, entry, add_entities, platform):
             if identity in entities:
                 entity = entities[identity]
                 entity.room = room
+                entity.claimed = claimed
                 if entity.can_refresh:
                     entity.bind_sources()
                     entity.async_write_ha_state()
             else:
                 cls = RoomPowerSensor if platform == "sensor" else RoomBinarySensor
-                entity = entities[identity] = cls(entry, room, identity[1])
+                entity = entities[identity] = cls(entry, room, identity[1], claimed)
                 added.setdefault(room_subentry_id(entry, room), []).append(entity)
         for subentry_id, new_entities in added.items():
             add_entities(new_entities, config_subentry_id=subentry_id)
@@ -187,8 +197,9 @@ class RoomEntity(Entity):
     _attr_has_entity_name = True
     _attr_should_poll = False
 
-    def __init__(self, entry, room, key):
+    def __init__(self, entry, room, key, claimed):
         self.room = room
+        self.claimed = claimed
         self.key = key
         self._unsubscribe_sources = None
         self._bound_ids = None
@@ -225,8 +236,22 @@ class RoomEntity(Entity):
 
     @callback
     def registry_changed(self, event):
-        if self.room.get("entity_refs") and self.can_refresh and self.bind_sources():
+        if self.can_refresh and self.bind_sources():
             self.async_write_ha_state()
+
+    def _live_source(self, entity_id):
+        """Only subscribe to and expose the source this room can still use."""
+        ref = self.room.get("entity_refs", {}).get(entity_id)
+        row = er.async_get(self.hass).async_get(ref or entity_id)
+        if row is None:
+            return None if ref else entity_id
+        if (
+            row.disabled
+            or row.platform == DOMAIN
+            or (not ref and row.id in self.claimed)
+        ):
+            return None
+        return row.entity_id
 
     @callback
     def unbind_sources(self):
@@ -238,9 +263,7 @@ class RoomEntity(Entity):
     @callback
     def bind_sources(self):
         """Rebind only if the resolved identities changed, including deletion."""
-        resolved = tuple(
-            resolve(self.hass, self.room, value) for value in source_ids(self.room)
-        )
+        resolved = tuple(self._live_source(value) for value in source_ids(self.room))
         if resolved == self._bound_ids:
             return False
         self.unbind_sources()
@@ -257,7 +280,7 @@ class RoomEntity(Entity):
             self.async_write_ha_state()
 
     def source_state(self, entity_id):
-        resolved = resolve(self.hass, self.room, entity_id)
+        resolved = self._live_source(entity_id)
         state = self.hass.states.get(resolved) if resolved else None
         if (
             state is None
@@ -268,20 +291,19 @@ class RoomEntity(Entity):
         return state
 
     def power_values(self):
+        now = dt_util.utcnow()
         values = []
-        for entity_id in self.room.get("power_sensors", []):
+        for entity_id in dict.fromkeys(self.room.get("power_sensors", [])):
             state = self.source_state(entity_id)
+            age = (now - state.last_reported).total_seconds() if state else None
             value = None
-            if (
-                state
-                and (dt_util.utcnow() - state.last_reported).total_seconds()
-                <= self.room["max_age"]
-            ):
+            if age is not None and 0 <= age <= self.room["max_age"]:
                 try:
                     number = float(state.state)
                     unit = state.attributes.get("unit_of_measurement")
-                    if unit in ("W", "kW") and math.isfinite(number) and number >= 0:
-                        value = number * (1000 if unit == "kW" else 1)
+                    watts = number * 1000 if unit == "kW" else number
+                    if unit in ("W", "kW") and math.isfinite(watts) and watts >= 0:
+                        value = watts
                 except ValueError:
                     pass
             values.append(value)
@@ -291,9 +313,9 @@ class RoomEntity(Entity):
     def extra_state_attributes(self):
         return {
             "sources": {
-                field: [resolve(self.hass, self.room, value) for value in values]
+                field: [self._live_source(value) for value in values]
                 if isinstance(values, list)
-                else resolve(self.hass, self.room, values)
+                else self._live_source(values)
                 for field in SOURCE_FIELDS
                 if (values := self.room.get(field))
             },
@@ -310,7 +332,10 @@ class RoomPowerSensor(RoomEntity, SensorEntity):
     @property
     def native_value(self):
         values = self.power_values()
-        return sum(values) if values and None not in values else None
+        if not values or None in values:
+            return None
+        total = sum(values)
+        return total if math.isfinite(total) else None
 
 
 class RoomBinarySensor(RoomEntity, BinarySensorEntity):
@@ -322,11 +347,10 @@ class RoomBinarySensor(RoomEntity, BinarySensorEntity):
     def is_on(self):
         if self.key == "heating":
             values = self.power_values()
-            # A partial positive sum proves consumption, not a complete total.
-            if (
-                sum(value for value in values if value is not None)
-                > self.room["threshold"]
-            ):
+            # A single valid reading can prove heat even if the total overflows.
+            threshold = self.room["threshold"]
+            valid = [value for value in values if value is not None]
+            if any(value > threshold for value in valid) or sum(valid) > threshold:
                 return True
             return False if values and None not in values else None
         states = [self.source_state(value) for value in self.room["actuators"]]

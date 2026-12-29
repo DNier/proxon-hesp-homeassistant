@@ -1,5 +1,6 @@
 """Cross the limit on the last H206 or revoke control during read-only recovery."""
 
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -20,6 +21,15 @@ async def test_last_reply_must_meet_deadline(tmp_path, monkeypatch, phase, elaps
         monotonic=lambda: ticks.now,
         monotonic_ns=lambda: int(ticks.now * 1_000_000_000),
     )
+
+    class Wall(datetime):
+        @classmethod
+        def now(cls, tz):
+            return datetime(2026, 12, 6, 11, 30, tzinfo=UTC) + timedelta(
+                seconds=ticks.now
+            )
+
+    monkeypatch.setattr(clock, "datetime", Wall)
     monkeypatch.setattr(clock, "time", fake)
     monkeypatch.setattr(commands, "time", fake)
     command, guard, path = await setup(tmp_path)

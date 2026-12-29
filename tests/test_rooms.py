@@ -32,11 +32,10 @@ ROOM = {
 
 @pytest.fixture
 async def room_entry(hass, frames):
-    reader = asyncio.StreamReader()
-    reader.feed_data(b"".join(frames.values()))
-
     @asynccontextmanager
     async def receiver(*args):
+        reader = asyncio.StreamReader()
+        reader.feed_data(b"".join(frames.values()))
         yield reader
 
     entry = MockConfigEntry(
@@ -319,15 +318,8 @@ async def test_reload_preserves_identity_and_area(hass, room_entry):
     assert dr.async_get(hass).async_get(device_id).area_id == area.id
     hass.states.async_set("sensor.power", "200", {"unit_of_measurement": "W"})
     await hass.async_block_till_done()
-    # A fresh receiver is necessary on reload, as each stream has its own frames.
-    from custom_components.proxon_hesp.coordinator import ProxonRuntime
-
-    async def start(runtime, entry):
-        runtime.ready.set()
-
-    with patch.object(ProxonRuntime, "start", start):
-        assert await hass.config_entries.async_reload(room_entry.entry_id)
-        await hass.async_block_till_done()
+    assert await hass.config_entries.async_reload(room_entry.entry_id)
+    await hass.async_block_till_done()
     assert state(hass, "heating").entity_id == entity_id
     assert state(hass, "heating").state == "on"
     assert registry.async_get(entity_id).device_id == device_id

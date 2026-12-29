@@ -45,7 +45,30 @@ Kalenderminute beim Empfang mit der HA-Ortszeit. Bei +3 Minuten geht die
 P2 vor, bei −3 Minuten nach. Bei einer doppelt vorkommenden oder übersprungenen
 Ortsminute bleibt das Ergebnis offen. Den letzten eindeutigen Vergleich
 mit UTC-Zeitstempel findest du in der Diagnose unter `clock.last_comparison`.
-Bei einer ungültigen Kalendermeldung wird ein früherer Wert sofort ungültig.
+Bei einer ungültigen Kalendermeldung verschwindet die aktuelle Abweichung.
+
+### Letzte Uhrprüfung
+
+In 0.19.1 lässt sich auf der Geräteseite zusätzlich
+die Diagnose **Letzte Uhrprüfung** aktivieren. Sie wertet die ohnehin
+empfangenen Kalenderdaten aus. Dazu braucht HA keine Erlaubnis zum
+Stellen der Uhr. Beide Diagnosesensoren sind anfangs deaktiviert.
+
+Meldet die P2 zum Beispiel über eine volle Minute immer 14:27 Uhr, zeigt
+die Diagnose „Gerätezeit ist zu wenig vorgerückt“. Auch ein zu schneller
+Sprung kann den Vergleich ungültig machen. In beiden Fällen wird die
+aktuelle Abweichung nicht verfügbar. Beim letzten gültigen Vergleich
+bleiben Gerätezeit, Differenz, Zeitzone und Prüfzeit erhalten. Auch der
+manuelle Abgleich bleibt gesperrt, bis der Zeitverlauf wieder plausibel
+ist. Nach einem Stillstand beginnt die Prüfung mit der ersten neuen
+Geräteminute und wartet auf eine passende Folgemeldung.
+
+Der Status beschreibt den letzten Prüfversuch und bleibt auch bei
+Verbindungsverlust lesbar. Nach einem Neuladen beginnt die Beobachtung
+erneut. Bei einer Zeitumstellung kann die Differenz der angezeigten
+Minuten von der tatsächlich verstrichenen Zeit abweichen. Darauf weist
+der Status gesondert hin. Die [Attribute der Uhrprüfung](DIAGNOSTICS.md#letzte-uhrprüfung)
+haben bei der P2 und der T300 dieselbe Bedeutung.
 
 ## Verwendung
 
@@ -71,9 +94,40 @@ decken auch eine geteilte Antwort, einen zu frühen Minutenwechsel und
 eine rückläufige Uhr ab. Ein später passender Wert allein hebt den
 Widerspruch innerhalb dieser Prüfung nicht auf.
 
-Ein fehlgeschlagener oder unterbrochener Versuch wird `unconfirmed`, gegebenenfalls
-mit einem Aktionsfehler. Vor einem erneuten Versuch am BDE prüfen: Eine fehlende
-Antwort beweist nicht, dass der Befehl wirkungslos war. Es gibt keine automatische
+Gehen vor dem Senden neue Kalenderdaten ein, bricht HA den vorbereiteten
+Auftrag ab. Bei einer schon gesendeten Korrektur wartet die Anzeige auf
+die abschließende Prüfung. Deaktivierst du den auslösenden Schalter oder
+die Schaltfläche währenddessen, bleibt die Änderung unbestätigt. Das gilt
+auch nach sofortigem Wiedereinschalten. Eine automatische Wiederholung
+bleibt gesperrt. [Prüfung der Bedienrechte](../tests/test_p2_clock_registry.py)
+
+Die lokale Weiterentwicklung prüft zusätzlich den
+[Eingang am Anschluss](../tests/test_p2_clock_unread.py), bevor der
+HA-Empfänger neue Daten oder ein Verbindungsende gemeldet hat. Wartende
+Daten oder ein unklarer Anschluss verhindern die Korrektur. Geschieht
+das nach der Reservierung und vor der Übergabe, endet der Versuch
+mit `aborted`. Nach einem Sendeversuch bleibt er bei unklarer Bestätigung
+`unconfirmed`. Das gilt auch, wenn zwischenzeitlich ein passendes Echo
+eingetroffen ist. Die Prüfung selbst entnimmt dem Anschluss keine Daten.
+
+Unmittelbar vor der Übergabe prüft die Integration auch den auslösenden
+Schalter oder Knopf in Home Assistant. Wenn du die Entität während der
+Vorbereitung deaktivierst, bricht der Auftrag ab. Er bleibt abgebrochen,
+wenn du sie sofort wieder aktivierst. Ein neuer manueller Abgleich über
+den freigegebenen Knopf ist auch bei ausgeschalteter Automatik möglich.
+Die [Tests zur Deaktivierung](../tests/test_p2_clock_registry.py) prüfen
+das mit einer simulierten P2.
+
+Die [lokalen Abbruchtests](../tests/test_p2_clock_connection.py) prüfen auch
+die Verbindung, die BDE-Referenz und die Eintragskonfiguration nach dem
+Echo. Ein zwischenzeitlicher Entzug der Referenz macht die Bestätigung
+ungültig. Bei geordnetem Abbruch vor dem Senden kann HA die Reservierung
+als `aborted` schließen. Wird der Aufruf während der abschließenden
+Speicherung abgebrochen, zählt das tatsächlich gesicherte Ergebnis.
+Ungeklärte Sendeversuche bleiben `unconfirmed`.
+
+Vor einem erneuten Versuch am BDE prüfen, ob die Uhr schon stimmt.
+Eine Antwort kann auch nach erfolgreicher Korrektur ausbleiben. Es gibt keine automatische
 Wiederholung oder Warteschlange. Nach einem Sendeversuch gilt eine Sperrzeit von
 30 Sekunden. Ein Verbindungsabbruch beendet die Bestätigungsprüfung.
 
@@ -113,9 +167,24 @@ Auch über mehrere Empfangsblöcke muss die Gerätezeit plausibel vorlaufen.
 Zwei Minutenwechsel binnen höchstens 60 Sekunden widersprechen den
 angezeigten Minuten. Dasselbe gilt, wenn fortlaufende Meldungen über
 mindestens 60 Sekunden dieselbe Minute zeigen (`stalled_calendar`).
+Version 0.19.1 berücksichtigt dabei auch Pausen
+der Kalenderdaten bei fortlaufendem Empfang anderer Messwerte. Ab 30 Sekunden
+Pause sind zwei neue Meldungen nötig. Die Prüfung auf Stillstand und zu
+schnelle Minutenwechsel läuft auf derselben Verbindung weiter. Enthält
+ein Empfangsblock die seit 60 Sekunden unveränderte Minute und danach die
+neue Minute, scheidet der gesamte Block für die Korrektur aus.
 Nach einem Stillstand muss die Uhr erst wieder vorlaufen. Für die
 Automatik braucht es dann erneut zwei passende Empfangsblöcke.
 [Prüfung über mehrere Minuten](../tests/test_p2_clock_rollovers.py)
+
+Die P2-Prüfung grenzt mit jedem vergleichbaren Empfang weiter ein, wann
+die angezeigte Minute begonnen haben kann. Dafür genügen zwei Zeitgrenzen
+für die gesamte zusammenhängende Folge. Bei genau 120 Sekunden Abstand
+müssen zwei Minuten vergangen sein, bei 180 Sekunden drei. Vier Wechsel
+in 180 Sekunden schließen eine Korrektur auch dann aus, wenn jedes
+benachbarte Paar für sich plausibel wirkt. Frühere Beobachtungen können
+die Korrektur verhindern. Für ihre Freigabe zählen nur frische Messungen.
+[Gegenproben an den Grenzen von 120 und 180 Sekunden](../tests/test_p2_clock_progress.py)
 
 Maßgeblich ist bei der P2 der Zeitpunkt, zu dem Home Assistant den
 Empfangsblock erhalten hat. Eine spätere Verarbeitung verlängert den

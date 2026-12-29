@@ -1,5 +1,7 @@
 """A fresh T300 observation is separate from releasing a pending write."""
 
+import asyncio
+
 import pytest
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -143,3 +145,107 @@ async def test_failed_journal_save_can_only_report_to_current_owner(
     assert runtime.reported_values["target_temperature"] == (50 if retire else 49)
     assert port.calls == [(4, 81), (3, 0)] and port.writes == 1
     assert guard.pending == pending and runtime.commands.inhibited
+
+
+async def _seed_request(entry, key):
+    runtime = entry.runtime_data
+    setting = SETTINGS[key]
+    address, requested, _ = CHANGES[key]
+    raw = setting.encode(runtime.reported_values[setting.data_key])
+    token = await runtime.reference_guard.arm(
+        {
+            "capability": key,
+            "address": address,
+            "before_raw": raw,
+            "requested_raw": requested,
+            "source_id": setting.source_id,
+        }
+    )
+    return token, raw
+
+
+@pytest.mark.parametrize("key", CHANGES)
+@pytest.mark.parametrize("stage", ["firmware", "register"])
+@pytest.mark.parametrize("change", ["reconnect", "lost_firmware", "new_firmware"])
+async def test_register_reconciliation_keeps_one_source_after_grant_change(
+    hass, entry, peer, monkeypatch, key, stage, change
+):
+    """I81 and the expected menu word must belong to one continuous source."""
+    token, raw = await _seed_request(entry, key)
+    setting = SETTINGS[key]
+    remaining = CHANGES.keys() - {key}
+    _select(hass, entry, remaining)
+    await _check_reload(hass, entry, peer, remaining)
+    runtime = entry.runtime_data
+    unit = runtime.unit
+    guard = runtime.reference_guard
+    original = guard._path.read_bytes()
+    method = "read_input_registers" if stage == "firmware" else "read_holding_registers"
+    read = getattr(unit, method)
+
+    async def replace_source(*args):
+        reply = await read(*args)
+        if change == "reconnect":
+            await unit.reconnect()
+        else:
+            unit._clock_firmware_epoch = None if change == "lost_firmware" else object()
+        return reply
+
+    async def reconcile():
+        return await runtime.async_reconcile_command(
+            expected_raw=raw, operation_id=token
+        )
+
+    with monkeypatch.context() as local:
+        local.setattr(unit, method, replace_source)
+        with pytest.raises(CommandRejected, match="reconciliation_read_failed"):
+            await reconcile()
+    reads = [(4, 81, 1), (3, *setting.block)]
+    assert peer.calls == (reads[:1] if stage == "firmware" else reads)
+    assert (
+        guard.pending["operation_id"] == token and guard._path.read_bytes() == original
+    )
+    assert runtime.commands.inhibited and not _controls(hass, entry)
+    peer.calls.clear()
+    result = await reconcile()
+    assert result.status == "explicitly_reconciled" and not result.write_attempted
+    assert peer.calls == reads and guard.pending is None
+    assert _controls(hass, entry).keys() == remaining
+
+
+@pytest.mark.parametrize("change", ["reconnect", "lost_firmware", "new_firmware"])
+async def test_read_only_reconciliation_requires_continuous_poll_source(
+    hass, entry, peer, monkeypatch, change
+):
+    """Removing all grants must preserve a pending ID through a broken poll."""
+    token, raw = await _seed_request(entry, "display_standby")
+    _select(hass, entry, [])
+    await _check_reload(hass, entry, peer, [])
+    runtime = entry.runtime_data
+    unit = runtime.unit
+    assert runtime.commands is None and unit.reference_read_only
+    guard = runtime.reference_guard
+    original = guard._path.read_bytes()
+    waiting = asyncio.Event()
+    wait = runtime._poll_finished.wait
+
+    async def record_wait():
+        waiting.set()
+        return await wait()
+
+    monkeypatch.setattr(runtime._poll_finished, "wait", record_wait)
+    task = asyncio.create_task(
+        runtime.async_reconcile_command(expected_raw=raw, operation_id=token)
+    )
+    await asyncio.wait_for(waiting.wait(), 2)
+    if change == "reconnect":
+        unit.generation += 1
+    else:
+        unit._clock_firmware_epoch = None if change == "lost_firmware" else object()
+    await runtime.async_refresh()
+    with pytest.raises(CommandRejected, match="reconciliation_read_failed"):
+        await task
+    assert peer.calls == list(REFERENCE_RANGES)
+    assert (
+        guard.pending["operation_id"] == token and guard._path.read_bytes() == original
+    )

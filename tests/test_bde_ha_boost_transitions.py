@@ -2,11 +2,13 @@
 
 import asyncio
 from dataclasses import replace
+from threading import Event
 from unittest.mock import call
 
 import pytest
 from homeassistant.exceptions import HomeAssistantError
 
+from custom_components.proxon_hesp import bde_journal
 from tests.test_bde_control_entities import command_state, ids
 from tests.test_bde_ha_replay import cycle, replay
 from tests.test_bde_transaction import BOOST, COMFORT, frame, query, reply
@@ -19,10 +21,22 @@ ACK = frame("13c000", 0x19A)
 class BoostChange:
     """One HA service call with real framing and an in-memory receiver."""
 
-    def __init__(self, hass, session, writer, receive, before, after, *, prior=None):
+    def __init__(
+        self,
+        hass,
+        session,
+        writer,
+        receive,
+        before,
+        after,
+        *,
+        prior=None,
+        initial_status=("idle", None),
+        context=None,
+    ):
         self.hass = hass
         if prior is None:
-            assert command_state(hass) == ("idle", None)
+            assert command_state(hass) == initial_status
         else:
             assert prior.session is session and prior.after == before
             assert command_state(hass) == ("unchanged", "boost")
@@ -42,6 +56,7 @@ class BoostChange:
                 "turn_on" if after.boost else "turn_off",
                 {"entity_id": self.entity},
                 blocking=True,
+                context=context,
             )
         )
 
@@ -92,7 +107,16 @@ class BoostChange:
             with pytest.raises(HomeAssistantError) as error:
                 await self.task
         status = "unconfirmed" if missing else "aborted"
-        assert error.value.translation_key == "bde_control_" + status
+        reason = status
+        if missing and self.before.boost:
+            reason = "boost_stop_unconfirmed"
+        if (
+            not missing
+            and self.before.boost
+            and not self.session.journal.record.conflict
+        ):
+            reason = "boost_stop_aborted"
+        assert error.value.translation_key == "bde_control_" + reason
         assert self.session.status == self.session.journal.record.status == status
         assert command_state(self.hass) == (status, "boost")
         assert self.session.diagnostics()["missing_confirmation"] == missing
@@ -151,6 +175,45 @@ async def test_direct_019a_and_demand_wait_for_late_controller_and_drive(change,
     direction = "on" if change.after.boost else "off"
     operations = change.session.runtime.diagnostics()["bde_boost_operations"]
     assert operations[direction]["ms_from_set"]["confirmed"] == 18500
+
+
+async def test_cancelled_service_keeps_confirmation_but_cannot_continue(
+    change, hass, monkeypatch
+):
+    await change.early_readback()
+    session = change.session
+    context = session.command_context
+    assert context is not None
+    started = asyncio.Event()
+    release = Event()
+    loop = asyncio.get_running_loop()
+    save = bde_journal._save
+
+    def hold(*args):
+        loop.call_soon_threadsafe(started.set)
+        assert release.wait(5)
+        save(*args)
+
+    monkeypatch.setattr(bde_journal, "_save", hold)
+    async with asyncio.timeout(5):
+        try:
+            await change.rotation(change.after, converging=True)
+            await started.wait()
+            assert change.task.cancel()
+            await asyncio.sleep(0)
+        finally:
+            release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await change.task
+        await session._idle.wait()
+    reopened = bde_journal.BdeJournal()
+    await reopened.open(hass, session.entry)
+    assert not reopened.blocked
+    assert reopened.record == session.journal.record
+    assert reopened.record.status == "confirmed"
+    assert session.attempted == session.confirmed == 1
+    target = "on" if change.after.boost else "off"
+    assert session.consume_result(context, "boost", target) is None
 
 
 async def test_failed_journal_completion_never_exports_a_receipt(change, monkeypatch):

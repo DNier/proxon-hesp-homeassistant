@@ -2,6 +2,7 @@
 
 import fcntl
 import json
+import os
 import shutil
 import stat
 
@@ -9,7 +10,10 @@ import pytest
 
 from custom_components.proxon_hesp.t300_control_setup import _create_marker
 from custom_components.proxon_hesp.t300_settings import SETTINGS
-from custom_components.proxon_hesp.t300_write_guard import T300WriteGuard
+from custom_components.proxon_hesp.t300_write_guard import (
+    T300WriteGuard,
+    WriteGuardError,
+)
 from tests.test_t300_clock_qualification import WORDS, seed_clock
 from tests.test_t300_guard_continuity import BINDING, D04, rewrite_prefix
 from tools import verify_t300_continuity as check
@@ -62,7 +66,7 @@ def run(trusted, copy, capsys, code):
 async def test_two_unchanged_closed_ledgers_and_unrelated_files(copies, capsys):
     trusted, copy, owner = copies
     await owner.resolve(await owner.arm(D04), VERIFIED)
-    await seed_clock(await initialize(trusted, "second"), verified=True)
+    await seed_clock(await initialize(trusted, "Second"), verified=True)
     shutil.copytree(trusted, copy, dirs_exist_ok=True)
     (trusted / "t300-acquisition.jsonl").write_text("ignored")
     report = run(trusted, copy, capsys, 0)
@@ -193,6 +197,42 @@ async def test_malformed_resolution_never_releases_the_old_lock(copies, capsys, 
     assert run(trusted, copy, capsys, 2)["status"] == "invalid"
 
 
+@pytest.mark.parametrize(
+    ("ack", "reason"),
+    [
+        (False, "LostACK"),
+        (False, None),
+        (True, "not_sent_preflight"),
+        (True, "explicit_read_reconciliation"),
+    ],
+)
+async def test_identical_bad_resolutions_cannot_enable_commands_on_restart(
+    copies, capsys, ack, reason
+):
+    trusted, copy, owner = copies
+    token = await owner.arm(D04)
+    await owner.resolve(token, VERIFIED)
+    lines = (trusted / LEDGER).read_bytes().splitlines(keepends=True)
+    event = json.loads(lines[-1])
+    event["kind"] = "reconciled"
+    event["result"].update(acknowledged=ack, error_code=reason)
+    (trusted / LEDGER).write_bytes(
+        b"".join(lines[:-1]) + json.dumps(event).encode() + b"\n"
+    )
+    shutil.copy2(trusted / LEDGER, copy / LEDGER)
+    before = snapshot(trusted, copy)
+    assert run(trusted, copy, capsys, 2)["reasons"] == ["invalid_resolution"]
+    restarted = T300WriteGuard(
+        copy / LEDGER, ENTRY, binding=BINDING, require_existing=True
+    )
+    with pytest.raises(WriteGuardError, match="invalid_guard_reconciliation"):
+        await restarted.initialize()
+    assert not restarted.ready
+    with pytest.raises(WriteGuardError, match="guard_not_ready"):
+        await restarted.arm(D04)
+    assert snapshot(trusted, copy) == before
+
+
 @pytest.mark.parametrize("source", ["trusted", "copy"])
 @pytest.mark.parametrize("fault", ["marker", "ledger", "binding", "mode", "partial"])
 async def test_each_copy_is_validated(copies, source, fault, capsys):
@@ -213,6 +253,51 @@ async def test_each_copy_is_validated(copies, source, fault, capsys):
         with (side / LEDGER).open("ab") as out:
             out.write(b'{"private":')
     assert run(trusted, copy, capsys, 2)["status"] == "invalid"
+
+
+@pytest.mark.parametrize("source", ["trusted", "copy", "both"])
+async def test_entry_collision_in_inventory(
+    copies, tmp_path, monkeypatch, capsys, source
+):
+    trusted, copy, _ = copies
+    extra = tmp_path / "extra"
+    await initialize(extra, ENTRY.upper())
+    aliases = {trusted if source == "trusted" else copy: extra}
+    if source == "both":
+        aliases[trusted] = shutil.copytree(extra, tmp_path / "other")
+    # Present distinct entries from a case-sensitive backup even on macOS.
+    original = type(trusted).iterdir
+    read = check._snapshot
+
+    def combined(path):
+        yield from original(path)
+        if path in aliases:
+            yield from original(aliases[path])
+
+    def snapshot(root, entry, expected):
+        return read(aliases[root] if entry == ENTRY.upper() else root, entry, expected)
+
+    monkeypatch.setattr(type(trusted), "iterdir", combined)
+    monkeypatch.setattr(check, "_snapshot", snapshot)
+    assert run(trusted, copy, capsys, 2)["reasons"] == ["ambiguous_entry"]
+
+
+@pytest.mark.parametrize("source", ["trusted", "copy"])
+@pytest.mark.parametrize("changed", ["prefix", "suffix", "both"])
+async def test_case_changes_cannot_hide_a_pending_owner(
+    copies, capsys, source, changed
+):
+    trusted, copy, _ = copies
+    side = trusted if source == "trusted" else copy
+    # One identical closed pair survives. Only the extra owner has an open order.
+    pending = await initialize(side, "alt")
+    await pending.arm(D04)
+    for template in (MARKER, LEDGER):
+        prefix, suffix = template.split(ENTRY)
+        name = (prefix if changed == "suffix" else prefix.upper()) + "alt"
+        name += suffix if changed == "prefix" else suffix.upper()
+        (side / template.replace(ENTRY, "alt")).rename(side / name)
+    assert run(trusted, copy, capsys, 2)["reasons"] == ["invalid_entry"]
 
 
 async def test_empty_missing_extra_or_shared_files_are_rejected(copies, tmp_path):
@@ -247,12 +332,66 @@ async def test_locked_or_changing_source_is_not_a_snapshot(copies, monkeypatch):
         assert check.verify(trusted, copy)["reasons"] == ["file_error"]
     read = check._snapshot
 
-    def change(root, entry):
-        result = read(root, entry)
+    def change(root, entry, expected):
+        result = read(root, entry, expected)
         if root == copy:
             with (trusted / LEDGER).open("ab") as out:
                 out.write(b"more")
         return result
 
     monkeypatch.setattr(check, "_snapshot", change)
+    assert check.verify(trusted, copy)["reasons"] == ["snapshot_changed"]
+
+
+@pytest.mark.parametrize("target", [MARKER, LEDGER])
+@pytest.mark.parametrize("source", ["trusted", "copy"])
+async def test_rotation_during_open_cannot_hide_newer_files(
+    copies, tmp_path, monkeypatch, capsys, source, target
+):
+    trusted, copy, owner = copies
+    stale = shutil.copytree(trusted, tmp_path / "stale")
+    if target == LEDGER:
+        await owner.arm(D04)
+    else:
+        with (trusted / MARKER).open("ab") as out:
+            out.write(b"\n")
+    # Simulate the backup directory being rotated back before the descriptor
+    # is read. Both directory inventories still see exactly the same files.
+    original = os.open
+    saved = tmp_path / "saved"
+
+    def rotate(path, *args, **kwargs):
+        if path != trusted / target:
+            return original(path, *args, **kwargs)
+        trusted.rename(saved)
+        stale.rename(trusted)
+        try:
+            return original(path, *args, **kwargs)
+        finally:
+            trusted.rename(stale)
+            saved.rename(trusted)
+
+    monkeypatch.setattr(os, "open", rotate)
+    roots = (trusted, copy) if source == "trusted" else (copy, trusted)
+    assert run(*roots, capsys, 2)["reasons"] == ["snapshot_changed"]
+
+
+async def test_marker_checked_and_compared_from_one_descriptor(
+    copies, tmp_path, monkeypatch
+):
+    """Neither side may validate one marker but compare unrelated bytes."""
+    trusted, copy, _ = copies
+    stale = shutil.copy2(trusted / MARKER, tmp_path / "old")
+    for root in (trusted, copy):
+        (root / MARKER).write_text("{}")
+    original = os.open
+    redirected = set()
+
+    def redirect(path, *args, **kwargs):
+        if path in {trusted / MARKER, copy / MARKER} and path not in redirected:
+            redirected.add(path)
+            return original(stale, *args, **kwargs)
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", redirect)
     assert check.verify(trusted, copy)["reasons"] == ["snapshot_changed"]

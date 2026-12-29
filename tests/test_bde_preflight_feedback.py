@@ -8,12 +8,68 @@ from homeassistant.core import Context
 from homeassistant.exceptions import HomeAssistantError
 
 from tests import test_bde_ha_replay as replay
+from tests.test_bde_command_feedback import status
 from tests.test_bde_control_entities import ALL, REF, command_state, create_entry, ids
 from tests.test_bde_result import _check, _select_mode
 from tests.test_bde_result import panel as panel
-from tests.test_bde_transaction import COMFORT, ECO3, frame, reply
+from tests.test_bde_transaction import BOOST, COMFORT, ECO3, frame, reply
 
 ROOM = frame("118000", 0x226, struct.pack("<f", 21.25))
+
+
+@pytest.mark.parametrize(("state", "expected"), [(COMFORT, "off"), (BOOST, "on")])
+@pytest.mark.parametrize("conflict", ["other", "burst", "split", "damaged", "expires"])
+async def test_recent_preset_conflict_blocks_only_a_boost_confirmation(
+    hass, monkeypatch, tmp_path, state, expected, conflict
+):
+    hass.config.config_dir = str(tmp_path)
+    entry = create_entry(hass, {REF: True, **ALL})
+    monkeypatch.setattr(replay, "create_entry", lambda *_: entry)
+    async with replay.replay(hass, monkeypatch, state, timers=True) as (
+        session,
+        writer,
+        receive,
+    ):
+
+        async def repeat(ctx):
+            await hass.services.async_call(
+                "switch",
+                f"turn_{expected}",
+                {"entity_id": ids(hass)["boost"]},
+                blocking=True,
+                context=ctx,
+            )
+
+        preset = reply(0x195, 30)
+        other = reply(0x195, 60)
+        if conflict == "split":
+            await receive(100.9, preset[:-1])
+            await receive(101, preset[-1:])
+        elif conflict == "damaged":
+            await receive(101, preset[:-1] + bytes([preset[-1] ^ 1]))
+        else:
+            await receive(101, other + (preset if conflict == "burst" else b""))
+        ctx = Context()
+        with pytest.raises(HomeAssistantError) as error:
+            await repeat(ctx)
+        assert error.value.translation_key == "bde_control_panel_conflict"
+        assert session.diagnostics()["panel_conflict"] == "duration"
+        with pytest.raises(HomeAssistantError) as error:
+            await _check(hass, ctx, "boost", expected)
+        assert error.value.translation_key == "bde_result_missing"
+        if conflict == "expires":
+            for now in range(105, 132, 5):
+                await receive(now, b"".join(replay.cycle(state)))
+            with pytest.raises(HomeAssistantError):
+                await repeat(Context())
+            await receive(131, ROOM)
+        else:
+            await receive(102, preset)
+        retry = Context()
+        await repeat(retry)
+        assert (await _check(hass, retry, "boost", expected))["status"] == "unchanged"
+        assert session.journal.record is None
+        writer.write.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -98,6 +154,9 @@ async def test_mode_step_cannot_release_eco_follow_up_on_disagreement(
         await _select_mode(hass, ctx)
     assert error.value.translation_key == "bde_control_panel_conflict"
     assert panel.session.diagnostics()["panel_conflict"] == cause
+    assert status(hass).attributes["refusal_reason"] == cause
+    assert "missing_confirmation" not in status(hass).attributes
+    assert "conflict" not in status(hass).attributes
     with pytest.raises(HomeAssistantError):
         await _check(hass, ctx)
     assert panel.session.journal.record is None
@@ -157,4 +216,48 @@ async def test_only_the_conflicting_source_can_settle_it(hass, panel):
     ctx = Context()
     await _select_mode(hass, ctx)
     assert (await _check(hass, ctx))["status"] == "unchanged"
+    panel.writer.write.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("conflict", "matching", "source", "regular"),
+    [
+        (reply(0x191, 3), reply(0x191, 2), "operating_mode", 2),
+        (frame("124000", 0x191, b"\x05\0"), reply(0x191, 2), "operating_mode", 2),
+        (reply(0x19A, True), reply(0x19A, False), "intensive_ventilation", 4),
+        (reply(0x194, 20.5), reply(0x194, 21.0), "target_temperature", 1),
+        (
+            frame("124000", 0x192, b"\x02\0"),
+            frame("124000", 0x192, b"\x03\0"),
+            "controller_fan_level",
+            3,
+        ),
+        (
+            frame("124000", 0x19D, b"\x02\0"),
+            frame("124000", 0x19D, b"\x03\0"),
+            "fan_level",
+            5,
+        ),
+    ],
+    ids=["mode", "invalid-mode", "boost", "target", "controller", "requested"],
+)
+async def test_second_direct_reply_cannot_clear_a_conflict(
+    hass, panel, conflict, matching, source, regular
+):
+    session = panel.session
+    await panel.receive(101, conflict)
+    await panel.receive(102, matching)
+    await panel.receive(103, matching)
+    if source == "operating_mode":
+        assert session.diagnostics()["panel_options"] is None
+    with pytest.raises(HomeAssistantError) as error:
+        await _select_mode(hass, Context())
+    assert error.value.translation_key == "bde_control_panel_conflict"
+    assert session.diagnostics()["panel_conflict"] == source
+    await panel.receive(104, ECO3.telemetry()[regular][1])
+    assert session.diagnostics()["panel_options"]["mode"] == "eco_winter"
+    ctx = Context()
+    await _select_mode(hass, ctx)
+    assert (await _check(hass, ctx))["status"] == "unchanged"
+    assert session.journal.record is None
     panel.writer.write.assert_not_called()

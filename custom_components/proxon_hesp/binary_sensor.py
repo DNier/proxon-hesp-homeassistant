@@ -101,7 +101,6 @@ class ProxonBinarySensor(BinarySensorEntity):
     async def async_added_to_hass(self) -> None:
         key = self.entity_description.key
         source = {
-            "bde_green_led": None,
             "compressor_running": "compressor_rpm",
             "defrost_valve": "raw_006c",
             "heat_cool_valve": "raw_006c",

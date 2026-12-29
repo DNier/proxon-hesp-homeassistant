@@ -7,8 +7,9 @@ import pytest
 
 from custom_components.proxon_hesp import const as c
 from custom_components.proxon_hesp import t300
-from custom_components.proxon_hesp.t300_clock_return import ClockReturn
+from custom_components.proxon_hesp.t300_clock_return import ClockReturn, GapTimeline
 from custom_components.proxon_hesp.t300_reference import REFERENCE_RANGES
+from tests.test_auto_clock_sync import BERLIN_FALL, BERLIN_SPRING
 from tests.test_t300_clock_action import calendar_entry as calendar_entry
 from tests.test_t300_clock_pair import BASE, READ, sample, words
 
@@ -118,9 +119,231 @@ def test_late_manual_comparison_cannot_fill_a_missing_pair(history):
     assert history.snapshot()["first_check_utc"] is None
 
 
+def test_time_jump_at_first_failure_is_not_erased_by_recovery(history):
+    failure = {
+        "observed_utc": (BASE - timedelta(seconds=268)).isoformat(),
+        "observed_monotonic_ns": -270 * 10**9,
+    }
+    history.returned({**gap(), "first_failure": failure}, 1)
+    assert history.snapshot()["status"] == "ha_time_discontinuity"
+
+
+@pytest.mark.parametrize(
+    ("failure_at", "jump", "expected"),
+    [
+        (-210, 2, "ha_time_discontinuity"),
+        (-90, 2, "ha_time_discontinuity"),
+        (-90, 0, "device_behind"),
+    ],
+)
+def test_failed_reopen_without_blocks_counts_until_recovery(
+    history, failure_at, jump, expected
+):
+    outage = gap()
+    timeline = GapTimeline(outage["before"])
+    for stamp in (-270, -210, -90):
+        offset = jump if stamp == failure_at else 0
+        timeline.failed(
+            {
+                "observed_utc": (BASE + timedelta(seconds=stamp + offset)).isoformat(),
+                "observed_monotonic_ns": stamp * 10**9,
+            }
+        )
+    history.returned(outage, 1, timeline=timeline)
+    history.poll(receipt(6, 31), 1)
+    history.observe(sample(36))
+    history.observe(sample(42))
+    assert history.snapshot()["status"] == expected
+
+
+@pytest.mark.parametrize("poll", [1, 2, 3])
+def test_temporary_jump_at_final_block_start_cannot_disappear(history, poll):
+    def cycle(index):
+        end = 31 * (index - 1)
+        start = receipt(4 + index, end - 3, 1.5 if index == poll else 0)
+        return [
+            {
+                **receipt(4 + index, end),
+                "request_start_utc": start["request_end_utc"],
+                "request_start_monotonic_ns": start["request_end_monotonic_ns"],
+            }
+        ]
+
+    history.returned(gap(), 1, blocks=cycle(1))
+    history.poll(cycle(2), 1)
+    history.observe(sample(56))
+    history.poll(cycle(3), 1)
+    history.observe(sample(66))
+    assert history.snapshot()["status"] == "ha_time_discontinuity"
+    assert history.snapshot()["second_check_utc"] is None
+
+
+def test_first_d06_cannot_predate_the_second_poll_even_with_small_drift(history):
+    history.returned(gap(), 1)
+    history.poll(receipt(6, 31), 1)
+    history.observe(sample(31.1, jump=-0.7))
+    history.observe(sample(37, jump=-0.7))
+    assert history.snapshot()["status"] == "ha_time_discontinuity"
+    assert history.snapshot()["first_check_utc"] is None
+
+
+@pytest.mark.parametrize(("stamp", "jump"), [(35.1, -0.5), (34.9, 0.5)])
+def test_poll_must_follow_the_last_d06_in_both_time_bases(history, stamp, jump):
+    history.returned(gap(), 1)
+    history.poll(receipt(6, 31), 1)
+    history.observe(sample(35))
+    history.poll(receipt(7, stamp, jump), 1)
+    history.observe(sample(41))
+    assert history.snapshot()["status"] == "ha_time_discontinuity"
+    assert history.snapshot()["second_check_utc"] is None
+
+
+def test_intermediate_block_is_not_a_fresh_poll(history):
+    history.returned(gap(), 1)
+    history.poll([receipt(6, 59), receipt(6, 60)], 1)
+    assert history.snapshot()["status"] == "previous_poll_too_old"
+    assert history.snapshot()["second_poll_id"] is None
+
+
+def _gap_clock(monkeypatch, runtime, now, *, start=BASE, jump_at=None, calls=None):
+    class Wall(datetime):
+        @classmethod
+        def now(cls, tz):
+            assert tz == UTC
+            stamp = now()
+            # A temporary adjustment during an intermediate block disappears
+            # before I59/I60. The full poll still succeeds in either profile.
+            if stamp == jump_at and calls and calls[-1] == REFERENCE_RANGES[3]:
+                return start + timedelta(seconds=stamp + 2)
+            return start + timedelta(seconds=stamp)
+
+    monkeypatch.setattr(t300, "datetime", Wall)
+    monkeypatch.setattr(t300, "_utcnow", lambda: Wall.now(UTC))
+    monkeypatch.setattr(t300, "_snapshot_time", now)
+    monkeypatch.setattr(
+        t300, "time", SimpleNamespace(monotonic_ns=lambda: round(now() * 1e9))
+    )
+    monkeypatch.setattr(runtime._read_recovery, "_clock", now)
+    return Wall
+
+
+@pytest.mark.parametrize("strategy", [c.T300_READ_ESPHOME_COMBINED])
+@pytest.mark.parametrize("jump_at", [None, 600])
+async def test_failed_block_drift_survives_history_rotation_but_not_next_gap(
+    monkeypatch, calendar_entry, jump_at
+):
+    entry, calls, _, _, mode = calendar_entry
+    runtime = entry.runtime_data
+    calls.clear()
+    stamp = 0
+    _gap_clock(monkeypatch, runtime, lambda: stamp, jump_at=jump_at, calls=calls)
+    await runtime.async_refresh()
+    mode[0] = "partial"
+    for failure_at in range(300, 3600, 300):
+        stamp = failure_at
+        await runtime.async_refresh()
+        assert not runtime.last_update_success
+    recent = runtime.read_diagnostics["reference"]["stop_rule"]["recent_cycle_failures"]
+    assert len(recent) == 8
+    assert recent[0]["consecutive"] == 4
+    mode[0] = None
+    stamp = 3600
+    await runtime.async_refresh()
+    assert runtime.last_update_success
+    report = runtime.read_diagnostics["reference"]["clock_after_read_gap"]
+    assert report["failed_polls"] == 11
+    assert report["status"] == (
+        "ha_time_discontinuity" if jump_at else "awaiting_second_poll"
+    )
+    stamp = 3630
+    mode[0] = "partial"
+    await runtime.async_refresh()
+    stamp = 3900
+    mode[0] = None
+    await runtime.async_refresh()
+    stamp = 3931
+    await runtime.async_refresh()
+    report = runtime.read_diagnostics["reference"]["clock_after_read_gap"]
+    assert report["failed_polls"] == 1
+    assert report["status"] == "awaiting_clock_pair"
+    assert calls == list(REFERENCE_RANGES) * 16
+
+
 @pytest.mark.parametrize("strategy", c.T300_BLOCK_STRATEGIES)
 @pytest.mark.parametrize(
-    "outcome", ["earlier", "later", "current", "failed", "invalid"]
+    ("due", "offset", "direction", "expected"),
+    [
+        (BERLIN_SPRING, -60, "device_behind", "matches_expected_shift"),
+        (BERLIN_FALL, 60, "device_ahead", "matches_expected_shift"),
+        (BERLIN_FALL, -60, "device_behind", "unexpected_dst_offset"),
+        (BERLIN_SPRING, 0, "already_current", "already_current"),
+    ],
+)
+async def test_recovery_and_time_change_share_one_observed_pair(
+    hass, monkeypatch, calendar_entry, due, offset, direction, expected
+):
+    entry, calls, _, clock, mode = calendar_entry
+    runtime = entry.runtime_data
+    calls.clear()
+    stamp = 0
+    # Two stable polls after a 90-minute interruption. Both D06 replies
+    # then arrive during the local 04:15 comparison minute.
+    _gap_clock(monkeypatch, runtime, lambda: stamp, start=due - timedelta(seconds=5422))
+    for t, failure in ((0, None), (30, "partial"), (5400, None), (5430, None)):
+        stamp, mode[0] = t, failure
+        await runtime.async_refresh()
+    assert calls == list(REFERENCE_RANGES) * 4
+    calls.clear()
+
+    def report():
+        return runtime.read_diagnostics["reference"]["clock_after_read_gap"]
+
+    async def read():
+        clock[:] = words(t300._utcnow(), offset)
+        response = await hass.services.async_call(
+            c.DOMAIN,
+            "read_t300_clock",
+            {"config_entry_id": entry.entry_id},
+            blocking=True,
+            return_response=True,
+        )
+        return response["comparison_pair"]
+
+    assert report()["status"] == "awaiting_clock_pair"
+    stamp = 5432
+    await read()
+    assert report()["status"] == "first_observation"
+    assert "time_change" not in report()
+    stamp += 6
+    pair = await read()
+    assert calls == [READ, READ]
+    saved = report()
+    assert saved["status"] == pair["status"] == direction
+    assert saved["first_check_utc"] == pair["previous_at_utc"]
+    assert saved["second_check_utc"] == pair["current_at_utc"]
+    assert (
+        saved["time_change"]
+        == pair["time_change"]
+        == {
+            "expected_change_minutes": 60 if due == BERLIN_SPRING else -60,
+            "status": expected,
+        }
+    )
+    # Later ordinary comparisons replace the manual diagnostic, but must
+    # never rewrite the evaluation of this particular return.
+    report()["time_change"].clear()
+    pair["time_change"].clear()
+    stamp += 60
+    assert "time_change" not in await read()
+    assert report() == saved
+    assert saved["time_change"]["status"] == expected
+    assert calls == [READ] * 3
+
+
+@pytest.mark.parametrize("strategy", c.T300_BLOCK_STRATEGIES)
+@pytest.mark.parametrize(
+    "outcome",
+    ["earlier", "later", "current", "failed", "invalid", "jump_first", "jump_second"],
 )
 async def test_manual_pair_after_connection_loss(
     hass, monkeypatch, calendar_entry, outcome
@@ -129,20 +352,8 @@ async def test_manual_pair_after_connection_loss(
     runtime = entry.runtime_data
     calls.clear()
     stamp = 0
-
-    class Wall(datetime):
-        @classmethod
-        def now(cls, tz):
-            assert tz == UTC
-            return BASE + timedelta(seconds=stamp)
-
-    monkeypatch.setattr(t300, "datetime", Wall)
-    monkeypatch.setattr(t300, "_utcnow", lambda: Wall.now(UTC))
-    monkeypatch.setattr(t300, "_snapshot_time", lambda: stamp)
-    monkeypatch.setattr(
-        t300, "time", SimpleNamespace(monotonic_ns=lambda: round(stamp * 1e9))
-    )
-    monkeypatch.setattr(runtime._read_recovery, "_clock", lambda: stamp)
+    jump_at = {"jump_first": 5400, "jump_second": 5431}.get(outcome)
+    Wall = _gap_clock(monkeypatch, runtime, lambda: stamp, jump_at=jump_at, calls=calls)
 
     def report():
         return runtime.read_diagnostics["reference"]["clock_after_read_gap"]
@@ -168,8 +379,11 @@ async def test_manual_pair_after_connection_loss(
     await runtime.async_refresh()
     assert runtime.last_update_success
     assert report()["gap_seconds"] == 5400
-    assert report()["status"] == "awaiting_second_poll"
     assert calls == [*REFERENCE_RANGES] * 3
+    if outcome == "jump_first":
+        assert report()["status"] == "ha_time_discontinuity"
+        return
+    assert report()["status"] == "awaiting_second_poll"
 
     # A legitimate manual comparison before the second poll only belongs to
     # the usual manual diagnostics, never the gap observation.
@@ -181,6 +395,11 @@ async def test_manual_pair_after_connection_loss(
     stamp += 7
     await runtime.async_refresh()
     assert calls == [*REFERENCE_RANGES] * 3 + [READ, *REFERENCE_RANGES]
+    if outcome == "jump_second":
+        assert runtime.last_update_success
+        assert report()["status"] == "ha_time_discontinuity"
+        assert report()["second_poll_id"] is None
+        return
     assert report()["status"] == "awaiting_clock_pair"
     calls.clear()
     stamp += 1

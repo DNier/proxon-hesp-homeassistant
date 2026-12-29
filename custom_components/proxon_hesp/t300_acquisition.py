@@ -7,13 +7,19 @@ results remain diagnostic evidence; they do not create decoded HA entities.
 import asyncio
 import json
 import os
+import stat
 import time
+from copy import copy, deepcopy
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
 from homeassistant.core import HomeAssistant
 
+from .const import DOMAIN
 from .t300_evidence import T300EvidenceRecorder
+
+_RECOVERY = f"{DOMAIN}.t300_failed_captures"
 
 # Named, source-backed hypotheses only. All addresses are zero-based; no scans.
 # Cadences describe the earliest next attempt, not guaranteed sampling intervals.
@@ -72,16 +78,77 @@ INDEPENDENT_GROUPS = frozenset(
 )
 
 
-def _append(path: Path, rows: list[dict], *, create: bool = False) -> None:
-    """Keep every completed batch durable without replacing earlier evidence."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    flags = os.O_WRONLY | (os.O_CREAT | os.O_EXCL if create else os.O_APPEND)
-    with os.fdopen(os.open(path, flags, 0o600), "w", encoding="utf-8") as handle:
-        for row in rows:
-            handle.write(json.dumps(row, ensure_ascii=False, separators=(",", ":")))
-            handle.write("\n")
+class _Changed(OSError):
+    """The previous batch no longer identifies the file at this path."""
+
+
+@dataclass(frozen=True, slots=True)
+class _Journal:
+    path: Path
+    device: int
+    inode: int
+    size: int
+    modified: int
+    changed: int
+
+    @classmethod
+    def inspect(cls, path: Path, info: os.stat_result):
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise _Changed
+        return cls(
+            path,
+            info.st_dev,
+            info.st_ino,
+            info.st_size,
+            info.st_mtime_ns,
+            info.st_ctime_ns,
+        )
+
+    def check(self) -> None:
+        try:
+            current = self.inspect(self.path, self.path.lstat())
+        except OSError:
+            raise _Changed from None
+        if current != self:
+            raise _Changed
+
+
+def _append(
+    path: Path, rows: list[dict], previous: _Journal | None, *, create=False
+) -> _Journal:
+    """Only acknowledge a batch synced to the original, still named file."""
+    data = b"".join(
+        (json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
+        for row in rows
+    )
+    if previous is not None:
+        previous.check()
+    if create:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    elif previous is None:
+        raise _Changed
+    flags = os.O_WRONLY | os.O_NONBLOCK | os.O_NOFOLLOW
+    flags |= os.O_CREAT | os.O_EXCL if create else os.O_APPEND
+    with os.fdopen(os.open(path, flags, 0o600), "ab") as handle:
+        fd = handle.fileno()
+        before = _Journal.inspect(path, os.fstat(fd))
+        if (create and before.size) or (not create and before != previous):
+            raise _Changed
+        before.check()
+        handle.write(data)
         handle.flush()
-        os.fsync(handle.fileno())
+        os.fsync(fd)
+        after = _Journal.inspect(path, os.fstat(fd))
+        if after.size != before.size + len(data):
+            raise _Changed
+        after.check()
+        if create and previous is not None:
+            previous.check()
+        return after
+
+
+def forget_failed_capture(hass: HomeAssistant, entry_id: str) -> None:
+    hass.data.get(_RECOVERY, {}).pop(entry_id, None)
 
 
 class T300Acquisition:
@@ -107,6 +174,9 @@ class T300Acquisition:
         self.results: dict[str, dict] = {}
         self._next_due: dict[str, float] = {}
         self._path: Path | None = None
+        self._journal: _Journal | None = None
+        self._binding: dict | None = None
+        self._recovered: dict | None = None
         self._journal_sequence = 0
         self._journal_lock = asyncio.Lock()
         self._lifecycle_lock = asyncio.Lock()
@@ -116,6 +186,29 @@ class T300Acquisition:
         self._footer_written = False
         self._timer: asyncio.TimerHandle | None = None
         self._stop_reason: str | None = None
+
+    def bind(self, entry_id: str, binding: dict) -> None:
+        """Recover only a stopped export, never a timer, owner or active poll."""
+        self._binding = binding
+        saved = self.hass.data.get(_RECOVERY, {}).get(entry_id)
+        if saved is not None and saved[0] == binding:
+            self.recorder = copy(saved[1])
+            self._recovered = saved[2]
+            self._journal_error = self._recovered["journal_error"]
+
+    def retain_failure(self, entry_id: str) -> None:
+        """Keep one bounded in-memory recovery per entry through a reload."""
+        if self._binding is None or not self._journal_error or self.recording:
+            return
+        summary = self.summary()
+        if summary["capture_id"] and (
+            summary["record_count"] or summary["candidate_results"]
+        ):
+            self.hass.data.setdefault(_RECOVERY, {})[entry_id] = (
+                self._binding,
+                copy(self.recorder),
+                summary,
+            )
 
     async def start(
         self, duration_seconds: int, candidates: list[str], *, replace: bool = False
@@ -141,7 +234,25 @@ class T300Acquisition:
         if self._journal_error:
             # Keep memory receipts available for paged recovery after a disk error.
             raise ValueError("t300_journal_failed")
-        self.recorder.start(duration_seconds, replace=replace)
+        # start() allocates fresh record buffers. Keep the old ones exportable
+        # throughout header creation, including disk-full and cancellation.
+        staged = copy(self.recorder)
+        capture_id = staged.start(duration_seconds, replace=replace)["capture_id"]
+        path = Path(self.hass.config.path(DOMAIN, f"t300-{capture_id}.jsonl"))
+        header = self._header(staged, path, candidates)
+        try:
+            cancelled = await self._write_executor(
+                self._create_journal, path, header, self._journal
+            )
+        except OSError as err:
+            self._journal_error = (
+                "journal_changed"
+                if isinstance(err, _Changed)
+                else "journal_create_failed"
+            )
+            raise ValueError("t300_journal_failed") from None
+        self.recorder = staged
+        self._path = path
         self.candidates = tuple(candidates)
         self.results = {}
         self._next_due = {}
@@ -149,18 +260,6 @@ class T300Acquisition:
         self._journal_error = None
         self._footer_written = False
         self._stop_reason = None
-        capture_id = self.recorder.status()["capture_id"]
-        self._path = Path(
-            self.hass.config.path("proxon_hesp", f"t300-{capture_id}.jsonl")
-        )
-        try:
-            cancelled = await self._write_executor(
-                self._create_journal, self._path, self.summary()
-            )
-        except OSError:
-            self.recorder.stop()
-            self._journal_error = "journal_create_failed"
-            raise ValueError("t300_journal_failed") from None
         if cancelled:
             await self._stop("start_cancelled")
             raise asyncio.CancelledError
@@ -170,8 +269,12 @@ class T300Acquisition:
         return self.summary()
 
     @staticmethod
-    def _create_journal(path: Path, summary: dict) -> None:
-        _append(path, [{"kind": "session_start", **summary}], create=True)
+    def _create_journal(
+        path: Path, summary: dict, previous: _Journal | None
+    ) -> _Journal:
+        return _append(
+            path, [{"kind": "session_start", **summary}], previous, create=True
+        )
 
     async def _write_executor(self, function, *args) -> bool:
         """Settle a dispatched write before releasing its owner on cancellation."""
@@ -182,7 +285,7 @@ class T300Acquisition:
                 await asyncio.shield(future)
             except asyncio.CancelledError:
                 cancelled = True
-        future.result()
+        self._journal = future.result()
         return cancelled
 
     def _duration_reached(self, capture_id: str) -> None:
@@ -221,24 +324,35 @@ class T300Acquisition:
             "interpretation": "unconfirmed_candidate",
         }
 
-    def summary(self) -> dict:
-        status = self.recorder.status()
+    def _header(self, recorder, path, candidates) -> dict:
         return {
-            **status,
+            **recorder.status(),
             "unit_id": self._unit_id,
             "profile": "t300_v38_modbus",
             "source": "existing_ha_t300_owner",
-            "candidate_groups": list(self.candidates),
+            "candidate_groups": list(candidates),
+            "candidate_results": {},
+            "journal_file": path.name if path else None,
+            "journal_last_sequence": 0,
+            "journal_error": None,
+            "stop_reason": None,
+            "wire_frames_available": False,
+        }
+
+    def summary(self) -> dict:
+        if self._recovered is not None:
+            return deepcopy(self._recovered)
+        status = self._header(self.recorder, self._path, self.candidates)
+        return {
+            **status,
             "candidate_results": {
                 key: {**value, "raw_words": list(value["raw_words"])}
                 for key, value in self.results.items()
             },
-            "journal_file": self._path.name if self._path else None,
             "journal_last_sequence": self._journal_sequence,
             "journal_error": self._journal_error,
             "stop_reason": self._stop_reason
             or (status["status"] if not status["active"] else None),
-            "wire_frames_available": False,
         }
 
     async def flush(self) -> None:
@@ -252,7 +366,7 @@ class T300Acquisition:
                 if rows:
                     try:
                         cancelled = await self._write_executor(
-                            _append, self._path, rows
+                            _append, self._path, rows, self._journal
                         )
                     except OSError:
                         self.recorder.stop()
@@ -272,6 +386,7 @@ class T300Acquisition:
                         _append,
                         self._path,
                         [{"kind": "session_stop", **self.summary()}],
+                        self._journal,
                     )
                 except OSError:
                     self._journal_error = "journal_footer_failed"
@@ -291,6 +406,16 @@ class T300Acquisition:
 
     async def _stop(self, reason: str) -> dict:
         self._cancel_timer()
+        if (
+            self._footer_written
+            and reason == "entry_unload"
+            and self._journal is not None
+        ):
+            try:
+                await self.hass.async_add_executor_job(self._journal.check)
+            except OSError:
+                self._journal_error = "journal_changed"
+            return self.summary()
         status = self.recorder.status()
         self._stop_reason = (
             status["status"]

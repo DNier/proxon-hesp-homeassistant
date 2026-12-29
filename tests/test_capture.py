@@ -1,6 +1,7 @@
 """Capture boundaries, lifecycle and passive stream hook."""
 
 import asyncio
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from custom_components.proxon_hesp.capture import Capture
@@ -40,6 +41,19 @@ async def test_size_and_chunk_limits():
         capture.feed(b"c")
         assert len(capture.chunks) == 2
         assert capture.reason == "chunk_limit"
+
+
+async def test_last_chunk_keeps_its_admission_time():
+    capture = Capture(30)
+    capture.start()
+    start = capture.monotonic_start
+    ticks = iter([start + 29.9999, start + 30.005])
+    clock = SimpleNamespace(monotonic=lambda: next(ticks, start + 30.005))
+    with patch("custom_components.proxon_hesp.capture.time", clock):
+        capture.feed(b"last")
+        capture.feed(b"late")
+    assert capture.reason == "duration_limit"
+    assert capture.export()["chunks"] == [{"elapsed_ms": 30000, "hex": b"last".hex()}]
 
 
 async def test_timeout_even_without_traffic():

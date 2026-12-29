@@ -28,6 +28,14 @@ OLD = bytes.fromhex("2240002e03000008329b262f5880")
 TARGET = bytes.fromhex("1180002e03000008999b262fba84")
 
 
+@pytest.fixture(autouse=True)
+def quiet_clock_socket(monkeypatch):
+    """The synthetic writers have no kernel input queue."""
+    monkeypatch.setattr(
+        "custom_components.proxon_hesp.hesp.transport.select", lambda *_: ([], [], [])
+    )
+
+
 def response(payload):
     body = bytes.fromhex("2240002e03000008") + payload
     return body + checksum(body).to_bytes(2, "little")

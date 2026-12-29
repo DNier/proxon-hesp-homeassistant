@@ -57,7 +57,9 @@ separately.
 | 118000 / 03B6 / 4 | Unclassified state | 942 SETs, values 0, 1 and 3 | Excluded: no validated actuator mapping |
 | 118007 / 0191 / 2 | Unclassified state on a different identity | 940 SETs, values 0, 1 and 3 | Excluded: do not equate with another node's same-numbered point |
 
-PTC, compressor and valves have no established direct-write mapping. Modbus
+Room PTC output, compressor and valves have no established direct-write mapping.
+An external client separately verified the [central heat-element permission](BDE_READBACKS.md#heat-element-permission-in-comfort)
+via `023F` in Comfort at standstill. HA does not send this setting. Modbus
 register numbers must not be substituted for HESP identifiers. A received
 controller response is not by itself a writable command specification.
 

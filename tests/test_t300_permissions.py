@@ -144,6 +144,26 @@ def test_invalid_stored_option_blocks_conversion_without_repair(key):
         legacy_permissions(c.PROFILE_T300, options)
 
 
+@pytest.mark.parametrize(
+    "strategy,invalid",
+    [
+        (c.T300_READ_STANDARD, c.CONF_T300_REFERENCE_RECOVERY),
+        (c.T300_READ_ESPHOME_TARGET, D04),
+        (c.T300_READ_ESPHOME_D04, D06),
+        (c.T300_READ_ESPHOME_COMBINED, c.CONF_T300_REFERENCE_RECOVERY),
+    ],
+)
+async def test_invalid_legacy_flags_block_setup_before_owner_preparation(
+    setup_policy, strategy, invalid
+):
+    """Review and setup must reject the same ambiguous stored options."""
+    options = MappingProxyType({STRATEGY: strategy, D04: True, D06: True, invalid: 1})
+    with pytest.raises(ValueError, match="invalid_t300_option"):
+        configured_permissions(options)
+    with pytest.raises(ConfigEntryError, match="Invalid T300 read strategy"):
+        await setup_policy(options)
+
+
 def test_wrong_profile_and_non_mapping_options_never_grant_controls():
     options = {STRATEGY: c.T300_READ_ESPHOME_COMBINED}
     for profile in (c.PROFILE, None, "unknown"):

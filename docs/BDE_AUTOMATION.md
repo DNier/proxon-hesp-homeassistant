@@ -60,11 +60,40 @@ Ist das Ziel bereits erreicht, endet der Lauf ohne Schaltversuch und ohne
 Folgeaktion. Die lokale Prüfung wertet nur die Bestätigung dieses Laufs
 aus. Ein zwischenzeitlicher Widerspruch am BDE macht sie ungültig, auch
 wenn der Schalter anschließend wieder den Zielwert anzeigt.
+Auch eine beschädigte Rückmeldung zu einer benötigten Größe sperrt
+die Folgeaktion. Eine spätere gültige Meldung kann den aktuellen Zustand
+klären. Sie erneuert die Bestätigung des alten Laufs nicht und ändert
+das gespeicherte Auftragsergebnis nicht.
+
+Für Intensivlüftung, Betriebsart, zentralen Sollwert und Eco-Stufe müssen
+die erforderlichen Rückmeldungen bis zur Prüfung gültig bleiben. Wenn
+in Eco Winter die Rückmeldung zur gespeicherten Stufe 2 abläuft und das
+BDE kurz darauf erneut 2 meldet, kann HA die aktuelle Auswahl wieder
+anzeigen. Die alte Bestätigung bleibt trotzdem für Folgeaktionen gesperrt,
+auch wenn zwischen beiden Ereignissen keine Zeitprüfung lief. Eine
+laufende Folge rechtzeitiger, passender Meldungen bleibt gültig.
+[Tests der Folgeaktionen](../tests/test_bde_continuation.py) ·
+[Tests der Eco-Auswahl](../tests/test_bde_eco_continuation.py)
+
+Falls am Anschluss noch Daten oder ein Verbindungsende warten, kann die
+Automation den letzten Zustand ebenfalls nicht als Bestätigung verwenden.
+Der [Empfangstest](../tests/test_bde_unread_input.py) prüft diesen Fall
+auch vor „Bereits eingestellt“ und vor dem Anlegen des Auftrags.
 Bei `aborted` wurde kein Stellbefehl versendet. Bei
 `unconfirmed` kann die Änderung wirksam sein. Prüfe dann das BDE und die
 Hinweise unter **Einstellungen → Reparaturen**. Auch ein späterer Abgleich
 (`reconciled`) bestätigt nur den dann beobachteten Zustand. Lass Fehler die
 Sequenz stoppen und richte keine automatische Wiederholung ein.
+
+**Ausschalten der Intensivlüftung.** In 0.19.1
+zeigt das Attribut `boost_request` am BDE-Auftragsstatus das ursprüngliche
+Ziel (`on` oder `off`). Bei einem neuen Aufruf ohne Änderung entfällt es.
+Für den aktuellen Betrieb zählt die Rückmeldung der Anlage. Ist das
+Ausschalten abgebrochen oder unbestätigt, prüfe die Intensivlüftung am
+BDE und beende sie dort bei Bedarf. Nach einem Neustart kann bereits die
+gespeicherte Absicht vorliegen, ohne dass feststeht, ob der Befehl gesendet
+wurde. Der Reparaturhinweis bleibt bis zum Abgleich bestehen. Auch bei
+abweichender Rückmeldung behält `boost_request` das ursprüngliche Ziel.
 
 **Grenze bei gleichzeitiger Bedienung.** `mode: single` verhindert einen
 zweiten Lauf derselben Automation. Andere Automationen und das BDE bleiben
@@ -154,6 +183,31 @@ Messwerte setzen ihn nicht fort.
 
 Ein Ergebnis lässt sich einmal innerhalb von 30 Sekunden prüfen.
 Widersprechende Rückmeldungen, Verbindungswechsel, ein neuer Auftrag,
-ein Rechtewechsel oder Neustart verwerfen es. Das Auftragsjournal und
-die Historie bleiben getrennt erhalten. Verwende keine parallelen Zweige
-oder Wartezeiten zwischen Bedienung und Prüfung.
+ein Rechtewechsel oder Neustart verwerfen es. Verwende keine parallelen
+Zweige oder Wartezeiten zwischen Bedienung und Prüfung.
+
+In 0.19.1 bleibt der Auftrag an den ursprünglichen
+Eintrag der Bedienentität gebunden. Auch sofortiges Aus- und Wiedereinschalten
+der Entität in den HA-Einstellungen beendet den alten Ablauf. Bei einem
+Aufruf mit Benutzerkonto prüft HA vor jedem weiteren Sendeschritt und
+vor der Folgeaktion, ob das Konto aktiv ist und die Entität bedienen darf.
+Eine Änderung am Eintrag der Bedienentität oder eine von HA gemeldete
+Änderung am beteiligten Konto kann daher auch bei unveränderten Rechten
+einen neuen Auftrag erfordern. Änderungen an fremden Konten bleiben
+ohne Wirkung. Eine bereits gespeicherte Bestätigung bleibt im Journal.
+
+Wechselt allein die Anzeigeeinheit des zentralen Sollwerts, bleibt der
+bereits in °C übernommene Wert gültig. Wird die Entität im selben Schritt
+deaktiviert und wieder aktiviert, endet der alte Ablauf auch dann.
+[Tests der Bedienrechte](../tests/test_p2_control_registry.py) ·
+[Tests der Temperaturanzeige](../tests/test_bde_target_feedback.py)
+
+Beim zentralen Sollwert muss Komfort durchgehend belegt sein. Eine
+ungültige Betriebsart oder eine Lücke von mindestens 30 Sekunden bei
+den Betriebsartmeldungen verwirft die Bestätigung. Auch wenn danach
+Komfort und derselbe Sollwert zurückkehren, endet der bisherige Ablauf.
+
+Bricht Home Assistant den Aufruf beim Speichern der Bestätigung ab,
+bleibt die bestätigte Änderung im Auftragsjournal erhalten. Die Prüfung
+mit `require_bde_result` gibt in diesem Fall keine Folgeaktion frei.
+Prüfe vor einer neuen Bedienung den aktuellen Zustand am BDE.
