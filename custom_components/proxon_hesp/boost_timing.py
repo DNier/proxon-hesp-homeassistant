@@ -22,7 +22,7 @@ TIMER_STATES = ("off", "active_unknown", "active_estimated")
 # feedback (0192) can lag, and the stored Eco selection (0196) is independent.
 _MODE_SOURCES = ("operating_mode", BDE_MODE_KEY)
 _REQUEST_SOURCES = ("fan_level", BDE_FAN_POINTS[0x019D])
-_SOURCES = frozenset(
+BOOST_SOURCES = frozenset(
     (
         "intensive_ventilation",
         *_MODE_SOURCES,
@@ -350,7 +350,7 @@ class BoostTiming:
         latest_delivery: float | None = None,
         preset_isolated: bool = True,
     ) -> None:
-        if source not in _SOURCES:
+        if source not in BOOST_SOURCES:
             return
         # Use the transport delivery for spacing. A delayed or ambiguous
         # batch still supplies telemetry, but cannot bridge a missing rotation.

@@ -17,7 +17,7 @@ from .bde_controls import visible_controls
 from .bde_display import FAN_FEEDBACK_SIZES, SETTING_READBACKS, SOURCE_KEYS, BdeDisplay
 from .bde_session import BdeSession
 from .boost_response import BoostFanResponse
-from .boost_timing import BoostTiming
+from .boost_timing import BOOST_SOURCES, BoostTiming
 from .capture import DURATION, Capture
 from .const import (
     BDE_CONTROL_OPTIONS,
@@ -64,8 +64,6 @@ _PANEL_STATES = frozenset(
     {
         "bde_operating_display",
         "bde_green_led",
-        "bde_boost_timer",
-        "bde_boost_remaining",
         "controller_fan_level",
         "bde_eco_selection",
         "fan_level_comparison",
@@ -714,14 +712,22 @@ class ProxonRuntime:
                 sources.add("device_datetime")
             # A timer can run after a pending read. In that case even an
             # unrelated receive must refresh an expiring indication.
+            expired = any(
+                t is not None and t <= now for t in self._observation_deadlines()
+            )
             if (
-                not self._observed_sources.isdisjoint(_PANEL_INPUTS)
+                expired
+                or not self._observed_sources.isdisjoint(_PANEL_INPUTS)
                 or "intensive_ventilation" in sources
-                or any(
-                    t is not None and t <= now for t in self._observation_deadlines()
-                )
             ):
                 sources.update(_PANEL_STATES)
+            # Stored Eco level (0196) is independent of the boost timer.
+            if (
+                expired
+                or not self._observed_sources.isdisjoint(BOOST_SOURCES)
+                or "intensive_ventilation" in sources
+            ):
+                sources.update(("bde_boost_timer", "bde_boost_remaining"))
         self._last_control_visibility = access
         for listener, inputs in tuple(self.listeners.items()):
             if (
