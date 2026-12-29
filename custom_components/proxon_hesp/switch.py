@@ -9,7 +9,7 @@ from homeassistant.helpers.entity import DeviceInfo, EntityCategory
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.util import dt as dt_util
 
-from .bde_controls import BdeControl, boost_feedback, setup_bde_controls
+from .bde_controls import BdeControl, boost_feedback, heat_ready, setup_bde_controls
 from .const import (
     CONF_AUTO_CLOCK_SYNC,
     CONF_PROFILE,
@@ -35,7 +35,9 @@ async def async_setup_entry(hass, entry, async_add_entities):
         [AutomaticClockSyncSwitch(entry), ReconnectClockSyncSwitch(entry)]
     )
     if entry.data.get(CONF_PROFILE) == PROFILE:
-        setup_bde_controls(entry, async_add_entities, {"boost": BdeBoost})
+        setup_bde_controls(
+            entry, async_add_entities, {"boost": BdeBoost, "ptc": BdeHeatPermission}
+        )
 
 
 class BdeBoost(BdeControl, SwitchEntity):
@@ -57,6 +59,30 @@ class BdeBoost(BdeControl, SwitchEntity):
 
     async def async_turn_off(self, **kwargs):
         await self._async_command(False)
+
+
+class BdeHeatPermission(BdeControl, SwitchEntity):
+    """Offer explicit Yes and No even when the last direct pair has expired."""
+
+    _attr_icon = "mdi:radiator"
+    _attr_assumed_state = True
+
+    @property
+    def available(self):
+        return self._granted() and heat_ready(self._runtime)
+
+    @property
+    def is_on(self):
+        return self._current_value()
+
+    async def async_turn_on(self, **kwargs):
+        await self._async_command(True)
+
+    async def async_turn_off(self, **kwargs):
+        await self._async_command(False)
+
+    async def async_toggle(self, **kwargs):
+        raise self._invalid_value()
 
 
 class AutomaticClockSyncSwitch(SwitchEntity):

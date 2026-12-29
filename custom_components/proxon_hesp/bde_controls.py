@@ -33,6 +33,7 @@ _COMMON_INPUTS = frozenset(
 _EXTRA_INPUTS = {
     "target": {"room_temperature", BDE_TARGET_KEY},
     "eco_level": {"bde_eco_selection"},
+    "ptc": {"bde_permissions"},
 }
 BOOST_INPUTS = _COMMON_INPUTS | {"bde_boost_timer", BDE_CONTROL_OPTIONS["boost"]}
 
@@ -133,6 +134,12 @@ def _boost_baseline(runtime) -> tuple[bool | None, str | None]:
     return active, None
 
 
+def heat_ready(runtime) -> bool:
+    """A missing readback permits a guarded enquiry, never an assumed No."""
+    active, _ = _boost_baseline(runtime)
+    return active is False and runtime._bde_session.cooling_report_enabled()
+
+
 def boost_feedback(runtime, active: bool | None, *, passive: bool = False) -> dict:
     """Display independently observed levels and time, never an action receipt."""
     if active is None or not runtime._bde_session.reference:
@@ -169,6 +176,8 @@ def bde_current_value(runtime, key: str) -> str | int | float | bool | None:
     """
     if type(key) is not str or control_group(key) not in BDE_CONTROL_OPTIONS:
         return None
+    if key == "ptc":
+        return runtime._bde_session.heat_readback() if heat_ready(runtime) else None
     if key in ("boost", "duration"):
         active, _ = _boost_baseline(runtime)
         if key == "boost" or active is None:
@@ -276,13 +285,17 @@ class BdeControl(Entity):
 
     def _current_value(self) -> str | int | float | bool | None:
         runtime = self._runtime
-        if (
+        if not self._granted():
+            return None
+        return bde_current_value(runtime, self._key)
+
+    def _granted(self) -> bool:
+        runtime = self._runtime
+        return not (
             self._retired
             or not self.enabled
             or control_group(self._key) not in visible_controls(runtime, self._entry)
-        ):
-            return None
-        return bde_current_value(runtime, self._key)
+        )
 
     @staticmethod
     def _invalid_value() -> ServiceValidationError:
@@ -299,7 +312,7 @@ class BdeControl(Entity):
         # A queued call can still hold the previous entity instance before
         # HA delivers the registry events for a disable and a re-enable.
         if (
-            current is None
+            (current is None and not (self._key == "ptc" and self.available))
             or self.registry_entry is None
             or er.async_get(self._runtime.hass).async_get(self.entity_id)
             is not self.registry_entry
@@ -307,7 +320,7 @@ class BdeControl(Entity):
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="bde_control_unavailable"
             )
-        if type(current) is not type(value):
+        if type(value) is not (bool if self._key == "ptc" else type(current)):
             raise self._invalid_value()
         # Only the session knows whether a contrary command is still pending.
         await self._runtime.async_bde_control(self._key, value, context=self._context)

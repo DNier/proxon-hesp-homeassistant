@@ -76,7 +76,10 @@ Martin Kneppe](https://github.com/mkneppe/ioBroker.proxon-hesp/commit/aa053bee0a
 also targets `023F`. Only the two-byte little-endian values 0 and 1
 qualify here. An acknowledgement alone cannot establish the setting.
 The passive HA diagnostic `bde_ptc_pair` records agreement at readback
-time only. It adds no HA command or live sensor.
+time only. From 0.21.0 the optional [HA switch](BDE_CONTROLS_UI.md#heating-elements-in-comfort)
+checks a complete panel comparison before and after the single `023F` SET.
+The two direct readbacks immediately after SET are separate from that final
+comparison. This HA sequence has only been exercised in simulation.
 The [offline planner](../tests/test_ptc_mode_confirmation.py) checks the
 connection and the exact start of the write cycle against the two replies.
 It still requires an independent panel snapshot. The periodic `022C` value

@@ -418,6 +418,8 @@ class ProxonSensor(SensorEntity):
         source: str | frozenset[str] | None = self.source_key
         if self.source_key == "target_temperature":
             source = frozenset({self.source_key, BDE_TARGET_KEY})
+        elif self.source_key == "operating_mode":
+            source = frozenset({self.source_key, "bde_permissions"})
         elif self.entity_description.key.endswith("_control_percent"):
             # A control can start or stop matching when just one stage changes.
             fan = self.source_key.removesuffix("_control")
@@ -507,6 +509,8 @@ class ProxonSensor(SensorEntity):
 
     @property
     def extra_state_attributes(self):
+        if self.entity_description.key == "operating_mode":
+            return self.runtime._bde_session.permission_attributes()
         if self.entity_description.key == "target_temperature":
             return self.runtime.target_feedback()
         if self.entity_description.key == "fan_level_comparison":

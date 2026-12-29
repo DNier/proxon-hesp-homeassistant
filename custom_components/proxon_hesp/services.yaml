@@ -226,3 +226,41 @@ reconcile_t300_clock_minute:
     expected_words:
       selector:
         object:
+read_bde_permissions:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: proxon_hesp
+set_bde_mode:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: proxon_hesp
+    mode:
+      selector:
+        select:
+          translation_key: bde_mode
+          options:
+            - comfort
+            - eco_winter
+            - eco_summer
+            - stove
+            - "off"
+    heat_elements:
+      selector:
+        select:
+          translation_key: bde_choice
+          options:
+            - "yes"
+            - "no"
+    active_cooling:
+      selector:
+        select:
+          translation_key: bde_choice
+          options:
+            - "yes"
+            - "no"

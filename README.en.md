@@ -7,7 +7,7 @@ the system.
 
 This is an independent community project. [Deutsche Hauptdokumentation](README.md)
 
-**Version scope.** This guide covers the **0.20.0 pre-release**.
+**Version scope.** This guide covers the **0.21.0 pre-release**.
 The [central target comparison](docs/BDE_CONTROLS_UI.md#central-target-comparison)
 and [intensive ventilation timer](docs/BDE_CONTROLS_UI.md#intensive-ventilation-timer)
 show recent panel feedback. Use the panel to set the duration.
@@ -71,7 +71,7 @@ boards, panel and bus segment with the [compatibility guide](docs/COMPATIBILITY.
    Software `0038` and the unit ID alone cannot uniquely identify the tank.
 
 **Enable P2 controls.** Open **Configure** on the HESP entry and select
-**P2 reference BDE display** and **Configure BDE controls**. All four
+**P2 reference BDE display** and **Configure BDE controls**. All five
 permissions default to off. Granting access starts no queries.
 Review automations before granting access.
 Selecting the reference display alone can make the clock sync button
@@ -100,6 +100,10 @@ Updates appear under **Settings → Updates**. Keep the existing entries
 and restart Home Assistant after updating the integration. Compare
 [devices, permissions, counters and history](docs/CONTROL_UPGRADE.md#nach-jedem-wechsel)
 before resuming automations.
+
+**Rolling back from 0.21.0.** Earlier versions cannot read a P2 journal
+whose last command concerns heating elements. Preserve the journal and
+use a compatible version to resolve any outstanding command.
 
 **Upgrading from 0.19.0 to 0.19.1.** The timing check still accepts
 `config_entry_id` alone. Before [rolling back to 0.19.0](docs/CONTROL_UPGRADE.md#zurück-auf-0190),
@@ -143,7 +147,7 @@ For the HESP profile:
   [stored Eco choice and fan levels](docs/BDE_READBACKS.md#p2-fan-level-readbacks).
   A difference between request and controller is displayed without any
   automatic adjustment.
-- [Experimental P2 controls](docs/BDE_CONTROLS_UI.md) have four independent
+- [Experimental P2 controls](docs/BDE_CONTROLS_UI.md) have five independent
   permissions. HA blocks mode changes, including those from automations.
   It is unclear whether heating element and active cooling permissions persist
   across a mode change. Change mode on the BDE and check both permissions there.
@@ -158,6 +162,12 @@ For the HESP profile:
   has been tested offline only.
   If the compressor starts during intensive ventilation, use the BDE to
   end intensive ventilation early if needed.
+- **Allow heating elements (Comfort)** adds a separate switch for the central
+  permission. It requires level 3, 21 °C, compressor stopped, intensive ventilation
+  off and cooling allowed. The operating mode attributes distinguish Yes, No,
+  Unknown and Not applicable for all five modes. They do not indicate heat output.
+  See [operation and limits](docs/BDE_CONTROLS_UI.md#heating-elements-in-comfort)
+  for `proxon_hesp.read_bde_permissions` and `proxon_hesp.set_bde_mode`.
 - Optionally compare T3 with an independent outdoor temperature sensor selected
   in the HESP options. Enable **Fresh air deviation** on the device. Only
   fresh readings with a running supply fan count towards the comparison.

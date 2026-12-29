@@ -34,6 +34,7 @@ DOMAINS = {
     "eco_level": "select",
     "target": "number",
     "boost": "switch",
+    "ptc": "switch",
 }
 DEFAULT = {"host": "gateway.test", "port": 4196, "profile": c.PROFILE}
 
@@ -245,7 +246,7 @@ async def test_native_commands_use_only_passive_state_and_do_not_predict_success
             await hass.async_block_till_done()
 
         panel_state(runtime)
-        assert states() == ["comfort", "unavailable", "21.0", "off"]
+        assert states() == ["comfort", "unavailable", "21.0", "off", "unavailable"]
         await change("mode", "select_option", option="comfort")
         await change("boost", "turn_off")
         assert command.await_count == 2  # Session resolves same-value requests.
@@ -254,7 +255,13 @@ async def test_native_commands_use_only_passive_state_and_do_not_predict_success
         command.assert_awaited_once_with("target", 20.5, context=context)
         assert states()[2] == "21.0"
         panel_state(runtime, target=20.5)
-        assert states() == ["unavailable", "unavailable", "20.5", "unavailable"]
+        assert states() == [
+            "unavailable",
+            "unavailable",
+            "20.5",
+            "unavailable",
+            "unavailable",
+        ]
         with pytest.raises(HomeAssistantError):
             await change("target", "set_value", value=20.75)
         assert command.await_count == 1
@@ -266,7 +273,13 @@ async def test_native_commands_use_only_passive_state_and_do_not_predict_success
         command.assert_awaited_with("boost", True, context=context)
         assert states()[3] == "off"
         panel_state(runtime, boost=True, requested=4)
-        assert states() == ["unavailable", "unavailable", "unavailable", "on"]
+        assert states() == [
+            "unavailable",
+            "unavailable",
+            "unavailable",
+            "on",
+            "unavailable",
+        ]
         await change("boost", "turn_off")
         command.assert_awaited_with("boost", False, context=context)
         panel_state(runtime)
@@ -274,12 +287,24 @@ async def test_native_commands_use_only_passive_state_and_do_not_predict_success
         command.assert_awaited_with("mode", "eco_winter", context=context)
         assert states()[0] == "comfort"
         panel_state(runtime, mode="eco_winter")
-        assert states() == ["eco_winter", "3", "unavailable", "unavailable"]
+        assert states() == [
+            "eco_winter",
+            "3",
+            "unavailable",
+            "unavailable",
+            "unavailable",
+        ]
         await change("eco_level", "select_option", option="2")
         command.assert_awaited_with("eco_level", 2, context=context)
         assert states()[1] == "3"
         panel_state(runtime, mode="eco_winter", requested=2)
-        assert states() == ["unavailable", "2", "unavailable", "unavailable"]
+        assert states() == [
+            "unavailable",
+            "2",
+            "unavailable",
+            "unavailable",
+            "unavailable",
+        ]
         await change("eco_level", "select_option", option="3")
         command.assert_awaited_with("eco_level", 3, context=context)
         panel_state(runtime, mode="eco_winter")

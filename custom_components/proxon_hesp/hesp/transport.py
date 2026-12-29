@@ -167,6 +167,9 @@ async def receive(
         target_before = decoder.stats.bde_target_replies
         fan_before = decoder.stats.bde_fan_replies
         mode_before = decoder.stats.bde_mode_replies
+        cooling_before = (
+            decoder.stats.bde_cooling_replies + decoder.stats.bde_cooling_reports
+        )
         readings = decoder.feed(data)
         if readings:
             deadline = loop.time() + timeout
@@ -179,6 +182,8 @@ async def receive(
             or decoder.stats.bde_target_replies > target_before
             or decoder.stats.bde_fan_replies > fan_before
             or decoder.stats.bde_mode_replies > mode_before
+            or decoder.stats.bde_cooling_replies + decoder.stats.bde_cooling_reports
+            > cooling_before
         ):
             # A direct reply or rejection may change the panel comparison.
             # It cannot refresh telemetry or defer a reconnect.

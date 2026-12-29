@@ -102,7 +102,8 @@
               "mode": "Betriebsart",
               "target": "Zentrale Solltemperatur",
               "eco_level": "Feste Eco-Luftstufe",
-              "duration": "Vorwahl der Intensivlüftung"
+              "duration": "Vorwahl der Intensivlüftung",
+              "ptc": "Wärmeelemente"
             }
           },
           "boost_request": {
@@ -125,7 +126,9 @@
               "boost": "Intensivlüftung",
               "duration": "Dauer der Intensivlüftung",
               "eco_level": "Gespeicherte Eco-Stufe",
-              "rpm": "Verdichterdrehzahl"
+              "rpm": "Verdichterdrehzahl",
+              "ptc": "Wärmeelemente",
+              "cooling": "Aktive Kühlung"
             }
           },
           "refusal_reason": {
@@ -269,6 +272,26 @@
           "eco_winter": "Eco Winter",
           "comfort": "Komfort",
           "stove": "Ofen"
+        },
+        "state_attributes": {
+          "heat_elements": {
+            "name": "Wärmeelemente",
+            "state": {
+              "yes": "Ja",
+              "no": "Nein",
+              "unknown": "Unbekannt",
+              "not_applicable": "Entfällt"
+            }
+          },
+          "active_cooling": {
+            "name": "Aktive Kühlung",
+            "state": {
+              "yes": "Ja",
+              "no": "Nein",
+              "unknown": "Unbekannt",
+              "not_applicable": "Entfällt"
+            }
+          }
         }
       },
       "heat_recovery_estimate": {
@@ -704,6 +727,9 @@
             "name": "Unbestätigter BDE-Code für die Vorwahl"
           }
         }
+      },
+      "bde_control_ptc": {
+        "name": "BDE-Wärmeelemente freigeben"
       }
     },
     "binary_sensor": {
@@ -954,13 +980,15 @@
           "bde_control_mode": "Betriebsart (Wechsel nur am BDE)",
           "bde_control_eco_level": "Feste Luftstufe ändern (Eco Winter, 2 oder 3)",
           "bde_control_target": "Zentrale Solltemperatur ändern (Komfort, 20,5 oder 21,0 °C)",
-          "bde_control_boost": "Intensivlüftung und Vorwahl (Komfort)"
+          "bde_control_boost": "Intensivlüftung und Vorwahl (Komfort)",
+          "bde_control_ptc": "Wärmeelemente freigeben (Komfort)"
         },
         "data_description": {
           "bde_control_mode": "Das Auswahlfeld zeigt Komfort oder Eco Winter an. Auch mit dieser Berechtigung sperrt Home Assistant den Wechsel, weil unklar ist, ob die Freigaben für Wärmeelemente und aktive Kühlung erhalten bleiben.",
           "bde_control_eco_level": "Das Auswahlfeld zeigt die angeforderte Stufe. Die gespeicherte Stufe erscheint separat nach aktueller Bestätigung vom BDE.",
           "bde_control_boost": "Ein und Aus sind bei 30 Minuten möglich. Die Vorwahl von 30 bis 120 Minuten in Fünferschritten stellst du weiterhin am BDE ein.",
-          "bde_control_target": "Nur bei einer gemessenen Raumtemperatur von 20,5 bis 22 °C."
+          "bde_control_target": "Nur bei einer gemessenen Raumtemperatur von 20,5 bis 22 °C.",
+          "bde_control_ptc": "Erlaubt auch Automationen, die zentrale Wärmeelementfreigabe zu ändern. Nur bei Stufe 3, 21 °C, ausgeschalteter Intensivlüftung, stehendem Verdichter und freigegebener Kühlung. Keine Anzeige der Heizleistung."
         }
       }
     },
@@ -1244,6 +1272,36 @@
           "description": "Exakte ID der offenen Minutenprüfung aus der Diagnose."
         }
       }
+    },
+    "read_bde_permissions": {
+      "name": "BDE-Freigaben in Komfort abfragen",
+      "description": "Liest Betriebsart, Kühlung und Wärmeelemente einmalig. Erfordert die Bedienfreigabe für Wärmeelemente und aktive Kühlfreigabe. Klärt einen offenen Wärmeelementauftrag ohne erneutes Schalten.",
+      "fields": {
+        "config_entry_id": {
+          "name": "P2-Eintrag"
+        }
+      }
+    },
+    "set_bde_mode": {
+      "name": "BDE-Betriebsart und Freigaben prüfen und anwenden",
+      "description": "Nur die Wärmeelemente in Komfort können geändert werden. Betriebsart und Kühlung werden abgeglichen. Nicht angegebene Einstellungen bleiben erhalten. Bei einem ungeklärten Wechsel entfällt der gesamte Auftrag.",
+      "fields": {
+        "config_entry_id": {
+          "name": "P2-Eintrag"
+        },
+        "mode": {
+          "name": "Betriebsart",
+          "description": "Ohne Auswahl gilt die aktuelle Betriebsart. Wechsel am BDE durchführen."
+        },
+        "heat_elements": {
+          "name": "Wärmeelemente",
+          "description": "Am BDE in Komfort, Eco Winter und Ofen. Änderung über HA nur in Komfort."
+        },
+        "active_cooling": {
+          "name": "Aktive Kühlung",
+          "description": "Am BDE in Komfort und Eco Sommer. In Komfort lässt sich Ja als Bedingung mitgeben. Änderungen nur am BDE."
+        }
+      }
     }
   },
   "exceptions": {
@@ -1414,6 +1472,12 @@
     },
     "bde_control_mismatch": {
       "message": "Prüfe Auftrags-ID, gespeicherte Eco-Winter-Stufe und Empfang. Bei ausgeschalteter Intensivlüftung muss die Auswahl zur aktuellen Anforderung passen."
+    },
+    "bde_mode_field": {
+      "message": "Diese Freigabe entfällt in der gewählten Betriebsart. Lasse das Feld frei."
+    },
+    "bde_cooling_unverified": {
+      "message": "Die angegebene Kühlfreigabe lässt sich nicht bestätigen. Ändere sie am BDE. Der Auftrag wurde nicht gesendet."
     }
   },
   "selector": {
@@ -1479,6 +1543,21 @@
         "alternate_target": "I79 · Vergleich mit Sollwert in Menü B",
         "heater_counter": "I48 · Rohwert ohne bestätigte Einheit"
       }
+    },
+    "bde_mode": {
+      "options": {
+        "off": "Aus",
+        "eco_summer": "Eco Sommer",
+        "eco_winter": "Eco Winter",
+        "comfort": "Komfort",
+        "stove": "Ofen"
+      }
+    },
+    "bde_choice": {
+      "options": {
+        "yes": "Ja",
+        "no": "Nein"
+      }
     }
   },
   "issues": {
@@ -1505,6 +1584,10 @@
     "bde_control_waiting": {
       "title": "P2-Bedienung für {name} gesperrt",
       "description": "Die letzte Änderung blieb unbestätigt. Der BDE-Auftragsstatus zeigt die betroffene Einstellung. Prüfe BDE und Empfang. Home Assistant wartet auf drei übereinstimmende P2-Zyklen. Für Solltemperatur und Intensivlüftung ist Komfort erforderlich. Der Befehl wird nicht wiederholt."
+    },
+    "bde_control_ptc": {
+      "title": "{name} – Wärmeelementfreigabe ungeklärt",
+      "description": "Prüfe die Wahl am BDE. Wiederhole den Schaltauftrag nicht. Nutze unter den ursprünglichen Komfortbedingungen die Aktion „BDE-Freigaben in Komfort abfragen“. Der Abgleich klärt den jetzigen Zustand und lässt das ursprüngliche Ergebnis offen."
     }
   }
 }

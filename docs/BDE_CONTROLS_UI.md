@@ -1,7 +1,7 @@
 # P2 controls in Home Assistant
 
 **Experimental.** For a PROXON P2 with LT-ZIM V1.6 and BDE Comfort. Existing entries keep
-their current reception and recording settings. The four control permissions
+their current reception and recording settings. The five control permissions
 are off by default, including for entries already using the P2 display option.
 
 Use only one additional controller on the bus. The interlock covers a
@@ -29,7 +29,7 @@ an earlier form.
 
 Open the same page and clear individual permissions to revoke them. Existing
 entity IDs are retained and revoked controls become unavailable. Clearing
-the P2 display option removes all four permissions and both automatic
+the P2 display option removes all five permissions and both automatic
 clock settings. Changing the gateway address or port also clears the
 display selection, which controls access to the manual clock button.
 Confirm the hardware again before granting access on the new connection.
@@ -57,17 +57,17 @@ The check recognises equivalent address spellings locally. It cannot
 identify DNS aliases, a hostname paired with its IP, or multiple adapters
 on the same bus. Use a single control path for each installation.
 
-All four controls require a fresh compressor reading of **0 rpm** and
+All five controls require a fresh compressor reading of **0 rpm** and
 the observed valve word `25000000` (defrost and changeover off). A target
 change also requires a room reading between 20.5 and 22 °C.
-Mode, fan and boost changes additionally require a target of **21.0 °C**.
+Mode, fan, heating element and boost changes additionally require a target of **21.0 °C**.
 If the latest cyclic message contains an invalid input, the affected
 control waits for a valid replacement from that source. This also applies
 to a request for the previously displayed value. The diagnostic export
 lists affected fields under `bde_controls.rejected_inputs` while they are
 missing. A rejected room reading only affects the temperature control.
 
-After returning from Eco, the target and intensive ventilation controls
+After returning from Eco, target, heating element and intensive ventilation controls
 wait for a new target report (`0227`) in Comfort. A target that arrived
 before the mode change may still belong to Eco.
 
@@ -87,6 +87,7 @@ use the BDE to end it manually if needed.
 | Requested BDE level in Eco winter · select | Fixed level 2 or 3 | Eco winter, requested level 2 or 3, intensive ventilation off |
 | BDE Comfort target temperature · number | 20.5 or 21.0 °C | Comfort, requested level 3, intensive ventilation off, target at one of these two settings |
 | BDE intensive ventilation · switch | On or off, only with a 30-minute duration already set on the BDE | Comfort, requested level 3 when off or 4 when on |
+| BDE heating element permission · switch | Explicit on or off | Comfort, 21 °C, level 3, intensive ventilation off and cooling allowed |
 
 Use the panel to change mode. The **0.18.1** selector allowed transitions
 between Comfort and Eco winter. Version 0.19.0 keeps its permission
@@ -104,6 +105,31 @@ key means the question does not apply. A `null` choice means its stored
 value is unknown. An explicit No requires independent evidence. After a
 disconnect or a change of reference device the menu stays unavailable
 until a fresh, consistent mode arrives. The menu grants no control rights.
+
+### Heating elements in Comfort
+
+Enable **Allow heating elements (Comfort)** to use the switch. Unknown
+means a fresh pair is missing. Choose on or off explicitly. A toggle cannot
+safely infer the direction. No permission indicates actual heater output.
+
+Use `proxon_hesp.read_bde_permissions` with `config_entry_id` for a single
+read under the same conditions. The reply contains `mode`, `heat_elements`
+and `active_cooling`. This is also the read-only way to reconcile a pending
+heat command. Its original status remains unconfirmed.
+
+The action `proxon_hesp.set_bde_mode` accepts the same entry plus optional
+`mode`, `heat_elements` and `active_cooling` fields. Omit settings to retain
+them. The two permission fields take booleans or the selector values
+`"yes"` and `"no"`. In this release only the heating element permission can
+change. An explicit `comfort` or cooling Yes is a condition. An actual mode
+change, a request to disable cooling or a question absent from the target
+menu stops the whole call before transmission.
+
+The operating mode sensor shows the two attributes in all five modes.
+Only the Comfort comparisons currently supply Yes or No. Other applicable
+choices remain unknown. Hidden questions display as not applicable.
+
+### Reception and fan levels
 
 Administrators can optionally set `observe_readiness: true` on
 `proxon_hesp.get_p2_receive_timing` for a 15-second comparison of local
@@ -278,17 +304,17 @@ a transmission window in HA or support on another controller.
 | Mode in 0.18.1 | `0191` | uint16, 3 Comfort, 2 Eco Winter | `0196` had to be 3. Version 0.19.0 blocks mode changes before this read |
 | Fixed Eco level | `0196` | uint16, 2 or 3 | Eco Winter in cyclic telemetry |
 | Room target | `0194` | float32 °C, 20.5 or 21.0 | Comfort in cyclic telemetry |
+| Heating element permission | `023F` | uint16, 0 or 1 | `0191` Comfort, `022A` Yes, matching `023F` and `028F` |
 | Intensive ventilation | `019A` | one byte, 0 or 1 | `0195` must be 30 minutes |
 
 All multibyte fields are little-endian. The panel setting and the
 cyclic value use different routes. The two diagnostic points `0192`
-and `019D` are never written. This control path does not change heating or
+and `019D` are never written. The integration never writes to `028F` or changes
 cooling permission, duration, fan calibration or schedules.
 
 1. An explicit service call reserves the existing receiver for one operation.
    An active clock change on the same entry excludes panel actions and vice versa. The receiver
-   still records and decodes traffic. A matching current value requires no
-   bus traffic. There is no queue or background query.
+   still records and decodes traffic. An incomplete permission comparison needs fresh reads. There is no queue or background query.
 2. The receiver verifies the 98-frame cycle, checksums, trigger timing and
    three matching samples of every baseline field. A change of endpoint,
    permission, connection or state aborts the operation. Only an isolated
@@ -313,14 +339,14 @@ cooling permission, duration, fan calibration or schedules.
 
 ## Recovering an interrupted operation (0.19 development)
 
-Before any panel request, Home Assistant atomically records one reservation
+Before any operation that could change a setting, Home Assistant atomically records one reservation
 in its private configuration directory under
 `proxon_hesp/bde-<entry_id>/latest.json`. This is a local interlock. It
 contains the gateway address and entry identity. Keep it private and include
 the directory in backups. A new request always needs its own fresh checks.
 Startup, reload and reconnect never schedule an old operation.
 
-An unresolved reservation blocks all four controls and clock changes.
+An unresolved reservation blocks all five controls and clock changes.
 Telemetry and ongoing recordings continue during an operation. Check
 **Settings → System → Repairs** for the affected entry. A storage error
 or a different device binding needs investigation. Do not remove the record.

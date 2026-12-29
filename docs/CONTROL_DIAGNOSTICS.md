@@ -10,7 +10,7 @@ belegt weder eine Gerätefunktion noch eine Schreibfreigabe.
 | P2 Ereignisse | [Automatischer Mitschnitt](DIAGNOSTICS.md#automatische-ereignisaufnahmen) bei beiden Flanken von Bit 28 | Die Freigabe zur Aufzeichnung erfolgt separat. Die drei Diagnoseentitäten können deaktiviert bleiben. |
 | P2 Ventile und PTC | [BDE-Abgleich](STATUS_EVIDENCE.md) für Ventile und Gegenbeispiele | Ein Ventilzustand ist kein Nachweis der Wärmeerzeugung. PTC-Wohnen bleibt ungeklärt. |
 | P2 Lüftung und Betriebsart | [Anforderung, Regler und gespeicherte Auswahl](P2_CONTROL_QUALIFICATION.md#eco-auswahl-und-luftstufenvergleich) getrennt | Bei Auto, Übergängen und Übersteuerung nur gesicherte Beobachtungen ausgeben. |
-| P2 Bedienung | [Vier einzeln freigegebene Funktionen](P2_CONTROL_QUALIFICATION.md), Sperren und gesonderter Abgleich für Eco | Der Versuchsstatus bleibt bis zur Abnahme am Gerät sichtbar. Ein Wechsel ohne gesicherten Erhalt der Freigaben ist gesperrt. |
+| P2 Bedienung | [Fünf einzeln freigegebene Funktionen](P2_CONTROL_QUALIFICATION.md), Sperren und gesonderter Abgleich für Eco | Der Versuchsstatus bleibt bis zur Abnahme am Gerät sichtbar. Ein Wechsel ohne gesicherten Erhalt der Freigaben ist gesperrt. |
 | T300 I47 bis I56 | [Einmalige Rohwortabfrage](T300.md) ausschließlich im vorgesehenen Leseprofil | Keine Entität, Einheit oder Berechnung aus diesen unbestätigten Zählern. |
 | T300 I59 und I60 | [Beobachteter Übertrag](T300_REGISTER_MATRIX.md) im vollständigen Leseblock. Die Diagnose berechnet die Zeit aus beiden Wörtern. | Der Zweck bleibt offen. Daraus entsteht keine Anzeige für Energieverbrauch, Hygiene oder einen Wartungstermin. |
 | T300 D06 | [Uhrenvergleich und Abgleich offener Minutenaufträge](T300_CONTROL_QUALIFICATION.md#024--uhr-getrennt-freigeben) | Der frühere Minuten-Schreibtest ist stillgelegt. Ein Altauftrag erfordert den ausdrücklichen Leseabgleich. |
@@ -18,7 +18,7 @@ belegt weder eine Gerätefunktion noch eine Schreibfreigabe.
 ## Welche Aktionen greifen auf das Gerät zu?
 
 Alle Namen in der Tabelle gehören zur Kategorie `proxon_hesp`. Die Tabelle
-beschreibt die zwölf eigenen Aktionen der Integration. Für die Bedienelemente
+beschreibt die 14 eigenen Aktionen der Integration. Für die Bedienelemente
 wie Schalter und Zahlenfelder gelten die separaten Freigaben der
 [P2](BDE_CONTROLS_UI.md) und der [T300](T300.md#t300-bedienen-oder-prüfen).
 
@@ -26,6 +26,8 @@ wie Schalter und Zahlenfelder gelten die separaten Freigaben der
 |---|---|
 | `mark_observation`, `start_event_capture` | Markierung oder Aufnahme für den laufenden P2-Empfang. Keine Geräteabfrage. |
 | `get_p2_receive_timing` | Zeigt den bisherigen P2-Empfang. Optional misst `observe_readiness` 15 Sekunden lang die [lokale Wartezeit](DIAGNOSTICS.md#empfangszeiten-der-p2). `observe_boost_sequence` vergleicht 45 Sekunden lang zusätzlich die [Zeitfenster der Intensivlüftung](DIAGNOSTICS.md#vier-zeitfenster-für-die-intensivlüftung). Nur für Administratoren, ohne Geräteabfrage. |
+| `read_bde_permissions` | Fragt in Komfort beide Freigaben einmalig ab. Kann einen offenen Wärmeelementauftrag abgleichen. Sendet keinen Stellbefehl. |
+| `set_bde_mode` | Prüft die Felder der Zielbetriebsart. Kann mit eigener Berechtigung die Wärmeelementfreigabe in Komfort ändern. Bei ungeklärtem Wechsel oder abweichender Kühlwahl entfällt der gesamte Auftrag. |
 | `require_bde_result` | Prüft das Ergebnis des vorigen Bedienschritts im selben HA-Kontext. Sendet keinen neuen Auftrag. |
 | `reconcile_bde_eco_level` | Ein angemeldeter Administrator vergleicht die am BDE abgelesene Feststufe mit dem laufenden Empfang. Bei Übereinstimmung kann HA den offenen Auftrag lokal abschließen. |
 | `start_t300_acquisition` | Ohne Zusatzgruppen zeichnet HA den gewählten Leseplan auf. Nur im Basisprofil können [Zusatzgruppen](T300.md#begrenzte-registerdiagnose) weitere Leseabfragen auslösen. |

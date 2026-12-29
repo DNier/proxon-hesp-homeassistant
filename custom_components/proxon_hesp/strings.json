@@ -102,7 +102,8 @@
               "mode": "Operating mode",
               "target": "Central target temperature",
               "eco_level": "Fixed Eco fan level",
-              "duration": "Intensive ventilation preset"
+              "duration": "Intensive ventilation preset",
+              "ptc": "Heating elements"
             }
           },
           "boost_request": {
@@ -125,7 +126,9 @@
               "boost": "Intensive ventilation",
               "duration": "Intensive ventilation duration",
               "eco_level": "Stored Eco fan level",
-              "rpm": "Compressor speed"
+              "rpm": "Compressor speed",
+              "ptc": "Heating elements",
+              "cooling": "Active cooling"
             }
           },
           "refusal_reason": {
@@ -269,6 +272,26 @@
           "eco_winter": "Eco winter",
           "comfort": "Comfort",
           "stove": "Stove"
+        },
+        "state_attributes": {
+          "heat_elements": {
+            "name": "Heating elements",
+            "state": {
+              "yes": "Yes",
+              "no": "No",
+              "unknown": "Unknown",
+              "not_applicable": "Not applicable"
+            }
+          },
+          "active_cooling": {
+            "name": "Active cooling",
+            "state": {
+              "yes": "Yes",
+              "no": "No",
+              "unknown": "Unknown",
+              "not_applicable": "Not applicable"
+            }
+          }
         }
       },
       "heat_recovery_estimate": {
@@ -704,6 +727,9 @@
             "name": "Unconfirmed panel preset code"
           }
         }
+      },
+      "bde_control_ptc": {
+        "name": "BDE heating element permission"
       }
     },
     "binary_sensor": {
@@ -954,13 +980,15 @@
           "bde_control_mode": "Operating mode (change on the BDE only)",
           "bde_control_eco_level": "Change fixed fan level (Eco winter, 2 or 3)",
           "bde_control_target": "Change central target temperature (Comfort, 20.5 or 21.0 °C)",
-          "bde_control_boost": "Intensive ventilation and preset (Comfort)"
+          "bde_control_boost": "Intensive ventilation and preset (Comfort)",
+          "bde_control_ptc": "Allow heating elements (Comfort)"
         },
         "data_description": {
           "bde_control_mode": "The selector shows Comfort or Eco winter. Even with this permission, Home Assistant blocks mode changes because it is unclear whether the heating element and active cooling permissions are preserved.",
           "bde_control_eco_level": "The selector shows the requested level. The stored level appears separately after a recent panel confirmation.",
           "bde_control_boost": "On and off require 30 minutes. Use the panel to set the preset from 30 to 120 minutes in five-minute steps.",
-          "bde_control_target": "Requires a measured room temperature from 20.5 to 22 °C."
+          "bde_control_target": "Requires a measured room temperature from 20.5 to 22 °C.",
+          "bde_control_ptc": "Allows automations to change the central heating element permission. Requires level 3, 21 °C, intensive ventilation off, compressor stopped and cooling allowed. Does not indicate heating power."
         }
       }
     },
@@ -1244,6 +1272,36 @@
           "description": "Exact ID of the pending minute qualification from diagnostics."
         }
       }
+    },
+    "read_bde_permissions": {
+      "name": "Read BDE permissions in Comfort",
+      "description": "Reads mode, cooling and heating element permissions once. Requires the heating element control grant and cooling allowed. Reconciles an unresolved heating element command without repeating it.",
+      "fields": {
+        "config_entry_id": {
+          "name": "P2 entry"
+        }
+      }
+    },
+    "set_bde_mode": {
+      "name": "Check and apply BDE mode and permissions",
+      "description": "Only heating elements in Comfort can be changed. Mode and cooling are checked. Omitted settings are preserved. An unverified transition stops the whole request.",
+      "fields": {
+        "config_entry_id": {
+          "name": "P2 entry"
+        },
+        "mode": {
+          "name": "Operating mode",
+          "description": "Leave empty to use the current mode. Change modes on the BDE."
+        },
+        "heat_elements": {
+          "name": "Heating elements",
+          "description": "On the BDE in Comfort, Eco winter and Stove. HA changes are limited to Comfort."
+        },
+        "active_cooling": {
+          "name": "Active cooling",
+          "description": "On the BDE in Comfort and Eco summer. In Comfort, Yes can be required as a condition. Change cooling on the BDE."
+        }
+      }
     }
   },
   "exceptions": {
@@ -1414,6 +1472,12 @@
     },
     "bde_control_mismatch": {
       "message": "Check the operation ID, the stored Eco winter selection and current reception. The selection must match fresh demand with boost off."
+    },
+    "bde_mode_field": {
+      "message": "This permission does not apply to the selected mode. Omit the field."
+    },
+    "bde_cooling_unverified": {
+      "message": "Cannot confirm the specified cooling choice. Change cooling on the BDE. No request was sent."
     }
   },
   "selector": {
@@ -1479,6 +1543,21 @@
         "alternate_target": "I79 · Compare with Menu B target",
         "heater_counter": "I48 · Raw value with unverified unit"
       }
+    },
+    "bde_mode": {
+      "options": {
+        "off": "Off",
+        "eco_summer": "Eco summer",
+        "eco_winter": "Eco winter",
+        "comfort": "Comfort",
+        "stove": "Stove"
+      }
+    },
+    "bde_choice": {
+      "options": {
+        "yes": "Yes",
+        "no": "No"
+      }
     }
   },
   "issues": {
@@ -1505,6 +1584,10 @@
     "bde_control_waiting": {
       "title": "P2 controls locked for {name}",
       "description": "The last change could not be confirmed. Check the panel command status for the affected setting. Check the BDE and reception. Home Assistant waits for three consistent P2 cycles. Target temperature and intensive ventilation require Comfort mode. The command will never be repeated."
+    },
+    "bde_control_ptc": {
+      "title": "{name} – Heating element permission unresolved",
+      "description": "Check the setting at the panel. Do not repeat the command. Under the original Comfort conditions use Read BDE permissions in Comfort. This reconciles the current setting while preserving the original uncertain result."
     }
   }
 }

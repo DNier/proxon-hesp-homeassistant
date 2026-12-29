@@ -586,8 +586,9 @@ trotz TCP-Bestätigung keine BDE-Direktantwort. Der Versuch über WLAN
 gelang. Die Ursache des Unterschieds ist offen.
 
 Damit ist `023F` in dieser Konstellation als Schreibziel des externen
-Clients bestätigt. Es gibt keinen neuen HA-Schalter und keine Änderung
-der zulässigen Sendeziele. Für HA fehlen die Geräteabnahme, die Prüfung
+Clients bestätigt. Ab 0.21.0 nutzt der separat freizugebende
+[HA-Schalter](BDE_CONTROLS_UI.md#heating-elements-in-comfort) dieses Ziel.
+Er schreibt ausschließlich `023F`. Für HA fehlen die Geräteabnahme, die Prüfung
 bei laufendem Verdichter und der Erhalt bei Moduswechsel und Neustart.
 Die Freigabe allein belegt weder PTC-Wohnen noch Heizleistung.
 
@@ -620,7 +621,9 @@ nutzt ausschließlich Daten, die zum geplanten Start bereits vorlagen.
 Ein Verbindungswechsel, ein fehlender Umlauf oder eine zurückgenommene
 Auswahl verhindert die Bestätigung. Regelmäßige Meldungen dürfen
 widersprechen, können aber keine fehlende Direktantwort ersetzen.
-Es gibt dafür weder ein neues Abfrageprofil noch einen Schreibauftrag.
+Die [HA-Simulation](../tests/test_bde_heat_ha.py) nutzt diese Folge für
+beide Schaltrichtungen. Der gesonderte Leseabgleich endet bereits nach
+den vier Ausgangsantworten und dem folgenden Umlaufbeginn.
 
 #### Zeitfenster und Reihenfolge der Freigaben
 

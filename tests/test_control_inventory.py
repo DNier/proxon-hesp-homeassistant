@@ -129,7 +129,7 @@ CLOCK = {
 BDE = {
     "select": {"bde_control_mode", "bde_control_eco_level"},
     "number": {"bde_control_target"},
-    "switch": {"bde_control_boost"},
+    "switch": {"bde_control_boost", "bde_control_ptc"},
 }
 TANK = {
     "sensor": {

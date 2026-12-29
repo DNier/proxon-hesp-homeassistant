@@ -68,4 +68,5 @@ BDE_CONTROL_OPTIONS = {
     "eco_level": "bde_control_eco_level",
     "target": "bde_control_target",
     "boost": "bde_control_boost",
+    "ptc": "bde_control_ptc",
 }

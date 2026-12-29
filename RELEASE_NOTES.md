@@ -3,6 +3,30 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.21.0 – Wärmeelemente in Komfort freigeben
+
+Diese **Vorabversion** ergänzt die P2 mit BDE Comfort. Die bisherigen
+Einstellungen und Entitätskennungen bleiben erhalten. Das neue Bedienrecht
+**Wärmeelemente freigeben (Komfort)** ist zunächst aus.
+
+- Der Schalter ändert die zentrale Freigabe bei 21 °C, Stufe 3,
+  ausgeschalteter Intensivlüftung, stehendem Verdichter und freigegebener
+  Kühlung. Der externe Versuch belegt die Änderung am Gerät. Der Ablauf
+  über Home Assistant wurde bisher nur simuliert.
+- Unter **Betriebsart** unterscheiden die Freigaben in allen fünf Modi
+  Ja, Nein, Unbekannt und Entfällt. Die Werte zeigen keine Heizleistung an.
+  Betriebsart und Kühlfreigabe wechselst du weiterhin am BDE.
+- Mit `proxon_hesp.set_bde_mode` kannst du die Wärmeelemente einzeln
+  angeben oder die vorhandene Betriebsart und Kühlfreigabe mitprüfen.
+  Ein ungeklärter Wechsel stoppt den gesamten Auftrag.
+- Bei unbestätigter Wirkung nutze `proxon_hesp.read_bde_permissions`
+  unter denselben Bedingungen. Diese Aktion liest beide Freigaben
+  ohne erneuten Stellbefehl.
+
+Ältere Versionen können einen letzten Auftrag für Wärmeelemente im
+P2-Journal nicht lesen. Bewahre das Journal auf und beachte die
+[Hinweise zum Rückweg](https://github.com/DNier/proxon-hesp-homeassistant/blob/v0.21.0/docs/CONTROL_UPGRADE.md#wärmeelemente-ab-0210).
+
 ## 0.20.0 – Zentralen Sollwert und Vorwahl am BDE abgleichen
 
 Diese **Vorabversion** ergänzt die Anzeigen der P2 mit BDE Comfort.
