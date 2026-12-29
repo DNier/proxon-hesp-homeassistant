@@ -26,7 +26,7 @@ from tests.test_bde_window import _time
 )
 @pytest.mark.usefixtures("regular")
 def test_last_pre_read_needs_a_regular_close_on_each_clock(wire_ns, dispatch_ns, valid):
-    action = BdeTransaction("eco_level", 2, _time(0))
+    action = BdeTransaction("eco_level", 2, _time(0), previous_level=3)
     frames = cycle(ECO3)
     start = 4 * 98
     for i in range(start):

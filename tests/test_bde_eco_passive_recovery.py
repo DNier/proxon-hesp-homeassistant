@@ -42,7 +42,9 @@ def _receiver(session, feed, clock):
     return receive
 
 
-@pytest.mark.parametrize("observed", [ECO2, ECO3])
+@pytest.mark.parametrize(
+    "observed", [ECO2, ECO3, replace(ECO3, mode=1, level=4), replace(ECO2, level=1)]
+)
 @pytest.mark.parametrize("revoked", [False, True])
 async def test_panel_choice_with_fresh_cycles_unlocks_without_sending(
     hass, monkeypatch, tmp_path, observed, revoked
@@ -121,7 +123,7 @@ async def test_no_passive_unlock_with_ambiguous_stored_choice(
             receive(TRIGGER)
         else:
             receive(*before, TRIGGER, lag=0.05 if fault == "late_delivery" else 0)
-        raw = reply(0x196, {"wrong_choice": 3, "unsupported": 4}.get(fault, 2))
+        raw = reply(0x196, {"wrong_choice": 3, "unsupported": 5}.get(fault, 2))
         if fault == "split":
             receive(raw[:-1], raw[-1:], delay=0.011)
         elif fault == "bundled_reply":

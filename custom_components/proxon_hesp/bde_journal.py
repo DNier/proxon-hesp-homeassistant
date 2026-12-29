@@ -12,7 +12,7 @@ from homeassistant.util.file import WriteError
 from .const import CONF_PROFILE, DOMAIN, PROFILE
 from .hesp.bde_preset import PresetChange
 from .hesp.bde_transaction import FEEDBACK_FIELDS, BdeTransaction
-from .hesp.decoder import MODES, known_preset
+from .hesp.decoder import ECO_LEVELS, MODES, known_preset
 from .p2_journal import load_record, save_record
 
 
@@ -57,6 +57,8 @@ class Intent:
                 or self.resolution not in (None, "panel")
             ):
                 raise ValueError("Invalid heat-element reservation")
+        elif self.key == "eco_level":
+            BdeTransaction(self.key, self.requested, 0, previous_level=self.previous)
         elif self.key == "duration":
             PresetChange(self.previous, self.requested)
             if not (known_preset(self.previous) and known_preset(self.requested)):
@@ -103,7 +105,7 @@ class Intent:
                     self.status != "unconfirmed"
                     or type(self.observed) is not type(self.requested)
                     or (self.key == "mode" and self.observed not in MODES.values())
-                    or (self.key == "eco_level" and self.observed not in (2, 3))
+                    or (self.key == "eco_level" and self.observed not in ECO_LEVELS)
                     or (
                         self.key == "target"
                         and not (

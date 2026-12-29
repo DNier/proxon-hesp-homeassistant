@@ -119,7 +119,7 @@ async def test_boost_edges_and_fixed_summer_four_stay_independent(monitor):
             "active_unknown" if state.boost else "off"
         )
     await receive(125, regular(replace(ECO3, mode=1, level=4)) + reply(0x196, 4))
-    check("unknown", 4, 4)
+    check("4", 4, 4)
     assert rt.get("intensive_ventilation").value is False
     assert sensor("bde_boost_timer").state == "off"
     assert sensor("bde_boost_remaining").state == "0"
@@ -157,7 +157,7 @@ async def test_solicited_reply_changes_selection_without_refreshing_telemetry(mo
     assert sensor(comparison).attributes["selection_match"] == "both"
     await receive(104, demand(3))
     check("unknown", 3, 2)
-    await receive(105, reply(0x196, 3) + reply(0x196, 4))
+    await receive(105, reply(0x196, 3) + reply(0x196, 5))
     check("unknown", 3, 2)
 
 
@@ -179,7 +179,7 @@ async def test_confirmed_eco_choice_and_demand_can_lead_the_controller(
     assert sensor("fan_level_comparison").attributes["selection_match"] == "both"
 
 
-@pytest.mark.parametrize("unknown", [0, 1, 4, 255, 65535])
+@pytest.mark.parametrize("unknown", [0, 5, 255, 65535])
 async def test_unqualified_eco_word_does_not_identify_a_schedule(monitor, unknown):
     _, receive, check, _ = monitor
     await receive(101, reply(0x196, 2))
@@ -250,7 +250,7 @@ async def test_no_old_selection_after_loss_of_context(monitor, breakpoint):
     else:
         mode = {"comfort": 3, "stove": 4, "summer": 1}[breakpoint]
         await receive(102, regular(replace(COMFORT, mode=mode)) + reply(0x196, 3))
-        check("unknown" if mode == 1 else "unavailable", 3, 3)
+        check("3" if mode == 1 else "unavailable", 3, 3)
     # Keep demand identical and return well inside the reply's lifetime.
     await receive(109 if breakpoint == "gap" else 103, regular(ECO3))
     check("unknown", 3, 3)

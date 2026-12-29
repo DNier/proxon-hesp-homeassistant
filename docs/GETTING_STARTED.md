@@ -27,7 +27,7 @@ vorübergehend auch am Gerät nicht bedienbar. Vor der Einrichtung die
 
 ## Versionsstand
 
-Diese Anleitung beschreibt den Stand für die Vorabversion **0.21.0**.
+Diese Anleitung beschreibt den Stand für die Vorabversion **0.22.0**.
 Für den normalen Betrieb empfehlen wir die
 [aktuelle stabile Version](https://github.com/DNier/proxon-hesp-homeassistant/releases/latest).
 Für die **Vorabversion 0.18.1** gilt die
@@ -191,7 +191,7 @@ und kann keine anderen Zugänge koordinieren.
 | Funktion | Auswahl | Voraussetzung |
 | --- | --- | --- |
 | Betriebsart | Komfort oder Eco Winter anzeigen | Stufe 3 angefordert. Wechsel ab 0.19.0 [nur am BDE](DIAGNOSTICS.md#betriebsart-und-freigaben) |
-| Luftstufe | 2 ↔ 3 | Eco Winter mit fester Stufe 2 oder 3 |
+| Luftstufe | Feststufen 1 bis 4 | Eco Winter oder Eco Sommer, Intensivlüftung aus |
 | Zentraler Sollwert | 20,5 ↔ 21,0 °C | Komfort, Stufe 3 angefordert, gemessene Raumtemperatur 20,5 bis 22 °C |
 | Intensivlüftung | Ein ↔ Aus | Komfort, am BDE bereits 30 Minuten eingestellt, angeforderte Stufe 3 bei Aus oder 4 bei Ein |
 | Wärmeelemente | Ja oder Nein | Komfort, Stufe 3, Intensivlüftung aus und Kühlfreigabe Ja |
@@ -266,9 +266,9 @@ Ab 0.19.0 kannst du am P2-Referenzgerät unter **Entitäten** zwei
 weitere Sensoren einschalten. Beide sind zunächst deaktiviert und brauchen
 keine Bedienfreigabe.
 
-- **Gespeicherte Eco-Auswahl** zeigt in Eco Winter die direkt bestätigte
-  feste Stufe 2 oder 3. Ohne aktuelle Bestätigung bleibt die Auswahl
-  **Unbekannt**. In Eco Sommer fehlen dafür noch Belege. Außerhalb von Eco ist der Sensor
+- **Gespeicherte Eco-Auswahl** zeigt in beiden Eco-Modi die direkt bestätigte
+  feste Stufe 1 bis 4. Ohne aktuelle Bestätigung bleibt die Auswahl
+  **Unbekannt**. Außerhalb von Eco ist der Sensor
   nicht verfügbar. Das Wochenprogramm bleibt am Bedienteil.
 - **Luftstufenvergleich** zeigt, ob die angeforderte Stufe und die letzte
   vom Regler gemeldete Stufe übereinstimmen. Beide Zahlen stehen in den
@@ -276,7 +276,7 @@ keine Bedienfreigabe.
   während der Regler 3 meldet. Bei Intensivlüftung kann die Rückmeldung
   kurz hinterherlaufen. HA regelt in beiden Fällen nichts nach.
 
-Öffne in Eco Winter die Details des **Luftstufenvergleichs**. Bei einer
+Öffne in einem Eco-Modus die Details des **Luftstufenvergleichs**. Bei einer
 frischen Bestätigung durch das Bedienteil siehst du dort auch die
 **Gespeicherte Eco-Stufe** und den **Abgleich mit der Eco-Auswahl**.
 Ein Beispiel für den Unterschied ist eine gespeicherte 2, während
@@ -285,12 +285,21 @@ Anforderung und Regler beide 3 melden. Die beiden Meldungen stimmen
 verschwinden diese beiden Zusatzangaben. Ob das Wochenprogramm aktiv
 ist, lässt sich aus den Stufen allein nicht erkennen.
 
-Das Bedienfeld **Angeforderte BDE-Stufe in Eco Winter** zeigt wie bisher die
+Das Bedienfeld **Angeforderte BDE-Stufe in Eco** zeigt wie bisher die
 Anforderung. So beziehen sich „nächste“ und „vorherige“ auf die richtige
 Stufe. Die gespeicherte Wahl erscheint zusätzlich als Attribut, wenn sie
 bestätigt ist. Bei einer Änderung prüft HA die bisherige Wahl zunächst am
 BDE. Wenn du dieselbe Stufe erneut auswählst und die Bestätigung fehlt,
 weist HA den Auftrag ohne Abfrage zurück.
+
+Mit der Aktion `proxon_hesp.read_bde_eco_level` kannst du die gespeicherte
+Wahl bei aktiver Eco-Berechtigung einmal abfragen. Die Antwort enthält
+`raw_0196` als Dezimalzahl, `stored_level` für die zugeordnete Feststufe,
+`requested_level` für die Anforderung und `controller_level` für die
+Reglerstufe. Bei einer Übersteuerung darf der Regler abweichen. Fehlt
+eine Zuordnung, bleibt das betreffende Feld leer. Die Abfrage sendet
+keinen Stellbefehl und hebt keine Auftragssperre auf.
+
 [Gültigkeit der Werte](DIAGNOSTICS.md#luftstufen-am-bedienteil)
 
 ### Zentralen Sollwert vergleichen

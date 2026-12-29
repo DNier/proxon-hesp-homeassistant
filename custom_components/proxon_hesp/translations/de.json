@@ -196,8 +196,10 @@
       "bde_eco_selection": {
         "name": "Gespeicherte Eco-Auswahl",
         "state": {
+          "1": "Feste Stufe 1",
           "2": "Feste Stufe 2",
-          "3": "Feste Stufe 3"
+          "3": "Feste Stufe 3",
+          "4": "Feste Stufe 4"
         }
       },
       "fan_level_comparison": {
@@ -891,15 +893,20 @@
         }
       },
       "bde_control_eco_level": {
-        "name": "Angeforderte BDE-Stufe in Eco Winter",
+        "name": "Angeforderte BDE-Stufe in Eco",
         "state_attributes": {
           "stored_level": {
             "name": "Gespeicherte Stufe"
+          },
+          "controller_level": {
+            "name": "Reglerstufe"
           }
         },
         "state": {
+          "1": "Stufe 1",
           "2": "Stufe 2",
-          "3": "Stufe 3"
+          "3": "Stufe 3",
+          "4": "Stufe 4"
         }
       }
     }
@@ -978,14 +985,14 @@
         "description": "Nur für P2 mit LT-ZIM V1.6 und BDE Comfort. Freigegebene Luftstufe, Solltemperatur und Intensivlüftung können auch durch Automationen geändert werden. Der Betriebsartwechsel bleibt gesperrt. Das Speichern sendet nichts. Häkchen entfernen, um die jeweilige Freigabe zu widerrufen. Bedienung nur bei Verdichterstillstand. Außer für die Solltemperatur muss das Soll bei 21,0 °C liegen. Bei gesperrtem Schalter die Intensivlüftung am BDE beenden.",
         "data": {
           "bde_control_mode": "Betriebsart (Wechsel nur am BDE)",
-          "bde_control_eco_level": "Feste Luftstufe ändern (Eco Winter, 2 oder 3)",
+          "bde_control_eco_level": "Feste Luftstufe ändern (Eco Winter und Sommer, 1 bis 4)",
           "bde_control_target": "Zentrale Solltemperatur ändern (Komfort, 20,5 oder 21,0 °C)",
           "bde_control_boost": "Intensivlüftung und Vorwahl (Komfort)",
           "bde_control_ptc": "Wärmeelemente freigeben (Komfort)"
         },
         "data_description": {
           "bde_control_mode": "Das Auswahlfeld zeigt Komfort oder Eco Winter an. Auch mit dieser Berechtigung sperrt Home Assistant den Wechsel, weil unklar ist, ob die Freigaben für Wärmeelemente und aktive Kühlung erhalten bleiben.",
-          "bde_control_eco_level": "Das Auswahlfeld zeigt die angeforderte Stufe. Die gespeicherte Stufe erscheint separat nach aktueller Bestätigung vom BDE.",
+          "bde_control_eco_level": "Die Auswahl zeigt die Anforderung. Die Reglerstufe und die direkt gelesene Stufe stehen separat in den Details. Auto und Wochenplan bleiben am BDE.",
           "bde_control_boost": "Ein und Aus sind bei 30 Minuten möglich. Die Vorwahl von 30 bis 120 Minuten in Fünferschritten stellst du weiterhin am BDE ein.",
           "bde_control_target": "Nur bei einer gemessenen Raumtemperatur von 20,5 bis 22 °C.",
           "bde_control_ptc": "Erlaubt auch Automationen, die zentrale Wärmeelementfreigabe zu ändern. Nur bei Stufe 3, 21 °C, ausgeschalteter Intensivlüftung, stehendem Verdichter und freigegebener Kühlung. Keine Anzeige der Heizleistung."
@@ -1100,8 +1107,8 @@
       }
     },
     "reconcile_bde_eco_level": {
-      "name": "Gespeicherte Eco-Winter-Stufe abgleichen",
-      "description": "Nach einer unklaren Änderung die feste Auswahl am BDE mit frischen Eco-Winter-Meldungen vergleichen. Nur für Administratoren. Die Anlage erhält keine Anfrage.",
+      "name": "Gespeicherte Eco-Stufe abgleichen",
+      "description": "Nach einer unklaren Änderung die feste Auswahl am BDE mit frischen Eco-Meldungen vergleichen. Nur für Administratoren. Die Anlage erhält keine Anfrage.",
       "fields": {
         "config_entry_id": {
           "name": "P2",
@@ -1302,6 +1309,16 @@
           "description": "Am BDE in Komfort und Eco Sommer. In Komfort lässt sich Ja als Bedingung mitgeben. Änderungen nur am BDE."
         }
       }
+    },
+    "read_bde_eco_level": {
+      "name": "Eco-Auswahl am BDE lesen",
+      "description": "Liest einmal die gespeicherte Wahl in Eco Winter oder Eco Sommer. Liefert den Rohwert von 0196, die zugeordnete Feststufe, die Anforderung und die Reglerstufe. Erfordert die Berechtigung für die Eco-Stufe. Ändert keine Einstellung.",
+      "fields": {
+        "config_entry_id": {
+          "name": "P2",
+          "description": "Betroffener HESP-Eintrag."
+        }
+      }
     }
   },
   "exceptions": {
@@ -1471,7 +1488,7 @@
       "message": "Home Assistant konnte den P2-Auftrag nicht sicher speichern. Bitte Speicher und BDE prüfen."
     },
     "bde_control_mismatch": {
-      "message": "Prüfe Auftrags-ID, gespeicherte Eco-Winter-Stufe und Empfang. Bei ausgeschalteter Intensivlüftung muss die Auswahl zur aktuellen Anforderung passen."
+      "message": "Prüfe Auftrags-ID, gespeicherte Eco-Stufe und Empfang. Bei ausgeschalteter Intensivlüftung muss die Auswahl zur aktuellen Anforderung passen."
     },
     "bde_mode_field": {
       "message": "Diese Freigabe entfällt in der gewählten Betriebsart. Lasse das Feld frei."
@@ -1483,8 +1500,10 @@
   "selector": {
     "bde_expected": {
       "options": {
+        "1": "Eco-Stufe 1",
         "2": "Eco-Stufe 2",
         "3": "Eco-Stufe 3",
+        "4": "Eco-Stufe 4",
         "on": "Intensivlüftung ein",
         "off": "Intensivlüftung aus",
         "comfort": "Komfort",
@@ -1575,7 +1594,7 @@
     },
     "bde_control_eco_level": {
       "title": "P2-Bedienung für {name} gesperrt",
-      "description": "Home Assistant wartet auf eine direkte Meldung der gespeicherten Eco-Stufe und drei passende Zyklen. Bleibt die Sperre bestehen, lies in Eco Winter die gespeicherte Auswahl im Luftstufenmenü am BDE ab. Bei fester 2 oder 3 und ausgeschalteter Intensivlüftung kann ein Administrator die Aktion proxon_hesp.reconcile_bde_eco_level mit der Auftrags-ID {operation_id} ausführen. Die Aktion sendet nichts."
+      "description": "Home Assistant wartet auf eine direkte Meldung der gespeicherten Eco-Stufe und drei passende Zyklen. Bleibt die Sperre bestehen, lies im aktiven Eco-Modus die gespeicherte Auswahl im Luftstufenmenü am BDE ab. Bei einer festen Stufe von 1 bis 4 und ausgeschalteter Intensivlüftung kann ein Administrator die Aktion proxon_hesp.reconcile_bde_eco_level mit der Auftrags-ID {operation_id} ausführen. Die Aktion sendet nichts."
     },
     "bde_control_boost_stop_waiting": {
       "title": "Ausschalten der Intensivlüftung bei {name} unbestätigt",

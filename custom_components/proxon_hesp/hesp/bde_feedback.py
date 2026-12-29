@@ -6,7 +6,12 @@ from .decoder import intensive_flag
 
 NORMAL_VALVES = bytes.fromhex("25000000")
 CONTROL_MODES = {"comfort": 3, "eco_winter": 2}
-_STAGES = {2: (b"\x12", 4000), 3: (b"\x1a", 5200), 4: (b"\x22", 10000)}
+_STAGES = {
+    1: (b"\x0a", 2500),
+    2: (b"\x12", 4000),
+    3: (b"\x1a", 5200),
+    4: (b"\x22", 10000),
+}
 _HEADERS = {
     bytes.fromhex(header): name
     for name, header in (
@@ -50,8 +55,12 @@ def cyclic_sample(frame: bytes) -> tuple[str, bytes] | None:
     return name, data
 
 
-def operating_context(key: str, value) -> dict[str, bytes]:
-    mode = CONTROL_MODES[value] if key == "mode" else (2 if key == "eco_level" else 3)
+def operating_context(
+    key: str, value, *, eco_mode: str = "eco_winter"
+) -> dict[str, bytes]:
+    mode = CONTROL_MODES[value] if key == "mode" else 3
+    if key == "eco_level":
+        mode = {"eco_summer": 1, "eco_winter": 2}[eco_mode]
     boost = key == "boost" and value
     level = value if key == "eco_level" else (4 if boost else 3)
     status, speed = _STAGES[level]

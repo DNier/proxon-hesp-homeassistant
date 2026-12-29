@@ -26,6 +26,7 @@ wie Schalter und Zahlenfelder gelten die separaten Freigaben der
 |---|---|
 | `mark_observation`, `start_event_capture` | Markierung oder Aufnahme für den laufenden P2-Empfang. Keine Geräteabfrage. |
 | `get_p2_receive_timing` | Zeigt den bisherigen P2-Empfang. Optional misst `observe_readiness` 15 Sekunden lang die [lokale Wartezeit](DIAGNOSTICS.md#empfangszeiten-der-p2). `observe_boost_sequence` vergleicht 45 Sekunden lang zusätzlich die [Zeitfenster der Intensivlüftung](DIAGNOSTICS.md#vier-zeitfenster-für-die-intensivlüftung). Nur für Administratoren, ohne Geräteabfrage. |
+| `read_bde_eco_level` | Liest in Eco Winter oder Eco Sommer einmal die gespeicherte Wahl am BDE und zeigt Anforderung und Reglerstufe separat. Sendet keinen Stellbefehl und hebt keine Sperre auf. |
 | `read_bde_permissions` | Fragt in Komfort beide Freigaben einmalig ab. Kann einen offenen Wärmeelementauftrag abgleichen. Sendet keinen Stellbefehl. |
 | `set_bde_mode` | Prüft die Felder der Zielbetriebsart. Kann mit eigener Berechtigung die Wärmeelementfreigabe in Komfort ändern. Bei ungeklärtem Wechsel oder abweichender Kühlwahl entfällt der gesamte Auftrag. |
 | `require_bde_result` | Prüft das Ergebnis des vorigen Bedienschritts im selben HA-Kontext. Sendet keinen neuen Auftrag. |

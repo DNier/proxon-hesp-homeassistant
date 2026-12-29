@@ -1,4 +1,4 @@
-"""Explicit P2 mode and fixed Eco Winter stage selections."""
+"""Explicit P2 mode and fixed Eco stage selections."""
 
 from homeassistant.components.select import SelectEntity
 
@@ -32,7 +32,7 @@ class BdeMode(BdeControl, SelectEntity):
 class BdeEcoLevel(BdeControl, SelectEntity):
     """Operate on demand, with an independent indication of the saved choice."""
 
-    _attr_options = ["2", "3"]
+    _attr_options = ["1", "2", "3", "4"]
     _attr_icon = "mdi:fan"
 
     @property
@@ -45,7 +45,11 @@ class BdeEcoLevel(BdeControl, SelectEntity):
     @property
     def extra_state_attributes(self):
         if self.available:
-            return {"stored_level": self._runtime.eco_selection()}
+            comparison = self._runtime.fan_comparison() or {}
+            return {
+                "stored_level": self._runtime.eco_selection(),
+                "controller_level": comparison.get("controller_level"),
+            }
         return None
 
     async def async_select_option(self, option: str) -> None:

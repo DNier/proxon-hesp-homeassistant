@@ -38,6 +38,19 @@ noch mit einem Gerät.
    unklaren Auftrag den Wechsel zurückstellen. Einen Probelauf in einer
    getrennten Kopie ohne Verbindung zu echten Geräten ausführen.
 
+## Eco-Stufen ab 0.22.0
+
+Die vorhandene Eco-Berechtigung und die Kennung der Auswahl bleiben
+erhalten. Die Berechtigung gilt jetzt auch in Eco Sommer und für die Stufen
+1 und 4. Prüfe vor dem Update die Auslöser deiner Automationen. Bei
+`cycle: false` führt „nächste“ von 3 nach 4 und „vorherige“ von 2 nach 1.
+Bei aktivem Umlauf liegen die Grenzen jetzt bei 1 und 4.
+
+Ältere Stände können den letzten Eco-Auftrag mit einer 1 oder 4 als
+Ausgangswert, Ziel oder abgeglichener Stufe nicht einlesen. Behalte das
+Journal und die Markierung. Kläre offene Aufträge auf einer kompatiblen
+Version. Sende keinen neuen Befehl, um ein Journal zu überschreiben.
+
 ## Wärmeelemente ab 0.21.0
 
 Die neue Berechtigung ist beim Update aus. Die vier bisherigen Rechte

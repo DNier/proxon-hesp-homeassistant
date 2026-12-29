@@ -168,7 +168,7 @@ Wenn nur eine neue Änderung zählen soll, prüfe vor dem Fortsetzen
 `bde_ergebnis.status == 'confirmed'`. Der gewünschte Wert steht im
 Feld `expected` als Text. Unterstützt sind `"on"` und `"off"` für
 Intensivlüftung, `"comfort"` und `"eco_winter"` für die Betriebsart,
-`"2"` und `"3"` für Eco sowie `"20.5"` und `"21.0"` für den zentralen
+`"1"` bis `"4"` für die Feststufen in beiden Eco-Modi sowie `"20.5"` und `"21.0"` für den zentralen
 Sollwert in °C, unabhängig von der Anzeigeeinheit in HA.
 Die übersetzte Auswahlliste speichert dafür `target_20_5` oder
 `target_21_0`. Beide Schreibweisen ergeben denselben Rückgabewert in °C.

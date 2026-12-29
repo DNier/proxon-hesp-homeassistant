@@ -15,7 +15,7 @@ from .const import (
 )
 from .endpoint import owns_endpoint
 from .hesp.bde_feedback import NORMAL_VALVES, room_in_range
-from .hesp.decoder import BDE_TARGET_KEY
+from .hesp.decoder import BDE_TARGET_KEY, ECO_LEVELS, ECO_MODES
 from .p2_binding import binding_matches
 
 # Shared prerequisites of bde_current_value. Access can also change without
@@ -198,7 +198,7 @@ def bde_current_value(runtime, key: str) -> str | int | float | bool | None:
     target = value("target_temperature")
     if (
         type(mode) is not str
-        or mode not in ("comfort", "eco_winter")
+        or mode not in (ECO_MODES if key == "eco_level" else ("comfort", "eco_winter"))
         or type(level) is not int
         or type(boost) is not bool
         or type(rpm) is not float
@@ -212,8 +212,8 @@ def bde_current_value(runtime, key: str) -> str | int | float | bool | None:
         return None
     if boost:
         return None
-    if key == "eco_level" and mode == "eco_winter":
-        return level if level in (2, 3) else None
+    if key == "eco_level":
+        return level if level in ECO_LEVELS else None
     if level != 3:
         return None
     if key == "mode":

@@ -40,7 +40,12 @@ from .hesp.bde_heat import HeatPermission
 from .hesp.bde_mode import ModeRejected, PanelSettings, plan_change
 from .hesp.bde_recovery import DeliveryRecovery
 from .hesp.bde_timing import PASSIVE_TICK_SECONDS, BdeTiming
-from .hesp.bde_transaction import TIMEOUT, BdeTransaction, FeedbackMismatch
+from .hesp.bde_transaction import (
+    TIMEOUT,
+    BdeTransaction,
+    EcoSelectionRead,
+    FeedbackMismatch,
+)
 from .hesp.bde_window import (
     CYCLE_START,
     MAX_LEAD_MS,
@@ -55,6 +60,8 @@ from .hesp.decoder import (
     BDE_FAN_POINTS,
     BDE_MODE_KEY,
     BDE_TARGET_KEY,
+    ECO_LEVELS,
+    ECO_MODES,
     Reading,
     known_preset,
 )
@@ -1069,6 +1076,28 @@ class BdeSession:
         self._result = None
         return await self._execute("ptc", None, context, read_only=True)
 
+    async def read_eco_level(self, context: Context) -> dict:
+        """Query the panel without changing a selection or settling a past SET."""
+        self._result = None
+        return await self._execute("eco_level", None, context, read_only=True)
+
+    def _eco_inputs(self) -> tuple[str, int] | None:
+        mode = self.runtime.control_input("operating_mode")
+        request = self.runtime.control_input("fan_level")
+        boost = self.runtime.control_input("intensive_ventilation")
+        if (
+            mode
+            and mode.value in ECO_MODES
+            and request
+            and type(request.value) is int
+            and request.value in ECO_LEVELS
+            and boost
+            and boost.value is False
+            and bde_operating_conditions(self.runtime, "eco_level")
+        ):
+            return mode.value, request.value
+        return None
+
     def _can_read_heat(self) -> bool:
         record = self.journal.record
         return not self.blocked or (self._can_reconcile() and record.key == "ptc")
@@ -1081,6 +1110,12 @@ class BdeSession:
                 if not read_only and type(value) is not bool:
                     raise ValueError("Explicit permission required")
                 action = None
+            elif key == "eco_level":
+                if not read_only and (
+                    type(value) is not int or value not in ECO_LEVELS
+                ):
+                    raise ValueError("Invalid fixed Eco level")
+                action = None
             elif key == "duration":
                 if not bde_preset.P2_PRESET_VERIFIED or not known_preset(value):
                     raise ValueError("Duration not verified on this panel")
@@ -1091,7 +1126,7 @@ class BdeSession:
             raise _error("invalid") from exc
         if self.pending is not None or not self._allowed(key):
             raise _error("busy")
-        if self.blocked and not (read_only and self._can_read_heat()):
+        if self.blocked and not (read_only and key == "ptc" and self._can_read_heat()):
             raise _error("blocked")
         revision = _ControlRevision(self.runtime.hass, self.entry, key)
         if context is not None and context.user_id is not None:
@@ -1100,7 +1135,10 @@ class BdeSession:
             if (
                 self.pending is not None
                 or not self._allowed(key)
-                or (self.blocked and not (read_only and self._can_read_heat()))
+                or (
+                    self.blocked
+                    and not (read_only and key == "ptc" and self._can_read_heat())
+                )
             ):
                 raise _error("busy")
         if not revision.matches(self.entry):
@@ -1112,12 +1150,30 @@ class BdeSession:
             action = HeatPermission(
                 value, time.monotonic(), None if read_only else current
             )
+        elif key == "eco_level":
+            inputs = self._eco_inputs()
+            if inputs is None or (not read_only and current is None):
+                raise _error("unavailable")
+            if read_only:
+                action = EcoSelectionRead(*inputs, time.monotonic())
+            else:
+                action = BdeTransaction(
+                    key,
+                    value,
+                    time.monotonic(),
+                    previous_level=current,
+                    eco_mode=inputs[0],
+                )
         elif current is None:
             raise _error("unavailable")
         self._refusal = None
-        if key == "eco_level" and (
-            self.runtime.fan_observation.conflicts(current, time.monotonic())
-            or (current == value and self.runtime.eco_selection() != value)
+        if (
+            key == "eco_level"
+            and not read_only
+            and (
+                self.runtime.fan_observation.conflicts(current, time.monotonic())
+                or (current == value and self.runtime.eco_selection() != value)
+            )
         ):
             self.already_current = None
             self._refusal = _Refusal(key)
@@ -1149,7 +1205,9 @@ class BdeSession:
                 )
                 self._notify_outcome(context)
                 raise _error("mode_preservation") from exc
-        if conflict := self._panel_conflict(key, current == value, current):
+        if conflict := self._panel_conflict(
+            key, not read_only and current == value, current
+        ):
             self.already_current = None
             self._refusal = _Refusal(key, panel_conflict=conflict)
             self._notify_outcome(context)
@@ -1221,9 +1279,14 @@ class BdeSession:
                         # cannot qualify the first slot of the new action.
                         and not self._unprocessed_input()
                         and (key != "ptc" or heat_ready(self.runtime))
-                        and bde_current_value(self.runtime, key) == current
+                        and (key != "eco_level" or self._eco_inputs() == inputs)
+                        and (
+                            isinstance(action, EcoSelectionRead)
+                            or bde_current_value(self.runtime, key) == current
+                        )
                         and not (
                             key == "eco_level"
+                            and not read_only
                             and self.runtime.fan_observation.conflicts(
                                 current, time.monotonic()
                             )
@@ -1241,8 +1304,26 @@ class BdeSession:
                     or not action.confirmed
                     or not self._allowed(key)
                     or self._unprocessed_input()
-                    or self.heat_readback() is not action.previous
                 ):
+                    raise _error("aborted")
+                if isinstance(action, EcoSelectionRead):
+                    raw = action.raw_selection
+                    stored = self.runtime.eco_selection()
+                    if (
+                        raw is None
+                        or self._eco_inputs() != inputs
+                        or stored != (raw if raw in ECO_LEVELS else None)
+                    ):
+                        raise _error("aborted")
+                    comparison = self.runtime.fan_comparison() or {}
+                    return {
+                        "mode": inputs[0],
+                        "raw_0196": raw,
+                        "stored_level": stored,
+                        "requested_level": inputs[1],
+                        "controller_level": comparison.get("controller_level"),
+                    }
+                if self.heat_readback() is not action.previous:
                     raise _error("aborted")
                 if self.journal.blocked:
                     try:
@@ -1405,7 +1486,7 @@ class BdeSession:
         if value is None:
             return
         # A regular request is never an Eco selection. The independently
-        # decoded 0196 must still be valid in this same Eco Winter interval.
+        # decoded 0196 must still be valid in this same Eco mode interval.
         method = "passive"
         if record.key == "eco_level":
             if self.runtime.eco_selection() != value:
@@ -1431,9 +1512,9 @@ class BdeSession:
             or record.key != "eco_level"
             or operation_id != record.operation_id
             or type(level) is not int
-            or level not in (2, 3)
+            or level not in ECO_LEVELS
             or sample is None
-            or sample.mode != "eco_winter"
+            or sample.mode not in ECO_MODES
             or sample.boost
             or sample.level != level
             or self.runtime.fan_observation.conflicts(level, time.monotonic())

@@ -92,9 +92,9 @@ def test_exact_route_full_point_length_and_checksum(key):
 
 
 @pytest.mark.parametrize("key", REPLIES)
-def test_unobserved_level_clears_only_its_own_snapshot(key):
+def test_unsupported_level_clears_only_its_own_snapshot(key):
     for level in (0, 1, 4, 5, 0x300, 0x103, 0xFFFF):
-        if level in REPLIES[key]:
+        if level in REPLIES[key] or (key == ECO and level in (1, 4)):
             continue
         panel = BdeDisplay(p2_reference=True)
         decoder = Decoder(lambda k, rs, p=panel: p.observe(k, rs, 12))

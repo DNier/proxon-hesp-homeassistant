@@ -1378,8 +1378,11 @@ def _check_action_upgrade(baseline, actions, stage):
         "get_p2_receive_timing",
         "reconcile_bde_eco_level",
         "read_bde_permissions",
+        "read_bde_eco_level",
         "set_bde_mode",
     }
+    eco = actions["reconcile_bde_eco_level"]["fields"]["fixed_level"]
+    assert eco["selector"]["select"]["options"] == ["1", "2", "3", "4"]
     form = actions["set_bde_mode"]["fields"]
     assert form["mode"]["selector"]["select"]["options"] == [
         "comfort",
@@ -1441,7 +1444,9 @@ def _check_binding(previous, *, from_0190):
         options["p2_reference_binding"] = pin
 
 
-async def run(root, basic=False, *, device=None, fresh=False, from_0190=False):
+async def run(
+    root, basic=False, *, device=None, fresh=False, from_0190=False, forward_only=False
+):
     import importlib.metadata
 
     from tools.check_p2_native import frame, telemetry
@@ -1559,7 +1564,9 @@ async def run(root, basic=False, *, device=None, fresh=False, from_0190=False):
         else:
             await open_peer(False)
         stages = ["before", "upgrade", "rollback", "return", "restart"]
-        if device and device != "rooms":
+        if forward_only:
+            stages = ["before", "upgrade"]
+        elif device and device != "rooms":
             stages = ["fresh", "restart"] if fresh else ["before", "upgrade", "restart"]
         scenario = device or ("basic" if basic else "extended")
         baseline = EARLIER if basic else BASE
@@ -1680,6 +1687,11 @@ def _cases(argv=None):
         help="Upgrade and roll back a paired v0.19.0 setup with existing P2 journals.",
     )
     selection.add_argument(
+        "--forward",
+        action="store_true",
+        help="Check a single forward upgrade with existing rooms and HA actions.",
+    )
+    selection.add_argument(
         "--all",
         action="store_true",
         help="Exercise paired upgrades, a fresh pair and independent installations.",
@@ -1697,6 +1709,8 @@ def _cases(argv=None):
         help="Run separate fresh-install and 0.18.1 upgrades for each selected device.",
     )
     args = parser.parse_args(argv)
+    if args.forward:
+        return [{"device": "rooms", "forward_only": True}]
     if args.from_0190:
         return [{"from_0190": True}]
     single = args.single_device

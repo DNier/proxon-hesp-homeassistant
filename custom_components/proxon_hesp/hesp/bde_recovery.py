@@ -6,7 +6,7 @@ from collections import deque
 from dataclasses import dataclass, replace
 
 from .bde_window import CYCLE_START, P2Sequence, reply_close, reply_in_time
-from .decoder import CONTROLLER_FAN_LEVELS, MODES, intensive_flag
+from .decoder import CONTROLLER_FAN_LEVELS, ECO_LEVELS, ECO_MODES, MODES, intensive_flag
 from .p2_fan_reference import (
     MAX_COMPLETE_FAN_SOURCE_AGE,
     MAX_SOURCE_AGE,
@@ -194,9 +194,9 @@ class BdeRecovery(P2Sequence):
             and data.startswith(_STORED)
             and reply_in_time(elapsed)
             and self._last is not None
-            and self._last.mode == "eco_winter"
+            and self._last.mode in ECO_MODES
             and not self._last.boost
-            and self._last.level in (2, 3)
+            and self._last.level in ECO_LEVELS
             and int.from_bytes(data[8:-2], "little") == self._last.level
         ):
             # The preceding rotation establishes the mode. Require another

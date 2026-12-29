@@ -5,7 +5,7 @@ from typing import NamedTuple
 
 from .bde_display import MAX_SOURCE_AGE
 from .const import STALE_SECONDS
-from .hesp.decoder import BDE_FAN_POINTS, BDE_MODE_KEY, Reading
+from .hesp.decoder import BDE_FAN_POINTS, BDE_MODE_KEY, ECO_MODES, Reading
 
 _ECO = BDE_FAN_POINTS[0x0196]
 _REQUEST = "fan_level"
@@ -124,7 +124,11 @@ class FanObservation:
                 self._request_since_flags = None
             return changed
         mode = self._value(_MODE, now)
-        if source in (_MODE, BDE_MODE_KEY) and value not in (None, "eco_winter"):
+        if (
+            source in (_MODE, BDE_MODE_KEY)
+            and value is not None
+            and (value not in ECO_MODES or (mode is not None and mode != value))
+        ):
             self._eco_veto = None
         if source == BDE_MODE_KEY:
             # A contrary reply interrupts this mode. Only regular 020A can
@@ -136,7 +140,7 @@ class FanObservation:
         if source == _ECO:
             # A first or changed demand cannot disprove a direct 0196.
             # A reply before the first mode can only veto, never qualify.
-            if mode not in (None, "eco_winter"):
+            if mode is not None and mode not in ECO_MODES:
                 return changed
             self._eco_veto = _Sample(value, received_at, expires_at)
             if mode is None:
@@ -175,7 +179,7 @@ class FanObservation:
         return self._value(_MODE, now)
 
     def selection(self, now: float) -> int | None:
-        if self.mode(now) == "eco_winter":
+        if self.mode(now) in ECO_MODES:
             return self._value(_ECO, now)
         return None
 

@@ -84,7 +84,7 @@ use the BDE to end it manually if needed.
 | Home Assistant entity | Choices | Required passive readings |
 | --- | --- | --- |
 | BDE operating mode · select | Comfort or Eco winter, change mode on the BDE from 0.19.0 onward | Either mode, requested level 3, intensive ventilation off |
-| Requested BDE level in Eco winter · select | Fixed level 2 or 3 | Eco winter, requested level 2 or 3, intensive ventilation off |
+| Requested BDE level in Eco · select | Fixed levels 1–4 | Eco winter or summer, level 1–4, intensive ventilation off |
 | BDE Comfort target temperature · number | 20.5 or 21.0 °C | Comfort, requested level 3, intensive ventilation off, target at one of these two settings |
 | BDE intensive ventilation · switch | On or off, only with a 30-minute duration already set on the BDE | Comfort, requested level 3 when off or 4 when on |
 | BDE heating element permission · switch | Explicit on or off | Comfort, 21 °C, level 3, intensive ventilation off and cooling allowed |
@@ -137,10 +137,16 @@ socket readiness with delivery to Home Assistant. It uses the existing
 connection without reading any bytes itself. An interrupted comparison
 returns no measurement. The timing requirements for commands are unchanged.
 
+With the Eco permission enabled, `proxon_hesp.read_bde_eco_level` takes
+`config_entry_id` and makes one direct query. Its response separates
+`raw_0196`, `stored_level`, `requested_level` and `controller_level`.
+The controller can override demand. This read does not change settings or
+clear a lock. A fixed level 4 leaves boost and its timer off.
+
 The Eco selector continues to show **requested** level. This gives
 Home Assistant a starting point for next/previous commands even when the
 stored choice is unknown. From 0.19.0 the `stored_level`
-attribute shows the independently confirmed Eco winter choice from `0196`.
+attribute shows the independently confirmed Eco choice from `0196`.
 If the same demand arrives twice without a new valid cyclic boost report
 (`01F8`) between them, HA clears the stored selection. This also applies
 when the first demand has expired. Its value can only invalidate a choice.
@@ -154,7 +160,7 @@ the previous level, one SET, a cyclic echo and direct readback. A conflicting
 or rejected current reply blocks the operation. See [panel readbacks](BDE_READBACKS.md).
 
 The optional fan comparison sensor keeps its existing state for the request
-versus the controller. With a confirmed Eco Winter selection and a valid
+versus the controller. With a confirmed Eco selection and a valid
 comparison, its attributes also show the stored level and which reports
 match it. Both attributes disappear when either the comparison or the
 selection expires. A mismatch never triggers an adjustment.
@@ -302,7 +308,7 @@ a transmission window in HA or support on another controller.
 | Control | Panel setting | Format | Additional direct prerequisite |
 | --- | --- | --- | --- |
 | Mode in 0.18.1 | `0191` | uint16, 3 Comfort, 2 Eco Winter | `0196` had to be 3. Version 0.19.0 blocks mode changes before this read |
-| Fixed Eco level | `0196` | uint16, 2 or 3 | Eco Winter in cyclic telemetry |
+| Fixed Eco level | `0196` | uint16, 1–4 | Same Eco mode throughout, boost off |
 | Room target | `0194` | float32 °C, 20.5 or 21.0 | Comfort in cyclic telemetry |
 | Heating element permission | `023F` | uint16, 0 or 1 | `0191` Comfort, `022A` Yes, matching `023F` and `028F` |
 | Intensive ventilation | `019A` | one byte, 0 or 1 | `0195` must be 30 minutes |
@@ -350,16 +356,16 @@ An unresolved reservation blocks all five controls and clock changes.
 Telemetry and ongoing recordings continue during an operation. Check
 **Settings → System → Repairs** for the affected entry. A storage error
 or a different device binding needs investigation. Do not remove the record.
-For a fixed Eco winter level, HA can clear the lock when an isolated
+For a fixed level in either Eco mode, HA can clear the lock when an isolated
 `0196` reply agrees with the preceding regular cycle and three new cycles
-on the same connection. Only levels 2 and 3 with boost off qualify. HA
+on the same connection. The same Eco mode and fixed level (1–4) with boost off are required. HA
 does not send a query to get this reply. The journal records this as
 `resolution: panel`, with the original outcome still unconfirmed.
 
 If the choice remains unclear, check the stored selection in the physical menu.
 An administrator can run `proxon_hesp.reconcile_bde_eco_level` with that
-entry, the current operation ID and a fixed 2 or 3. This action only compares
-the operator's reading with fresh, matching Eco winter demand with boost off.
+entry, the current operation ID and a fixed level from 1 to 4. This action only compares
+the operator's reading with fresh, matching Eco demand with boost off.
 Mode, demand, reported level and boost flag must each be less than six
 seconds old, measured from the first byte of each report.
 A conflicting or rejected current `0196` blocks manual reconciliation too.

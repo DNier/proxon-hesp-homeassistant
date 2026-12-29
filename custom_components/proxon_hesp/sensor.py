@@ -61,7 +61,7 @@ DESCRIPTIONS = (
         key="bde_eco_selection",
         translation_key="bde_eco_selection",
         device_class=SensorDeviceClass.ENUM,
-        options=["2", "3"],
+        options=["1", "2", "3", "4"],
         entity_registry_enabled_default=False,
         icon="mdi:fan",
     ),

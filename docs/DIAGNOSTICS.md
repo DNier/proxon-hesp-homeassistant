@@ -1026,16 +1026,16 @@ prüfen, ob eine Gegenmeldung vorliegt.
   (`boost_observed`). Beide können voneinander abweichen. Den aktuellen
   Zustand findest du unter **Intensivlüftung aktiv**.
 - Bei einer offenen Eco-Feststufe zeigt die Anforderung allein die
-  gespeicherte Auswahl nicht sicher an. In Eco Winter kann der Abgleich
-  automatisch gelingen, wenn HA direkt vom BDE die gespeicherte 2 oder 3
+  gespeicherte Auswahl nicht sicher an. In beiden Eco-Modi kann der Abgleich
+  automatisch gelingen, wenn HA direkt vom BDE die gespeicherte Stufe 1 bis 4
   empfängt und die regelmäßigen Meldungen davor und danach dazu passen.
   `resolution: panel` kennzeichnet diesen [passiven Abgleich](P2_CONTROL_QUALIFICATION.md#automatischer-abgleich-der-eco-feststufe).
   HA fordert dafür keine Antwort an.
-- Bleibt die Eco-Stufe offen, im Luftstufenmenü in Eco Winter die
+- Bleibt die Eco-Stufe offen, im Luftstufenmenü im aktiven Eco-Modus die
   **gespeicherte feste Stufe** ablesen. Ein Administrator kann unter
   **Entwicklerwerkzeuge → Aktionen** mit
   `proxon_hesp.reconcile_bde_eco_level` den betroffenen Eintrag, die
-  Auftrags-ID aus dem Reparaturhinweis und die abgelesene 2 oder 3 angeben.
+  Auftrags-ID aus dem Reparaturhinweis und die abgelesene Feststufe 1 bis 4 angeben.
   Anforderung und Reglerstufe müssen mit der Auswahl übereinstimmen und
   die Intensivlüftung muss aus sein. Die vier Meldungen zu Betriebsart,
   Anforderung, Reglerstufe und Intensivlüftung müssen jeweils jünger
@@ -1601,7 +1601,7 @@ Zeitpunkt der Antwort, `age_seconds` ihr Alter in ganzen Sekunden.
 |---|---|---|
 | `bde_controller_fan_level_readback` (`0192`) | Zuletzt vom Regler gemeldete Stufe | 2, 3, 4 |
 | `bde_requested_fan_level_readback` (`019D`) | Angeforderte Stufe einschließlich Intensivlüftung | 2, 3, 4 |
-| `bde_eco_fan_level_readback` (`0196`) | Gespeicherte Feststufe für Eco Winter | 2, 3 |
+| `bde_eco_fan_level_readback` (`0196`) | Gespeicherte Feststufe in beiden Eco-Modi | 1 bis 4 |
 
 Beim Einschalten der Intensivlüftung kann `019D` bereits 4 zeigen, während
 `0192` noch 3 meldet. Bei stabiler Intensivlüftung zeigten beide 4 und die
@@ -1621,7 +1621,7 @@ Die beiden optionalen [Luftstufensensoren](GETTING_STARTED.md#luftstufen-verglei
 ab 0.19.0 haben engere Bedingungen als der Diagnoseexport.
 
 - `bde_eco_selection` verwendet nur Antworten auf `0196` aus dem laufenden
-  Eco-Winter-Abschnitt. Nach 30 Sekunden, einem Moduswechsel, einer
+  Eco-Modus. Nach 30 Sekunden, einem Moduswechsel, einer
   widersprechenden neuen Anforderung oder einem ungültigen Wert entfällt die
   Zuordnung. Ein Wechsel zu Komfort und zurück erfordert einen neuen Beleg.
   Auch eine zusätzliche identische Anforderung ohne neue Intensivmeldung
@@ -1639,7 +1639,7 @@ ab 0.19.0 haben engere Bedingungen als der Diagnoseexport.
   Wert oder ein Empfangsausfall unterbricht den Vergleich. Die letzte
   Reglerstufe kann währenddessen noch in ihrer eigenen Entität stehen.
   Der Zustand `matching` oder `different` bezieht sich nur auf die beiden
-  Meldungen. Bei zusätzlich bestätigter Eco-Winter-Auswahl zeigt
+  Meldungen. Bei zusätzlich bestätigter Eco-Auswahl zeigt
   `stored_level` die Stufe aus `0196`. Das Attribut `selection_match` sagt,
   welche Meldung mit dieser Wahl übereinstimmt. `both` steht für beide,
   `request_only` nur für die Anforderung, `controller_only` nur für den
