@@ -16,7 +16,8 @@ abfragen](docs/GETTING_STARTED.md#betriebsart-am-bde-vergleichen) und die
 Für den [bisherigen Wechsel zwischen 0.24.0 und RC1](docs/CONTROL_UPGRADE.md#wechsel-zwischen-0240-und-100rc1)
 behalte die vorhandenen Einträge. Exportiere P2-Aufnahmen vor dem Neustart.
 Die Bedienrechte bleiben einzeln wählbar. Die Vorwahl der Intensivlüftung
-änderst du am BDE. Die T300-Uhr lässt sich in HA nur vergleichen.
+änderst du am BDE. Für die T300 gibt es eine manuelle
+[Minutenkorrektur nach HA-Zeit](docs/T300.md#minute-der-t300-auf-ha-zeit-stellen).
 
 Die [Versionshinweise](RELEASE_NOTES.md) zeigen, welche Funktionen
 deine installierte Version enthält.

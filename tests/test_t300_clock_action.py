@@ -2,13 +2,16 @@
 
 import asyncio
 from datetime import UTC, datetime
+from unittest.mock import AsyncMock
 
 import pytest
 import voluptuous as vol
+from homeassistant.core import Context
 from homeassistant.exceptions import (
     HomeAssistantError,
     ServiceNotFound,
     ServiceValidationError,
+    Unauthorized,
 )
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -73,8 +76,20 @@ async def calendar_entry(hass, monkeypatch, tmp_path, strategy, request):
     mode = [None]
 
     async def write(client, address, value):
-        assert opened == [client] and mode[0] in ("ok", "lost")
+        assert opened == [client] and mode[0] in (
+            "ok",
+            "lost",
+            "sync",
+            "ignored_sync",
+            "lost_sync",
+        )
         calls.append((6, address, value))
+        if address == 201 and mode[0] in ("sync", "lost_sync", "ignored_sync"):
+            if mode[0] != "ignored_sync":
+                clock[1] = value
+            if mode[0] == "lost_sync":
+                raise TimeoutError
+            return value
         assert address in (0, 1, 2, 3, 9, 10, 25)
         words[3, address] = value
         if mode[0] == "lost":
@@ -743,6 +758,51 @@ async def test_manual_clock_uses_current_ha_timezone_without_reload(
     assert calls == [(3, 200, 7)]
 
 
+@pytest.mark.parametrize("strategy", [c.T300_READ_ESPHOME_COMBINED])
+async def test_manual_sync_requires_admin_and_explicit_confirmation(
+    hass, calendar_entry, hass_admin_user, hass_read_only_user, monkeypatch
+):
+    """Even a stored D06 permission cannot authorize a call or supply its time."""
+    entry, calls, *_ = calendar_entry
+    calls.clear()
+    sync = AsyncMock(return_value={"status": "confirmed"})
+    monkeypatch.setattr(
+        entry.runtime_data, "async_sync_clock_minute", sync, raising=False
+    )
+
+    async def call(user=hass_admin_user, **data):
+        return await hass.services.async_call(
+            c.DOMAIN,
+            "sync_t300_clock",
+            {"config_entry_id": entry.entry_id, **data},
+            blocking=True,
+            return_response=True,
+            context=Context(user_id=user.id if user else None),
+        )
+
+    for user in (None, hass_read_only_user):
+        with pytest.raises(Unauthorized):
+            await call(user, confirm=True)
+    for data in (
+        {},
+        {"confirm": False},
+        {"confirm": 1},
+        {"confirm": "true"},
+        {"confirm": True, "target_minute": 15},
+        {"confirm": True, "preview_datetime": "2026-01-02 16:15"},
+    ):
+        with pytest.raises(vol.Invalid):
+            await call(**data)
+    sync.assert_not_awaited()
+    assert await call(confirm=True) == sync.return_value
+    sync.assert_awaited_once_with()
+    sync.side_effect = t300_commands.CommandRejected("clock_minute_boundary")
+    with pytest.raises(ServiceValidationError) as error:
+        await call(confirm=True)
+    assert error.value.translation_key == "t300_clock_minute_boundary"
+    assert not calls
+
+
 @pytest.mark.parametrize("strategy", c.T300_BLOCK_STRATEGIES)
 @pytest.mark.parametrize("use_display", [True, False])
 async def test_no_block_profile_can_run_retired_action(
@@ -1301,3 +1361,43 @@ async def test_d06_requires_one_unambiguous_display_before_io(hass, calendar_ent
             assert err.value.translation_placeholders == {"zone": "Europe/Berlin"}
     assert calls == []
     assert entry.runtime_data.reference_guard is None
+
+
+@pytest.mark.parametrize("strategy", [c.T300_READ_ESPHOME_COMBINED])
+@pytest.mark.parametrize(
+    "case", ["sync", "same", "different_hour", "lost_sync", "ignored_sync"]
+)
+async def test_manual_ha_clock_minute_on_shared_port(
+    hass, calendar_entry, hass_admin_user, case
+):
+    entry, calls, _, clock, mode = calendar_entry
+    mode[0] = case
+    if case != "same":
+        clock[1] = 11
+    if case == "different_hour":
+        clock[0] = 15
+    before = clock.copy()
+    calls.clear()
+    result = hass.services.async_call(
+        c.DOMAIN,
+        "sync_t300_clock",
+        {"config_entry_id": entry.entry_id, "confirm": True},
+        context=Context(user_id=hass_admin_user.id),
+        blocking=True,
+        return_response=True,
+    )
+    if case in ("sync", "same"):
+        response = await result
+        assert response["status"] == ("verified" if case == "sync" else "unchanged")
+        assert response["after"] == "16:13"
+        assert response["acknowledged"] == (case == "sync")
+    else:
+        with pytest.raises(HomeAssistantError):
+            await result
+    assert [op for op in calls if op[0] == 6] == (
+        [] if case in ("same", "different_hour") else [(6, 201, 13)]
+    )
+    assert clock[:1] + clock[2:] == before[:1] + before[2:]
+    assert (entry.runtime_data.commands.write_guard.pending is not None) == (
+        case in ("lost_sync", "ignored_sync")
+    )

@@ -241,7 +241,10 @@ enable **Check clock after a reading gap** or **Check clock at daylight saving c
 independently. Either [check](docs/T300.md#uhr-automatisch-prüfen) enables
 additional readings. Two optional sensors show
 the last reliable [clock comparison](docs/T300.md#t300-uhr-mit-home-assistant-vergleichen)
-since the entry was loaded. The T300 clock cannot be set from HA.
+since the entry was loaded. An administrator can separately
+[correct the minute](docs/T300.md#minute-der-t300-auf-ha-zeit-stellen)
+with `proxon_hesp.sync_t300_clock` when the date and hour match.
+Automatic checks stay read-only.
 The [individual grants](docs/T300_CONTROL_QUALIFICATION.md) have been tested
 offline. Verification of this selection on a physical tank is pending.
 See [control and acceptance limits](docs/T300_WRITE_ACCEPTANCE.md).

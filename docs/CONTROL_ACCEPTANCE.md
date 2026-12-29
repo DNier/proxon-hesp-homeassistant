@@ -1,6 +1,10 @@
 # Stand der Bedienfunktionen bis 1.0
 
-### 1.0.0rc2 · Betriebsart und Vorwahl
+### 1.0.0rc2 · T300-Minute, Betriebsart und Vorwahl
+
+Die [manuelle Minutenkorrektur](T300.md#minute-der-t300-auf-ha-zeit-stellen)
+begrenzt die Änderung auf H201. Automatische Korrekturen und das Stellen
+von Stunde oder Datum bleiben offen.
 
 Die beiden neuen [Einzelabfragen](BDE_READBACKS.md) nutzen die bestehenden
 Freigaben. Die Antworten sind in HA simuliert. Am Gerät stehen der direkte

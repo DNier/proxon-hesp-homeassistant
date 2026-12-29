@@ -23,7 +23,13 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from .t300_clock_qualification import CAPABILITY as CLOCK_MINUTE
-from .t300_clock_qualification import calendar_words, minute_intent
+from .t300_clock_qualification import (
+    SOURCE_ID,
+    SYNC_SOURCE_ID,
+    calendar_words,
+    clock_sync_intent,
+    minute_intent,
+)
 from .t300_settings import SETTINGS
 
 MAX_BYTES = 4 * 1024 * 1024
@@ -81,6 +87,20 @@ def _binding(value):
     return copy.deepcopy(value)
 
 
+def _clock_plan(intent):
+    """Distinguish a manual sync from a retired trial even for a +2 change."""
+    if intent["source_id"] == SYNC_SOURCE_ID:
+        build = clock_sync_intent
+    elif intent["source_id"] == SOURCE_ID:
+        build = minute_intent
+    else:
+        _fail("invalid_guard_clock_intent")
+    try:
+        return build(intent["expected_words"], intent["requested_raw"])
+    except ValueError:
+        _fail("invalid_guard_clock_intent")
+
+
 def _intent(value):
     if type(value) is dict and value.get("capability") == CLOCK_MINUTE:
         if value.keys() != {
@@ -92,10 +112,7 @@ def _intent(value):
             "expected_words",
         }:
             _fail("invalid_guard_clock_intent")
-        try:
-            checked = minute_intent(value["expected_words"], value["requested_raw"])
-        except ValueError:
-            _fail("invalid_guard_clock_intent")
+        checked = _clock_plan(value)
         if (
             value != checked.guard_intent()
             or type(value["address"]) is not int
@@ -163,8 +180,7 @@ def _result(value, pending, kind):
         ):
             _fail("invalid_guard_clock_result")
         if kind == "verified":
-            intent = pending["intent"]
-            expected = minute_intent(intent["expected_words"], intent["requested_raw"])
+            expected = _clock_plan(pending["intent"])
             if after != expected.target_words or not value["acknowledged"] or error:
                 _fail("unverified_guard_clock_result")
         elif value["acknowledged"] or error != "explicit_read_reconciliation":
@@ -539,8 +555,11 @@ class T300WriteGuard:
 
     def _event(self, kind, *, operation_id=None, intent=None, result=None):
         previous = self.pending
+        version = 2 if intent and intent["capability"] == CLOCK_MINUTE else 1
+        if result is not None and previous:
+            version = previous["version"]
         return {
-            "version": previous["version"] if result is not None and previous else 1,
+            "version": version,
             "sequence": self._state.sequence + 1 if self._state else 1,
             "entry_id": self._entry_id,
             "binding": copy.deepcopy(self._binding),
@@ -626,7 +645,10 @@ class T300WriteGuard:
 
     async def arm(self, intent):
         checked = _intent(intent)
-        if checked["capability"] == CLOCK_MINUTE:
+        if (
+            checked["capability"] == CLOCK_MINUTE
+            and checked["source_id"] != SYNC_SOURCE_ID
+        ):
             _fail("guard_clock_write_retired")
         async with self._lock:
             if not self.ready:
@@ -657,7 +679,11 @@ class T300WriteGuard:
             pending = self._state.pending
             if pending is None or pending["operation_id"] != operation_id:
                 _fail("guard_resolution_token_mismatch")
-            if pending["intent"]["capability"] == CLOCK_MINUTE and kind != "reconciled":
+            if (
+                pending["intent"]["capability"] == CLOCK_MINUTE
+                and pending["intent"]["source_id"] != SYNC_SOURCE_ID
+                and kind != "reconciled"
+            ):
                 _fail("guard_clock_reconciliation_required")
             checked = _result(result, pending, kind)
             event = self._event(kind, operation_id=operation_id, result=checked)

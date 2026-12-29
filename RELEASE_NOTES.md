@@ -3,7 +3,7 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
-## 1.0.0rc2 – Betriebsart und Vorwahl direkt am BDE lesen
+## 1.0.0rc2 – T300-Minute nach HA-Zeit stellen und BDE-Einstellungen lesen
 
 Diese **Vorabversion** ergänzt zwei manuelle Aktionen für die P2.
 Wähle unter Entwicklerwerkzeuge → Aktionen den P2-Eintrag. Du brauchst
@@ -17,11 +17,19 @@ die jeweilige bestehende Freigabe und das Bedienrecht für die Entität.
   auch bei laufendem Verdichter. Die Lüftung bleibt unverändert.
   Nur 30 Minuten sind bisher direkt belegt.
 
-Beide Aktionen stellen höchstens eine Anfrage und benötigen ein sicheres
-Zeitfenster. Es gibt keine automatische Abfrage und keine zusätzlichen
-Schreibrechte. Die neuen Aktionen wurden in HA simuliert. Der Abgleich
-an der P2 steht aus. Die T300 bleibt unverändert. Behalte beim Update
-die vorhandenen Einträge und exportiere laufende Aufnahmen vor dem Neustart.
+Beide P2-Aktionen stellen höchstens eine Anfrage und benötigen ein sicheres
+Zeitfenster. Sie verändern keine Einstellung.
+
+**T300 mit Software 0038.** Mit `proxon_hesp.sync_t300_clock` können
+Administratoren die Minute einmalig auf HA-Zeit stellen. Die Aktion
+erfordert die kombinierte Bedienung, eine ausdrückliche Bestätigung,
+Europe/Berlin, 24-Stunden-Format sowie gleiches Datum und gleiche Stunde.
+HA liest die Uhr zurück. Die automatischen Prüfungen bleiben rein lesend.
+Die neuen Aktionen wurden in HA simuliert. Der Feldnachweis steht aus.
+
+Vor dem Update die Aufnahmen sichern und vorhandene Einträge behalten.
+Nach Nutzung der Minutenkorrektur erkennen ältere Versionen den neuen
+Journaleintrag nicht. Das Auftragsjournal beim Rückweg erhalten.
 
 ## 1.0.0rc1 – Wechsel von 0.24.0 und zurück
 

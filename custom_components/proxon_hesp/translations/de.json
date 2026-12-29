@@ -1254,6 +1254,20 @@
         }
       }
     },
+    "sync_t300_clock": {
+      "name": "T300 · Minute mit Home Assistant abgleichen",
+      "description": "Nur für Administratoren im kombinierten Bedienprofil mit Software 0038. Stellt ausschließlich die Minute der T300 auf die aktuelle Ortsminute von Home Assistant. Datum und Stunde bleiben unverändert.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Integrationseintrag",
+          "description": "Den separaten T300-Eintrag auswählen."
+        },
+        "confirm": {
+          "name": "Einmalige Korrektur bestätigen",
+          "description": "Ich erlaube Home Assistant, die Minute in D06 für diesen Aufruf zu ändern."
+        }
+      }
+    },
     "reconcile_t300_clock_minute": {
       "name": "Offene T300-Minutenprüfung lesend abgleichen",
       "description": "Vergleicht die Geräteuhr zweimal mit dem erwarteten Stand und schließt bei Übereinstimmung den angegebenen Auftrag im HA-Journal ab. Das funktioniert auch bei aktivierten zusätzlichen Messwerten ohne Bedienrechte. Die Uhr bleibt unverändert. Eine fehlende Schreibbestätigung bleibt als solche vermerkt.",
@@ -1432,6 +1446,9 @@
     },
     "t300_before_value_changed": {
       "message": "Der Ausgangswert hat sich zwischenzeitlich geändert oder war nicht mehr eindeutig. Home Assistant hat keine Änderung gesendet. Prüfe den Wert am Gerät."
+    },
+    "t300_clock_calendar_differs": {
+      "message": "Die Korrektur setzt dieselbe Stunde und dasselbe Datum, das 24-Stunden-Format und die HA-Zeitzone Europe/Berlin voraus."
     },
     "t300_clock_minute_boundary": {
       "message": "Der Minutenwechsel liegt zu nah am Abruf. Home Assistant hat keine Änderung gesendet. Prüfe die Uhrzeit erneut."

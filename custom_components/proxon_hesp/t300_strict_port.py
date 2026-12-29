@@ -40,6 +40,7 @@ from tmodbus.exceptions import (
 from tmodbus.pdu import WriteSingleRegisterPDU
 
 from .const import T300_BLOCK_CONTROLS
+from .t300_clock_qualification import MinuteIntent, clock_sync_intent
 from .t300_read_diagnostics import (
     BACKEND_INVOKED,
     LOCAL_REFUSAL,
@@ -715,6 +716,24 @@ class T300StrictPort:
         if 200 <= address <= 206:
             raise StrictPortError("calendar_write_not_allowed")
 
+        await self._write_echo(address, value, before_dispatch)
+
+    async def write_clock_minute_once(
+        self, plan: MinuteIntent, *, before_dispatch: Callable[[], None]
+    ) -> None:
+        """Only the explicit HA sync can reach FC06/H201. No calendar block writes."""
+        if (
+            self._reference_read_only
+            or self.config.reference_control != "combined"
+            or not self.single_frame_writes_verified
+            or type(plan) is not MinuteIntent
+            or not callable(before_dispatch)
+            or clock_sync_intent(plan.before_words, plan.requested_raw) != plan
+        ):
+            raise StrictPortError("calendar_write_not_allowed")
+        await self._write_echo(201, plan.requested_raw, before_dispatch)
+
+    async def _write_echo(self, address: int, value: int, before_dispatch):
         async def write(client):
             echoed = await client.write_single_register(address, value)
             if type(echoed) is not int or echoed != value:

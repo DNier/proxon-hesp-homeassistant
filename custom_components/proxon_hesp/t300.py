@@ -753,7 +753,7 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             words = getattr(result, "after_words", None)
             observations = getattr(result, "after_observations", ())
             if (
-                result.status == "explicitly_reconciled"
+                result.status in ("explicitly_reconciled", "unchanged", "verified")
                 and words is not None
                 and observations
                 and observations[-1].words == words
@@ -761,6 +761,17 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             ):
                 observation = observations[-1]
                 first, last = observation.requests[0], observation.requests[-1]
+                if result.status in ("verified", "unchanged"):
+                    checked = datetime.fromisoformat(last.end_utc)
+                    zone = ZoneInfo(self.hass.config.time_zone)
+                    clock = decode_clock(
+                        list(words), timezone=zone, observed_at=checked
+                    )
+                    display = describe_observation(
+                        clock, datetime.fromisoformat(first.start_utc)
+                    )
+                    if display["device_minus_ha_minutes"] is not None:
+                        self.last_clock_comparison = self._clock_comparison(display)
                 self.control_state["clock_words"] = list(words)
                 self.control_state["clock_observation"] = {
                     "words": list(words),
@@ -845,6 +856,33 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                 ),
                 expected_before_raw=self._target_raw,
             )
+
+    async def async_sync_clock_minute(self) -> dict:
+        """One user-initiated correction, separate from the automatic read checks."""
+        if self.commands is None or self.strategy != T300_READ_ESPHOME_COMBINED:
+            raise CommandRejected("t300_writes_disabled")
+
+        def ha_now():
+            if self.hass.config.time_zone != "Europe/Berlin":
+                raise CommandRejected("t300_clock_calendar_differs")
+            return _utcnow()
+
+        ha_now()
+        self._manual_clock_revision += 1
+        self._previous_clock_reading = None
+        self._last_clock_pair = self._pair_minute = None
+        self._last_ha_minute_comparison = None
+        self._clock_return.stop("manual_sync")
+        with self._watch_command():
+            result = await self.commands.sync_clock_minute(ha_now)
+        return {
+            "status": result.status,
+            "before": f"{result.before_words[0]:02d}:{result.before_words[1]:02d}",
+            "after": f"{result.after_words[0]:02d}:{result.after_words[1]:02d}",
+            "acknowledged": result.acknowledged,
+            "write_attempted": result.write_attempted,
+            "operation_id": result.operation_id,
+        }
 
     async def async_set_device_datetime(self, desired: datetime) -> None:
         # Native entity preparation is not evidence for a writable calendar.

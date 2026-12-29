@@ -1,8 +1,8 @@
-"""D06 readback and validation of legacy H201 journal events.
+"""D06 readback and validation of minute-only H201 journal events.
 
-The original +2 minute intent remains decodable for pending and completed
-operations. No clock write is supported. Read brackets are host observations,
-not original electrical frame times.
+The original +2 minute qualification remains decodable for pending and
+completed operations. A manual HA sync has its own source identifier.
+Read brackets describe host observations.
 """
 
 import asyncio
@@ -17,6 +17,7 @@ from .t300_clock_pair import HostTimeline
 
 CAPABILITY = "clock_minute_qualification"
 SOURCE_ID = "direct-H201-minute-qualification-v1;calendar-procedure-unverified"
+SYNC_SOURCE_ID = "manual-HA-time-H201-minute-sync-v1"
 MAX_SECONDS = 30
 BERLIN = ZoneInfo("Europe/Berlin")
 
@@ -34,6 +35,7 @@ def calendar_words(value, *, timezone: ZoneInfo = BERLIN) -> tuple[int, ...]:
 class MinuteIntent:
     before_words: tuple[int, ...]
     target_words: tuple[int, ...]
+    source_id: str = SOURCE_ID
 
     @property
     def requested_raw(self):
@@ -45,7 +47,7 @@ class MinuteIntent:
             "address": 201,
             "requested_raw": self.requested_raw,
             "before_raw": self.before_words[1],
-            "source_id": SOURCE_ID,
+            "source_id": self.source_id,
             "expected_words": list(self.before_words),
         }
 
@@ -62,6 +64,19 @@ def minute_intent(expected_words, target_minute) -> MinuteIntent:
     target = list(before)
     target[1] = target_minute
     return MinuteIntent(before, calendar_words(target))
+
+
+def clock_sync_intent(expected_words, target_minute) -> MinuteIntent:
+    """Keep the caller's validated calendar intact except for H201."""
+    before = calendar_words(expected_words)
+    if (
+        type(target_minute) is not int
+        or not 0 <= target_minute <= 59
+        or target_minute == before[1]
+    ):
+        raise ValueError("invalid_clock_sync_minute")
+    target = (before[0], target_minute, *before[2:])
+    return MinuteIntent(before, calendar_words(target), SYNC_SOURCE_ID)
 
 
 @dataclass(frozen=True, slots=True)

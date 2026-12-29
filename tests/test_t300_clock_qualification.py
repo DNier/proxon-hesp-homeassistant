@@ -145,6 +145,62 @@ async def test_no_new_clock_grant_intent_or_ack(tmp_path):
     assert path.read_bytes() == pending
 
 
+@pytest.mark.parametrize("minute", [0, 32, 59])
+async def test_manual_sync_requires_ack_and_exact_calendar(tmp_path, minute):
+    _, guard, path = await setup(tmp_path)
+    await seed_clock(guard, verified=True)
+    old = path.read_bytes()
+    plan = clock.clock_sync_intent(WORDS, minute)
+    assert plan.source_id != clock.SOURCE_ID
+    target = [12, minute, *WORDS[2:]]
+    assert plan.target_words == tuple(target)
+    token = await guard.arm(plan.guard_intent())
+    pending = path.read_bytes()
+    assert pending.startswith(old) and guard.pending["version"] == 2
+    result = {"after_words": target, "acknowledged": True, "error_code": None}
+    for fault in (
+        {"acknowledged": False},
+        {"error_code": "timeout"},
+        {"after_words": WORDS},
+        {"after_words": [13, *target[1:]]},
+        {"after_words": target[:6]},
+        {"after_words": [2, minute, 7, 25, 10, 26, 1]},
+    ):
+        with pytest.raises(WriteGuardError, match="guard_clock_result"):
+            await guard.resolve(token, result | fault)
+        assert path.read_bytes() == pending and guard.pending["operation_id"] == token
+    await guard.resolve(token, result)
+    reloaded = T300WriteGuard(
+        path, "synthetic-entry", binding=BINDING, require_existing=True
+    )
+    await reloaded.initialize()
+    assert reloaded.ready and reloaded.pending is None
+    event = json.loads(path.read_bytes().splitlines()[-1])
+    assert event["kind"] == "verified" and event["result"] == result
+
+
+async def test_manual_sync_revalidates_before_image_and_target(tmp_path):
+    _, guard, path = await setup(tmp_path)
+    header = path.read_bytes()
+    intent = clock.clock_sync_intent(WORDS, 17).guard_intent()
+    for minute in (30, True, 17.0, -1, 60):
+        with pytest.raises(ValueError):
+            clock.clock_sync_intent(WORDS, minute)
+        with pytest.raises(WriteGuardError, match="invalid_guard_clock_intent"):
+            await guard.arm(intent | {"requested_raw": minute})
+    for change in (
+        {"expected_words": [12, 30, 6, *WORDS[3:]]},
+        {"expected_words": WORDS[:6]},
+        {"before_raw": 29},
+        {"address": 200},
+        {"source_id": clock.SOURCE_ID},
+        {"source_id": "unrecognized"},
+    ):
+        with pytest.raises(WriteGuardError, match="invalid_guard_clock_intent"):
+            await guard.arm(intent | change)
+    assert guard.pending is None and path.read_bytes() == header
+
+
 async def test_expired_deadline_never_enters_a_non_yielding_dispatch_coroutine():
     calls = []
 
@@ -273,9 +329,15 @@ async def test_reconciliation_failure_does_not_invent_clock_result(tmp_path, fau
     assert path.read_bytes() == original and guard.pending and cmd.inhibited
 
 
-async def test_readonly_typed_reconcile_needs_neither_policy_f17_nor_writer(tmp_path):
+@pytest.mark.parametrize("manual", [False, True], ids=("legacy", "manual-sync"))
+async def test_readonly_typed_reconcile_needs_neither_policy_f17_nor_writer(
+    tmp_path, manual
+):
     _, guard, path = await setup(tmp_path)
-    token = await seed_clock(guard)
+    if manual:
+        token = await guard.arm(clock.clock_sync_intent(WORDS, 15).guard_intent())
+    else:
+        token = await seed_clock(guard)
     port = Port()
     port.words.update(dict(enumerate(TARGET, 200)))
     port.words[39] = 0

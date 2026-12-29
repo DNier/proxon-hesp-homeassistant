@@ -18,7 +18,7 @@ belegt weder eine Gerätefunktion noch eine Schreibfreigabe.
 ## Welche Aktionen greifen auf das Gerät zu?
 
 Alle Namen in der Tabelle gehören zur Kategorie `proxon_hesp`. Die Tabelle
-beschreibt die 17 eigenen Aktionen der Integration. Für die Bedienelemente
+beschreibt die 18 eigenen Aktionen der Integration. Für die Bedienelemente
 wie Schalter und Zahlenfelder gelten die separaten Freigaben der
 [P2](BDE_CONTROLS_UI.md) und der [T300](T300.md#t300-bedienen-oder-prüfen).
 
@@ -37,6 +37,7 @@ wie Schalter und Zahlenfelder gelten die separaten Freigaben der
 | `stop_t300_acquisition`, `read_t300_acquisition` | Beendet die Aufzeichnung oder liefert vorhandene Datensätze. Keine zusätzliche Geräteabfrage. |
 | `read_t300_counter_words` | Liest I47 bis I56 einmalig am Gerät. Das Ergebnis enthält Rohwörter ohne bestätigte Einheit. |
 | `read_t300_clock` | Liest den Gerätekalender. Auch ein Vergleich mit einer vorgegebenen Uhrzeit bleibt lesend. |
+| `sync_t300_clock` | Ein Administrator kann mit ausdrücklicher Bestätigung die Minute bei gleicher Stunde und gleichem Datum auf HA-Zeit stellen. [Voraussetzungen](T300.md#minute-der-t300-auf-ha-zeit-stellen) |
 | `reconcile_t300_command` | Klärt einen offenen Auftrag mit der Vorgangs-ID und dem abgelesenen Wert. Im erweiterten Leseprofil wartet HA auf die reguläre Abfrage. Mit aktiver Bedienung können zusätzliche Leseabfragen erfolgen. |
 | `reconcile_t300_clock_minute` | Liest zur Klärung eines früheren Minutenauftrags den Kalender erneut. Es erfolgt keine Rückstellung. |
 

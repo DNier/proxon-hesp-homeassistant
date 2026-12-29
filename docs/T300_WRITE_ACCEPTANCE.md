@@ -242,8 +242,12 @@ baseline for a later write. No target is saved with the raw device reply.
 This section describes the migration of the former experiment. In 0.18.1
 `qualify_t300_clock_minute` could request a single +2 minute H201 change from
 an initial minute of 10–50. The service and option controls have been removed.
-The writer and journal refuse new H201 operations. The strict port rejects
-calendar writes to H200–206 in every mode.
+The retired action cannot create new intents. From 1.0.0rc2 a separate
+admin action can request a single H201 correction to the HA minute, using
+the combined connection on 0038 and explicit confirmation. Date and hour
+must match. The general writer still rejects calendar addresses. A dedicated
+FC06 path requires a new journal source, an echo and two matching H200–206
+readbacks. An outstanding request blocks further writes.
 
 Existing `t300_clock_minute_qualification` flags grant no rights, including
 clock synchronization. A saved `esphome_reference_clock` profile retains

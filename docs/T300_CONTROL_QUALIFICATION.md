@@ -434,9 +434,13 @@ Schreibfreigabe entstehen dadurch nicht.
 
 Die frühere [Minutenprüfung (Englisch)](T300_WRITE_ACCEPTANCE.md#bounded-h201-minute-qualification)
 ist stillgelegt. Die Aktion `proxon_hesp.qualify_t300_clock_minute` entfällt.
-Die Integration kann weder neue D06-Aufträge anlegen noch über den
-[Gerätezugriff](../custom_components/proxon_hesp/t300_strict_port.py)
-H200 bis H206 schreiben. Alte Optionswerte haben keine Wirkung auf die Uhr.
+Ab 1.0.0rc2 erlaubt eine [neue manuelle Aktion](T300.md#minute-der-t300-auf-ha-zeit-stellen)
+eine Korrektur von H201 bei gleicher Stunde und gleichem Datum. Der
+allgemeine Schreibzugriff auf Kalenderregister bleibt gesperrt.
+Bei einem weiteren Displayvergleich stimmten zwei Ablesungen von D06 mit
+H201 überein. Der sichtbare Wechsel lag zwischen der letzten Lesung der
+alten und der ersten Lesung der nächsten Minute. Ein fester Versatz von
+einer Minute zwischen Register und Display lässt sich daraus nicht ableiten. Alte Optionswerte haben keine Wirkung auf die Uhr.
 Das bisherige D06-Einzelprofil bleibt bei sieben Leseblöcken ohne zusätzlichen
 Zählerabruf. Im Basisprofil bleibt eine vorhandene D04-Berechtigung unabhängig
 davon wirksam. Beim Rückweg zu 0.18.1 können unveränderte D06-Altoptionen
