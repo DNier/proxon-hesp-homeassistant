@@ -17,7 +17,7 @@ other firmware unverified.
 
 The old +2 minute experiment has been retired. Clock access is read-only.
 
-## Individual permissions under Extended
+## Individual permissions in the T300 options
 
 The options flow retains effective grants for the seven settings. With an
 edited selection, HA saves the extended reader and the exact list of approved

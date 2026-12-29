@@ -259,14 +259,15 @@ OPTIONS = {
         "outdoor_temperature_sensor",
     },
     "bde_controls": ALL.keys(),
-    "t300": {"t300_read_strategy", "t300_reference_reset", *INACTIVE},
-    "t300_read": {
+    "t300": {
+        "t300_extra_readings",
+        "t300_reference_reset",
+        *INACTIVE,
         "t300_control_settings",
         "t300_select_all",
         "t300_reference_recovery",
     },
     "t300_controls": {"confirm"},
-    "t300_permissions": {"remove_legionella"},
     "t300_restore_readonly": {"confirm"},
 }
 
@@ -297,8 +298,8 @@ async def test_panel_grants_are_separate_from_display_and_capture(hass):
 @pytest.mark.parametrize(
     ("saved", "step"),
     [
-        ({}, "t300_read"),
-        ({c.CONF_T300_LEGIONELLA_CONTROL: True}, "t300_permissions"),
+        ({}, "grant_all"),
+        ({c.CONF_T300_LEGIONELLA_CONTROL: True}, "revoke_d04"),
         (
             {
                 c.CONF_T300_READ_STRATEGY: c.T300_READ_STANDARD,
@@ -326,31 +327,23 @@ async def test_tank_menu_distinguishes_legacy_and_active_grants(hass, saved, ste
     flow = hass.config_entries.options
     form = await flow.async_init(item.entry_id)
     if step == "reset":
-        check_form(form, "t300", hidden=INACTIVE)
+        check_form(form, "t300", hidden=OPTIONS["t300"] - {"t300_reference_reset"})
     elif step == "t300_restore_readonly":
         check_form(form, step)
     else:
         check_form(form, "t300", hidden={"t300_reference_reset", *INACTIVE})
-        read = c.T300_READ_ESPHOME_REFERENCE
-        basic = c.T300_READ_STANDARD
-        profile = c.CONF_T300_READ_STRATEGY
-        assert set(form["data_schema"].schema[profile].config["options"]) == {
-            read,
-            basic,
-        }
-        fid = form["flow_id"]
-        menu = await flow.async_configure(
-            fid, {profile: read if step == "t300_read" else basic}
-        )
-        check_form(menu, step)
-        if step == "t300_read":
-            field = menu["data_schema"].schema[c.CONF_T300_CONTROL_SETTINGS]
-            assert set(field.config["options"]) == SETTING_KEYS
-            review = await flow.async_configure(fid, {"t300_select_all": True})
-            check_form(review, "t300_controls")
-            assert review["description_placeholders"] == dict.fromkeys(
-                SETTING_KEYS, "– → ✓"
-            )
+        field = form["data_schema"].schema[c.CONF_T300_CONTROL_SETTINGS]
+        assert set(field.config["options"]) == SETTING_KEYS
+        if step == "grant_all":
+            choice = {"t300_select_all": True}
+            summary = dict.fromkeys(SETTING_KEYS, "– → ✓")
+        else:
+            choice = {c.CONF_T300_CONTROL_SETTINGS: []}
+            summary = dict.fromkeys(SETTING_KEYS, "– → –")
+            summary["legionella_config"] = "✓ → –"
+        review = await flow.async_configure(form["flow_id"], choice)
+        check_form(review, "t300_controls")
+        assert review["description_placeholders"] == summary
     assert item.options == saved
 
 
@@ -372,7 +365,7 @@ def test_t300_provisional_limits_visible_before_and_after_grant_all(catalogue, w
         if ":provisional-" in setting.source_id
     }
     assert provisional.keys() == {"heat_rod_target", "display_standby"}
-    for step in ("t300_read", "t300_controls"):
+    for step in ("t300", "t300_controls"):
         paragraphs = steps[step]["description"].split("\n\n")
         (notice,) = [p for p in paragraphs if warning in p]
         for setting in provisional.values():

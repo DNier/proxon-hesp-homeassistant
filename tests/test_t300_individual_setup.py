@@ -471,7 +471,6 @@ async def test_grant_all_then_use_only_six_after_review_and_reload(
     ):
         previous = entry.runtime_data
         fid = (await flow.async_init(entry.entry_id))["flow_id"]
-        await flow.async_configure(fid, {})
         review = await flow.async_configure(fid, selection)
         assert review["step_id"] == "t300_controls"
         assert entry.runtime_data is previous and not peer.calls

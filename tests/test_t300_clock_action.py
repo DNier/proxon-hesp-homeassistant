@@ -864,7 +864,6 @@ async def test_retired_clock_reader_cannot_gain_counter_reads(
         await flow.async_configure(repair["flow_id"], {"confirm": True})
     else:
         fid = (await flow.async_init(entry.entry_id))["flow_id"]
-        await flow.async_configure(fid, {})
         if change == "retry":
             await flow.async_configure(fid, {c.CONF_T300_REFERENCE_RECOVERY: True})
         else:
@@ -876,7 +875,6 @@ async def test_retired_clock_reader_cannot_gain_counter_reads(
             assert entry.runtime_data.commands.inhibited
             calls.clear()
             fid = (await flow.async_init(entry.entry_id))["flow_id"]
-            await flow.async_configure(fid, {})
             await flow.async_configure(fid, {choice: []})
             await flow.async_configure(fid, {"confirm": True})
     await hass.async_block_till_done()

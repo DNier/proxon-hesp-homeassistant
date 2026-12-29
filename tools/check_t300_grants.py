@@ -93,11 +93,9 @@ async def select(hass, entry, c, rights, *, grant_all=False):
     """Reviewing a proposed selection alone must never change existing grants."""
     flow = hass.config_entries.options
     previous = entry.runtime_data
-    fid = (await flow.async_init(entry.entry_id))["flow_id"]
-    menu = await flow.async_configure(
-        fid, {c.CONF_T300_READ_STRATEGY: c.T300_READ_ESPHOME_REFERENCE}
-    )
-    assert menu["step_id"] == "t300_read"
+    form = await flow.async_init(entry.entry_id)
+    assert form["step_id"] == "t300"
+    fid = form["flow_id"]
     selection = (
         {"t300_select_all": True}
         if grant_all

@@ -79,29 +79,32 @@ class ProxonConfigFlow(ConfigFlow, domain=DOMAIN):
             return T300OptionsFlow()
         return ProxonOptionsFlow()
 
-    def _schema(self, defaults: dict) -> vol.Schema:
-        return vol.Schema(
-            {
-                vol.Required(CONF_HOST, default=defaults.get(CONF_HOST, "")): str,
-                vol.Required(
-                    CONF_PORT, default=defaults.get(CONF_PORT, DEFAULT_PORT)
-                ): cv.port,
-                vol.Required(CONF_NAME, default=defaults.get(CONF_NAME, "PROXON")): str,
-                vol.Required(
-                    CONF_PROFILE, default=defaults.get(CONF_PROFILE, PROFILE)
-                ): selector.SelectSelector(
-                    selector.SelectSelectorConfig(
-                        options=[PROFILE, PROFILE_T300],
-                        translation_key="device_profile",
-                        mode=selector.SelectSelectorMode.DROPDOWN,
-                    )
-                ),
-                vol.Optional(
-                    CONF_UNIT_ID,
-                    default=defaults.get(CONF_UNIT_ID, DEFAULT_T300_UNIT_ID),
-                ): vol.All(int, vol.Range(min=1, max=247)),
-            }
-        )
+    def _schema(self, defaults: dict, entry) -> vol.Schema:
+        saved = entry.data if entry else {}
+        profile = saved.get(CONF_PROFILE, defaults.get(CONF_PROFILE, PROFILE))
+        fields = {
+            vol.Required(CONF_PROFILE, default=profile): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=[PROFILE, PROFILE_T300],
+                    translation_key="device_profile",
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                    read_only=entry is not None,
+                )
+            ),
+            vol.Required(CONF_HOST, default=defaults.get(CONF_HOST, "")): str,
+            vol.Required(
+                CONF_PORT, default=defaults.get(CONF_PORT, DEFAULT_PORT)
+            ): cv.port,
+            vol.Required(CONF_NAME, default=defaults.get(CONF_NAME, "PROXON")): str,
+        }
+        if entry is None or profile == PROFILE_T300:
+            unit = defaults.get(
+                CONF_UNIT_ID, saved.get(CONF_UNIT_ID, DEFAULT_T300_UNIT_ID)
+            )
+            fields[vol.Optional(CONF_UNIT_ID, default=unit)] = vol.All(
+                int, vol.Range(min=1, max=247)
+            )
+        return vol.Schema(fields)
 
     async def _check_assignment(self, endpoint, change, defaults):
         """Check the target and the original entry on both sides of the probe."""
@@ -127,7 +130,7 @@ class ProxonConfigFlow(ConfigFlow, domain=DOMAIN):
                 return self._capture_form()
             return self.async_show_form(
                 step_id="reconfigure",
-                data_schema=self._schema(defaults),
+                data_schema=self._schema(defaults, entry),
                 errors={"base": error},
             )
         return None
@@ -168,14 +171,21 @@ class ProxonConfigFlow(ConfigFlow, domain=DOMAIN):
             data = dict(user_input)
             data[CONF_HOST] = data[CONF_HOST].strip().lower()
             data[CONF_NAME] = data[CONF_NAME].strip()
-            defaults = data
-            profile = data.get(CONF_PROFILE, PROFILE)
+            profile = data.setdefault(CONF_PROFILE, defaults.get(CONF_PROFILE, PROFILE))
             if profile == PROFILE_T300:
-                data.setdefault(CONF_UNIT_ID, DEFAULT_T300_UNIT_ID)
+                data.setdefault(
+                    CONF_UNIT_ID, defaults.get(CONF_UNIT_ID, DEFAULT_T300_UNIT_ID)
+                )
             else:
                 data.pop(CONF_UNIT_ID, None)
+            defaults = data
             endpoint = endpoint_key(data)
-            if endpoint is None or not unambiguous(endpoint) or not data[CONF_NAME]:
+            if (
+                profile not in (PROFILE, PROFILE_T300)
+                or endpoint is None
+                or not unambiguous(endpoint)
+                or not data[CONF_NAME]
+            ):
                 errors["base"] = "invalid_input"
             elif entry and profile != entry.data.get(CONF_PROFILE):
                 errors["base"] = "profile_change_not_supported"
@@ -206,7 +216,7 @@ class ProxonConfigFlow(ConfigFlow, domain=DOMAIN):
                     if t300_entry_changed and t300_acquiring(entry):
                         return self.async_show_form(
                             step_id=step,
-                            data_schema=self._schema(defaults),
+                            data_schema=self._schema(defaults, entry),
                             errors={"base": "t300_acquisition_active"},
                         )
                     if not same_endpoint or change:
@@ -251,7 +261,7 @@ class ProxonConfigFlow(ConfigFlow, domain=DOMAIN):
                         self._probing = None
                         return self.async_show_form(
                             step_id=step,
-                            data_schema=self._schema(defaults),
+                            data_schema=self._schema(defaults, entry),
                             errors={"base": "t300_acquisition_active"},
                         )
                     title = data.pop(CONF_NAME)
@@ -278,7 +288,7 @@ class ProxonConfigFlow(ConfigFlow, domain=DOMAIN):
                     return self.async_create_entry(title=title, data=data)
         self._probing = None
         return self.async_show_form(
-            step_id=step, data_schema=self._schema(defaults), errors=errors
+            step_id=step, data_schema=self._schema(defaults, entry), errors=errors
         )
 
     async def async_step_user(self, user_input=None) -> ConfigFlowResult:

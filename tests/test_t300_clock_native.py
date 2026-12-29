@@ -37,6 +37,7 @@ from custom_components.proxon_hesp.t300_commands import (
 from custom_components.proxon_hesp.t300_connection import command_guard_binding
 from custom_components.proxon_hesp.t300_services import async_register_t300_services
 from tests import test_t300_optin_setup as optin_fixture_module
+from tests.test_diagnostic_options import SETTINGS, suggestion
 from tests.test_t300 import FakeUnit
 from tests.test_t300_clock_qualification import seed_clock
 
@@ -115,13 +116,11 @@ async def test_old_clock_permission_hidden_when_revoking_d04(hass, recording):
         acquisition=SimpleNamespace(recording=recording)
     )
     flow = hass.config_entries.options
-    fid = (await flow.async_init(entry.entry_id))["flow_id"]
-    permissions = await flow.async_configure(fid, {})
-    assert set(permissions["data_schema"].schema) == {
-        "remove_legionella",
-    }
-    revoke = "remove_legionella"
-    review = await flow.async_configure(fid, {revoke: True})
+    form = await flow.async_init(entry.entry_id)
+    fid = form["flow_id"]
+    assert CLOCK not in form["data_schema"].schema
+    assert suggestion(form, SETTINGS) == ["legionella_config"]
+    review = await flow.async_configure(fid, {SETTINGS: []})
     assert review["step_id"] == "t300_controls"
     assert entry.options == original
     confirm = {"confirm": True}

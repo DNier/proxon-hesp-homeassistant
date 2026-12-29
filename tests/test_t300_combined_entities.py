@@ -39,8 +39,7 @@ async def test_combined_selection_needs_no_extra_flags_or_clock_permission(hass)
         before = dict(entry.options)
         form = await flow.async_init(entry.entry_id)
         fid = form["flow_id"]
-        details = await flow.async_configure(fid, {})
-        assert details["step_id"] == "t300_read"
+        assert form["step_id"] == "t300"
         review = await flow.async_configure(fid, selection)
         assert review["step_id"] == "t300_controls"
         assert set(review["data_schema"].schema) == {"confirm"}

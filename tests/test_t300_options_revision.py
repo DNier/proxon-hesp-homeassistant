@@ -22,7 +22,6 @@ MARKER = c.CONF_T300_CONTROL_GUARD_CREATED
 async def _review(hass, item, selection):
     flow = hass.config_entries.options
     fid = (await flow.async_init(item.entry_id))["flow_id"]
-    await flow.async_configure(fid, {})
     review = await flow.async_configure(fid, selection)
     assert review["step_id"] == "t300_controls"
     return fid

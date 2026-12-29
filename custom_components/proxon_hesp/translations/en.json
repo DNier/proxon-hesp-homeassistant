@@ -3,16 +3,16 @@
     "step": {
       "user": {
         "title": "Set up PROXON HESP",
-        "description": "HESP setup is receive-only. P2 controls are disabled by default. Changing the HESP gateway address or port resets the P2 reference selection, control permissions and automatic clock settings. The explicitly selected T300 profile reads known Modbus registers. Configure the T300 gateway for transparent RTU over TCP, 19200 baud, 8E1 first. Do not run other clients on the same gateway. Use a new entry to change device type.",
+        "description": "The heat pump sends readings over HESP. Controls are off by default. For the T300 with software 0038, Home Assistant reads Modbus registers during setup. Set the T300 gateway to transparent RTU over TCP at 19200 baud, 8E1. Use only one client per gateway.",
         "data": {
+          "profile": "Device",
           "host": "Host",
           "port": "Port",
           "name": "Name",
-          "profile": "Installation profile",
           "unit_id": "Modbus unit ID (T300 only)"
         },
         "data_description": {
-          "profile": "Select HESP or a separately connected T300 with software 0038; this does not scan the network."
+          "profile": "Add the heat pump and hot water tank as separate devices."
         }
       },
       "p2_capture_backup": {
@@ -23,17 +23,17 @@
         }
       },
       "reconfigure": {
-        "title": "Set up PROXON HESP",
-        "description": "HESP setup is receive-only. P2 controls are disabled by default. Changing the HESP gateway address or port resets the P2 reference selection, control permissions and automatic clock settings. The explicitly selected T300 profile reads known Modbus registers. Configure the T300 gateway for transparent RTU over TCP, 19200 baud, 8E1 first. Do not run other clients on the same gateway. Use a new entry to change device type.",
+        "title": "Change connection",
+        "description": "Changing a P2 gateway address or port resets the display selection, enabled controls and automatic clock sync. The P2 connection is receive-only during setup. The T300 reads Modbus registers when connecting. Its gateway must use transparent RTU over TCP at 19200 baud, 8E1. Use only one client per gateway.",
         "data": {
+          "profile": "Device",
           "host": "Host",
           "port": "Port",
           "name": "Name",
-          "profile": "Installation profile",
           "unit_id": "Modbus unit ID (T300 only)"
         },
         "data_description": {
-          "profile": "Select HESP or a separately connected T300 with software 0038; this does not scan the network."
+          "profile": "Add a new entry for a different device."
         }
       }
     },
@@ -933,51 +933,37 @@
       },
       "t300": {
         "title": "T300 · Readings and controls",
-        "description": "Basic shows the main readings. Extended adds more readings and diagnostics after gaps. It lets you grant access to seven settings individually or together. Switching back to Basic removes these permissions.",
+        "description": "Choose the functions for Home Assistant and automations. For read-only use, leave the list empty and “Grant all” off. Review changes to controls on the next screen. Saving does not change settings on the tank.\n\nHome Assistant uses provisional input limits for D01 (20–70 °C) and D03 (1–300 min). These limits have not yet been verified on the tank.",
         "data": {
-          "t300_read_strategy": "Reading profile",
+          "t300_extra_readings": "Additional readings",
+          "t300_control_settings": "Allowed settings",
+          "t300_select_all": "Grant all",
+          "t300_reference_recovery": "Reconnect after connection errors",
           "t300_reference_reset": "Reset saved read lock",
           "remove_clock_minute": "Remove inactive minute permission (D06)",
           "remove_inactive_legionella": "Remove inactive legionella permission (D04)"
         },
         "data_description": {
-          "t300_reference_reset": "Only after checking the cause. Keep the current profile. The entry stays disabled.",
-          "remove_clock_minute": "Keep the current profile. Saving removes the old permission without changing the clock or any active controls.",
-          "remove_inactive_legionella": "Keep the current profile. Saving removes the old permission without changing the tank setting."
+          "t300_reference_reset": "Reset only after resolving the cause. The entry stays disabled.",
+          "remove_clock_minute": "Save separately from other changes. Device values stay unchanged.",
+          "remove_inactive_legionella": "Save separately from other changes. Device values stay unchanged.",
+          "t300_reference_recovery": "While running, Home Assistant waits between 30 seconds and 5 minutes. Without this option, reading stops after three consecutive failed cycles. Saved locks remain in effect.",
+          "t300_select_all": "Selects all seven settings for review. Clock permissions are unaffected.",
+          "t300_extra_readings": "Shows the heater setpoint, display standby delay, Legionella setting and PV priority. Selecting controls or automatic reconnection also enables these readings."
         }
       },
       "t300_restore_readonly": {
         "title": "T300 · Restore read-only access",
-        "description": "The saved permissions and profile conflict. This can happen after changing profiles in an older version. Confirm to keep the corresponding Basic or Extended reading profile and remove all control permissions. An existing read lock and the command journal stay intact. Home Assistant then reloads the entry if enabled and unlocked. You can then grant individual permissions again.",
+        "description": "The saved settings conflict. Confirm to keep the existing readings and disable controls. This preserves the reading lock and command log. Home Assistant reloads enabled entries without a reading lock.",
         "data": {
           "confirm": "Remove control permissions and restore read-only access"
         }
       },
-      "t300_read": {
-        "title": "Extended · Control permissions",
-        "description": "Select what Home Assistant and your automations may control. An empty selection leaves all seven settings disabled. Review permission changes in the next step. Saving does not change settings on the tank.\n\nHome Assistant uses provisional input limits for D01 (20–70 °C) and D03 (1–300 min). These limits have not yet been verified on the tank.",
-        "data": {
-          "t300_control_settings": "Allowed settings",
-          "t300_select_all": "Grant all",
-          "t300_reference_recovery": "Reconnect after connection errors"
-        },
-        "data_description": {
-          "t300_reference_recovery": "While running, Home Assistant waits between 30 seconds and 5 minutes. Without this option, reading stops after three consecutive failed cycles. Saved locks remain in effect.",
-          "t300_select_all": "Selects all seven settings for review. Clock permissions are unaffected."
-        }
-      },
       "t300_controls": {
-        "title": "T300 · Review permissions",
+        "title": "T300 · Confirm selection",
         "description": "**Current → after saving**  \n✓ allowed · – blocked\n\n{operation_enabled} A · Operation  \n{target_temperature} B · Water target temperature  \n{boost_configured} C · BOOST  \n{heat_rod_target} D01 · Heat rod target temperature  \n{display_standby} D03 · Display standby  \n{legionella_config} D04 · Legionella function  \n{pv_priority_configured} D05 · PV priority\n\nHome Assistant uses provisional input limits for D01 (20–70 °C) and D03 (1–300 min). These limits have not yet been verified on the tank.\n\nCheck existing automations. D04 can activate high-temperature operation. History and command records are retained.",
         "data": {
-          "confirm": "Apply the permissions shown"
-        }
-      },
-      "t300_permissions": {
-        "title": "Basic · Existing permissions",
-        "description": "Select only the permissions you want to revoke. Leave the selection empty to retain existing access. To grant new permissions, use the Extended reading profile.",
-        "data": {
-          "remove_legionella": "Revoke control of the legionella function (D04)"
+          "confirm": "Apply these changes"
         }
       },
       "bde_controls": {
@@ -1003,16 +989,16 @@
       "invalid_duration": "Enter a whole number between 30 and 600.",
       "invalid_input": "Enter a valid value.",
       "t300_acquisition_active": "T300 acquisition is running. Try again after it completes.",
-      "t300_reference_reset_requires_disabled": "Reset only a saved read lock. Disable the entry and keep the current profile.",
-      "t300_keep_profile": "Keep your current profile to remove inactive permissions. Change profiles separately.",
+      "t300_reference_reset_requires_disabled": "Disable the entry before clearing the reading lock.",
+      "t300_keep_profile": "Remove inactive options separately from other changes.",
       "invalid_outdoor_temperature_sensor": "Select an independent, enabled temperature sensor in °C or °F.",
       "confirmation_required": "Confirm this choice to continue.",
       "bde_reference_required": "Select the P2 reference display to configure controls.",
-      "t300_reference_stopped": "Reading has stopped. Check the cause first. Disable the entry, keep the current profile and reset the read lock."
+      "t300_reference_stopped": "Reading has stopped. Resolve the cause, then clear the reading lock while the entry is disabled."
     },
     "abort": {
       "options_changed": "The entry changed. Reopen options to review the latest settings.",
-      "invalid_t300_options": "The saved T300 options are invalid. No settings have changed. Check the reading profile and existing permissions."
+      "invalid_t300_options": "The saved T300 options are invalid. No settings have changed. Check the saved functions."
     }
   },
   "config_subentries": {
@@ -1158,7 +1144,7 @@
     },
     "start_t300_acquisition": {
       "name": "Start T300 read acquisition",
-      "description": "Save regular T300 read responses to a file. Only Basic supports extra register reads. In Extended, Home Assistant controls stay locked during the recording.",
+      "description": "Save regular T300 read responses to a file. Extra register reads require standard readings only. With additional readings enabled, Home Assistant controls stay locked during the recording.",
       "fields": {
         "config_entry_id": {
           "name": "Integration entry",
@@ -1169,7 +1155,7 @@
           "description": "60 to 172800 seconds; acquisition also stops at its data limits."
         },
         "candidates": {
-          "name": "Extra register groups (Basic only)",
+          "name": "Extra register groups (standard readings only)",
           "description": "Leave empty to record only regular reads. Each selection adds device reads. Compare the raw values with the display. Their meaning and units may be unverified."
         },
         "replace": {
@@ -1212,7 +1198,7 @@
     },
     "reconcile_t300_command": {
       "name": "Reconcile pending T300 command by reading",
-      "description": "Enter the operation ID and exactly one current reading. Extended without control permissions waits for the next regular poll. With control permissions, the action reads the value separately. It only confirms the observed value and never writes.",
+      "description": "Enter the operation ID and exactly one current reading. With additional readings and no controls enabled, Home Assistant waits for the next regular poll. With control permissions, the action reads the value separately. It only confirms the observed value and never writes.",
       "fields": {
         "config_entry_id": {
           "name": "Integration entry"
@@ -1237,7 +1223,7 @@
     },
     "read_t300_counter_words": {
       "name": "T300 · Read counter registers once",
-      "description": "Read I47 through I56 once in Extended without control permissions. The old D06-only profile is excluded. Compare the raw values with the system info screen. Mapping and units are unverified.",
+      "description": "Read I47 through I56 once with additional readings and no controls enabled. The old D06-only profile is excluded. Compare the raw values with the system info screen. Mapping and units are unverified.",
       "fields": {
         "config_entry_id": {
           "name": "Integration entry",
@@ -1247,7 +1233,7 @@
     },
     "read_t300_clock": {
       "name": "T300 · Read date and time",
-      "description": "Read D06 once in Extended over the existing connection. Show the possible clock offset and which date and time fields differ from Home Assistant. The device clock stays unchanged.",
+      "description": "Read D06 once with additional readings enabled over the existing connection. Show the possible clock offset and which date and time fields differ from Home Assistant. The device clock stays unchanged.",
       "fields": {
         "config_entry_id": {
           "name": "Integration entry",
@@ -1261,7 +1247,7 @@
     },
     "reconcile_t300_clock_minute": {
       "name": "Read-only reconciliation of pending T300 minute qualification",
-      "description": "Read the device clock twice and close the specified journal entry if both readings match the expected calendar. Also works in Extended without control permissions. The clock stays unchanged and a missing write acknowledgement remains unconfirmed.",
+      "description": "Read the device clock twice and close the specified journal entry if both readings match the expected calendar. Also works with additional readings and no controls enabled. The clock stays unchanged and a missing write acknowledgement remains unconfirmed.",
       "fields": {
         "config_entry_id": {
           "name": "Integration entry"
@@ -1362,13 +1348,13 @@
       "message": "A separate T300 entry is required."
     },
     "t300_counter_read_unavailable": {
-      "message": "Reading the counters requires recent data in Extended without control permissions. This action is unavailable during recording and in the old D06-only profile."
+      "message": "Reading the counters requires recent data with additional readings and no controls enabled. This action is unavailable during recording and in the old D06-only profile."
     },
     "t300_counter_read_failed": {
       "message": "No complete counter data with valid timestamps was available. The read was not repeated."
     },
     "t300_clock_read_unavailable": {
-      "message": "Reading the clock requires Extended with recent data, confirmed firmware 0038 and no recording in progress."
+      "message": "Reading the clock requires additional readings, recent data, confirmed firmware 0038 and no recording in progress."
     },
     "t300_clock_read_failed": {
       "message": "The T300 returned no unambiguous 24-hour time. The clock was not changed."
@@ -1440,7 +1426,7 @@
       "message": "The readback failed. Check the operation ID, current display and connection. Home Assistant sent no write command."
     },
     "t300_reference_read_only": {
-      "message": "In Extended, leave the extra register groups empty. The recording includes the seven regular read blocks."
+      "message": "With additional readings enabled, leave the extra register groups empty. The recording includes the seven regular read blocks."
     },
     "t300_invalid_clock_preview": {
       "message": "Choose a preview date from the year 2000 onwards and a unique time in {zone}. A clock change can skip or repeat a local time."
@@ -1512,12 +1498,6 @@
         "target_21_0": "21.0 °C"
       }
     },
-    "t300_read_strategy": {
-      "options": {
-        "standard": "Basic",
-        "esphome_reference_2026_5": "Extended"
-      }
-    },
     "t300_d04_display": {
       "options": {
         "off": "Off",
@@ -1526,8 +1506,8 @@
     },
     "device_profile": {
       "options": {
-        "lt_zim_16_observed": "Heat pump and ventilation (HESP)",
-        "t300_v38_modbus": "T300 hot water (Modbus, firmware 0038)"
+        "lt_zim_16_observed": "Heat pump and ventilation",
+        "t300_v38_modbus": "T300 hot water tank (firmware 0038)"
       }
     },
     "t300_control_settings": {

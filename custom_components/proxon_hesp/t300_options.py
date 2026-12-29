@@ -1,4 +1,4 @@
-"""T300 read profiles with independent, explicitly reviewed setting grants."""
+"""Choose T300 features directly. Keep saved reader settings internal."""
 
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntryState, ConfigFlowResult, OptionsFlow
@@ -13,7 +13,6 @@ from .const import (
     CONF_T300_REFERENCE_RECOVERY,
     CONF_T300_REFERENCE_RESET,
     CONF_T300_REFERENCE_STOPPED,
-    T300_READ_ESPHOME_REFERENCE,
     T300_READ_STANDARD,
 )
 from .options_revision import OptionsRevision
@@ -28,11 +27,10 @@ from .t300_permissions import (
 )
 from .t300_settings import SETTINGS
 
-_PROFILES = (T300_READ_STANDARD, T300_READ_ESPHOME_REFERENCE)
+_EXTRA = "t300_extra_readings"
 _MENU_ORDER = sorted(SETTING_KEYS, key=lambda key: SETTINGS[key].menu)
 _LEGACY = (CONF_T300_LEGIONELLA_CONTROL, CONF_T300_CLOCK_MINUTE_QUALIFICATION)
 _ALL = "t300_select_all"
-_REMOVE_D04 = "remove_legionella"
 _INACTIVE = {
     CONF_T300_CLOCK_MINUTE_QUALIFICATION: "remove_clock_minute",
     CONF_T300_LEGIONELLA_CONTROL: "remove_inactive_legionella",
@@ -46,12 +44,12 @@ def t300_acquiring(entry) -> bool:
     return acquisition is not None and acquisition.recording
 
 
-def _choices(key, values, *, multiple=False):
+def _settings_selector():
     return selector.SelectSelector(
         selector.SelectSelectorConfig(
-            options=list(values),
-            translation_key=key,
-            multiple=multiple,
+            options=_MENU_ORDER,
+            translation_key=CONF_T300_CONTROL_SETTINGS,
+            multiple=True,
             mode=selector.SelectSelectorMode.LIST,
         )
     )
@@ -71,9 +69,6 @@ class T300OptionsFlow(OptionsFlow):
         self._basic = (
             self._original.get(CONF_T300_READ_STRATEGY, T300_READ_STANDARD)
             == T300_READ_STANDARD
-        )
-        self._active = (
-            T300_READ_STANDARD if self._basic else T300_READ_ESPHOME_REFERENCE
         )
         # Validate what an explicit reset would restore, never clear the actual
         # marker while opening the dialog or allow other edits during a stop.
@@ -151,81 +146,84 @@ class T300OptionsFlow(OptionsFlow):
         )
 
     def _main(self, error=None):
-        fields = {
-            vol.Optional(CONF_T300_READ_STRATEGY): _choices(
-                CONF_T300_READ_STRATEGY, _PROFILES
+        if self._stopped:
+            fields = (
+                {vol.Optional(CONF_T300_REFERENCE_RESET): bool}
+                if self._can_reset()
+                else {}
             )
+            return self._show(
+                "t300",
+                fields,
+                error=error or (None if fields else "t300_reference_stopped"),
+            )
+        fields = {
+            vol.Optional(_EXTRA): bool,
+            vol.Optional(CONF_T300_CONTROL_SETTINGS): _settings_selector(),
+            vol.Optional(_ALL): bool,
+            vol.Optional(CONF_T300_REFERENCE_RECOVERY): bool,
         }
-        if self._can_reset():
-            fields[vol.Optional(CONF_T300_REFERENCE_RESET)] = bool
         for flag, name in _INACTIVE.items():
             if flag in self._inactive:
                 fields[vol.Optional(name)] = bool
         return self._show(
-            "t300", fields, {CONF_T300_READ_STRATEGY: self._active}, error
+            "t300",
+            fields,
+            {
+                _EXTRA: not self._basic,
+                CONF_T300_CONTROL_SETTINGS: sorted(self._grants.settings),
+                CONF_T300_REFERENCE_RECOVERY: self._recovery,
+            },
+            error,
         )
 
     async def async_step_t300(self, user_input=None) -> ConfigFlowResult:
         if user_input is None:
             return self._main()
-        choice = user_input.get(CONF_T300_READ_STRATEGY, self._active)
-        if user_input.get(CONF_T300_REFERENCE_RESET) is True:
-            if not self._can_reset() or choice != self._active:
-                return self._main("t300_reference_reset_requires_disabled")
-            return self._save({**self._original, CONF_T300_REFERENCE_STOPPED: False})
         if self._stopped:
+            if self._can_reset() and user_input.get(CONF_T300_REFERENCE_RESET) is True:
+                return self._save(
+                    {**self._original, CONF_T300_REFERENCE_STOPPED: False}
+                )
             return self._main("t300_reference_stopped")
+
+        key = CONF_T300_CONTROL_SETTINGS
+        recovery = CONF_T300_REFERENCE_RECOVERY
+        active = self._grants.settings
+        selected = user_input.get(key, active)
+        if len(set(selected)) != len(selected):
+            return self._main("invalid_input")
+        grants = SETTING_KEYS if user_input.get(_ALL) is True else frozenset(selected)
+        retry = user_input.get(recovery, self._recovery)
+        extra = user_input.get(_EXTRA, not self._basic)
+        # Clearing the readings checkbox alone cannot change a reader still
+        # required by enabled features. Preserve its exact legacy options.
+        if not self._basic and (grants or retry):
+            extra = True
+        unchanged = (grants, retry, extra) == (active, self._recovery, not self._basic)
         removed = {
             flag for flag in self._inactive if user_input.get(_INACTIVE[flag]) is True
         }
         if removed:
-            if choice != self._active:
+            if not unchanged:
                 return self._main("t300_keep_profile")
             return self._save(remove_inactive_flags(self._original, removed))
-        if choice == T300_READ_ESPHOME_REFERENCE:
-            return await self.async_step_t300_read()
-        if self._basic:
-            if self._grants.settings:
-                return await self.async_step_t300_permissions()
+        if unchanged:
+            # Saving unchanged options preserves legacy entries.
             return self._save(self._original)
-        options = with_reader_profile(self._without_legacy_flags(), basic=True)
-        options.pop(CONF_T300_CONTROL_SETTINGS, None)
-        return await self._review(options)
 
-    async def async_step_t300_permissions(self, user_input=None):
-        """Basic can keep or revoke each existing permission, never add one."""
-        fields = {}
-        if self._grants.settings:
-            fields[vol.Optional(_REMOVE_D04)] = bool
-        if user_input is None:
-            return self._show("t300_permissions", fields)
-        options = dict(self._original)
-        if user_input.get(_REMOVE_D04) is True:
-            options[CONF_T300_LEGIONELLA_CONTROL] = False
-        return await self._review(options)
-
-    async def async_step_t300_read(self, user_input=None):
-        """Only preselect rights already effective in this extended profile."""
-        key = CONF_T300_CONTROL_SETTINGS
-        recovery = CONF_T300_REFERENCE_RECOVERY
-        active = frozenset() if self._basic else self._grants.settings
-        fields = {
-            vol.Optional(key): _choices(key, _MENU_ORDER, multiple=True),
-            vol.Optional(_ALL): bool,
-            vol.Optional(recovery): bool,
-        }
-        suggested = {key: sorted(active), recovery: self._recovery}
-        if user_input is None:
-            return self._show("t300_read", fields, suggested)
-        selected = user_input.get(key, suggested[key])
-        if len(set(selected)) != len(selected):
-            return self._show("t300_read", fields, suggested, "invalid_input")
-        grants = SETTING_KEYS if user_input.get(_ALL) is True else frozenset(selected)
-        retry = user_input.get(recovery, self._recovery)
-        if not self._basic and grants == active and retry == self._recovery:
-            return self._save(self._original)
-        options = with_reader_profile(self._without_legacy_flags())
-        options[key] = sorted(grants)
+        if not (extra or grants or retry):
+            if self._basic:
+                # The only active setting of an old basic reader can be D04.
+                options = dict(self._original)
+                if active:
+                    options[CONF_T300_LEGIONELLA_CONTROL] = False
+            else:
+                options = with_reader_profile(self._without_legacy_flags(), basic=True)
+                options.pop(key, None)
+        else:
+            options = with_reader_profile(self._without_legacy_flags())
+            options[key] = sorted(grants)
         if retry or recovery in options:
             options[recovery] = retry
         return await self._review(options)

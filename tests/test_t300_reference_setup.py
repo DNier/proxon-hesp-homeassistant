@@ -44,6 +44,7 @@ from custom_components.proxon_hesp.t300_strict_port import (
     StrictPortTimeoutError,
 )
 from custom_components.proxon_hesp.t300_write_guard import T300WriteGuard
+from tests.test_diagnostic_options import EXTRA, suggestion
 from tests.test_t300 import WORDS, FakeUnit
 from tests.test_t300_read_recovery import Clock
 from tests.test_t300_write_guard import INTENT
@@ -206,15 +207,11 @@ async def test_disabled_options_select_reference_without_probe_reload_or_activat
         ) as reload,
     ):
         form = await hass.config_entries.options.async_init(entry.entry_id)
-        result = await hass.config_entries.options.async_configure(
-            form["flow_id"], {CONF_T300_READ_STRATEGY: T300_READ_ESPHOME_REFERENCE}
+        assert form["step_id"] == "t300"
+        assert suggestion(form, CONF_T300_CONTROL_SETTINGS) == ["legionella_config"]
+        review = await hass.config_entries.options.async_configure(
+            form["flow_id"], {EXTRA: True, CONF_T300_CONTROL_SETTINGS: []}
         )
-        assert result["step_id"] == "t300_read"
-        field = next(
-            k for k in result["data_schema"].schema if k == CONF_T300_CONTROL_SETTINGS
-        )
-        assert field.description["suggested_value"] == []
-        review = await hass.config_entries.options.async_configure(form["flow_id"], {})
         assert review["step_id"] == "t300_controls"
         assert entry.options == original
         result = await hass.config_entries.options.async_configure(
@@ -248,10 +245,9 @@ async def test_reference_options_cannot_change_during_an_acquisition(hass):
     entry.runtime_data = SimpleNamespace(acquisition=SimpleNamespace(recording=True))
     form = await hass.config_entries.options.async_init(entry.entry_id)
     result = await hass.config_entries.options.async_configure(
-        form["flow_id"], {CONF_T300_READ_STRATEGY: T300_READ_ESPHOME_REFERENCE}
+        form["flow_id"], {EXTRA: True}
     )
-    assert result["step_id"] == "t300_read"
-    result = await hass.config_entries.options.async_configure(form["flow_id"], {})
+    assert result["step_id"] == "t300"
     assert result["errors"] == {"base": "t300_acquisition_active"}
     assert entry.options == {}
 
@@ -526,6 +522,9 @@ async def test_reset_requires_a_disabled_entry_with_a_stored_stop(
     entry.add_to_hass(hass)
     form = await hass.config_entries.options.async_init(entry.entry_id)
     assert CONF_T300_REFERENCE_RESET not in form["data_schema"].schema
+    if stopped:
+        assert not form["data_schema"].schema
+        assert form["errors"] == {"base": "t300_reference_stopped"}
     with pytest.raises(InvalidData):
         await hass.config_entries.options.async_configure(
             form["flow_id"], {CONF_T300_REFERENCE_RESET: True}
@@ -880,15 +879,15 @@ async def test_retry_option_does_not_clear_saved_stop_or_enable_entry(
     saved = dict(entry.options)
     result = await hass.config_entries.options.async_configure(form["flow_id"], {})
     assert result["errors"] == {"base": "t300_reference_stopped"}
-    mixed = await hass.config_entries.options.async_configure(
-        form["flow_id"],
-        {CONF_T300_READ_STRATEGY: T300_READ_STANDARD, CONF_T300_REFERENCE_RESET: True},
-    )
-    assert mixed["errors"] == {"base": "t300_reference_reset_requires_disabled"}
-    for hidden in (CONF_T300_REFERENCE_RECOVERY, CONF_T300_CONTROL_SETTINGS):
+    assert set(form["data_schema"].schema) == {CONF_T300_REFERENCE_RESET}
+    for hidden in (
+        {EXTRA: False},
+        {CONF_T300_REFERENCE_RECOVERY: True},
+        {CONF_T300_CONTROL_SETTINGS: []},
+    ):
         with pytest.raises(InvalidData):
             await hass.config_entries.options.async_configure(
-                form["flow_id"], {hidden: True}
+                form["flow_id"], {CONF_T300_REFERENCE_RESET: True, **hidden}
             )
     assert entry.options == saved
     assert entry.options[CONF_T300_REFERENCE_STOPPED] is True

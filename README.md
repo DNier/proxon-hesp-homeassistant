@@ -9,16 +9,15 @@ Das Projekt wird unabhängig von Zimmermann entwickelt. Der Hersteller
 unterstützt die [externe HESP-Auswertung](docs/MANUFACTURER_INFORMATION.md)
 nicht. [English overview](README.en.md)
 
-**Versionsstand.** Diese Übersicht beschreibt die Vorabversion **0.22.0**.
-Neu sind der [Sollwertvergleich](docs/GETTING_STARTED.md#zentralen-sollwert-vergleichen)
-und die Kennzeichnung unbestätigter [Vorwahlcodes](docs/GETTING_STARTED.md#zeit-der-intensivlüftung-anzeigen).
-Die Dauer der Intensivlüftung wählst du weiter am BDE.
+**Vorabversion 0.23.0.** Bei der Einrichtung wählst du das Gerät.
+Am T300-Eintrag kannst du die [sieben Funktionen](docs/T300.md#t300-bedienen-oder-prüfen)
+direkt einzeln oder gemeinsam freigeben. Deine bisherige Auswahl bleibt erhalten.
 Die [Versionshinweise](RELEASE_NOTES.md) zeigen, welche Funktionen
 deine installierte Version enthält.
 
 Ab Version 0.17.0 kann eine separat angeschlossene **PROXON T300** mit
-Softwarekennung `0038` als eigenes Gerät eingerichtet werden. Das ausdrücklich
-gewählte T300-Profil liest Modbus-Register im 30-Sekunden-Intervall.
+Softwarekennung `0038` als eigenes Gerät eingerichtet werden. Home Assistant liest
+die Modbus-Register der T300 alle 30 Sekunden.
 
 > An einer Referenzanlage reagierte das **Bedienteil der T300 mehrfach
 > nicht auf Eingaben**, auch im reinen Leseprofil mit sieben Blöcken.
@@ -122,14 +121,14 @@ Für das HESP-Profil:
   kann schon beim Einschalten die Uhr korrigieren. Automatisierte Aufrufe der
   Schaltfläche sind auf den geprüften Zeitumstellungstermin beschränkt.
 
-Das T300-Profil **Basis** startet lesend mit **18 Entitäten**. Neun sind aktiviert.
+Die T300 startet im Lesebetrieb mit **18 Entitäten**. Neun sind aktiviert.
 Acht Diagnosen und die [Warmwasserprognose](docs/T300_FORECAST.md) sind
-standardmäßig deaktiviert. **Erweitert** zeigt zusätzlich
+standardmäßig deaktiviert. **Zusätzliche Messwerte** zeigt
 Heizstab-Solltemperatur (D01), Display-Standby (D03), Legionellenfunktion (D04)
 und PV-Vorrang (D05). Die optionale [Diagnose nach Lesepausen](docs/T300.md#einstellungen-nach-lesepause)
 meldet Änderungen an sieben Einstellungen. [Alle 22 Register und ihre Bedeutung](docs/T300_REGISTER_MATRIX.md).
 
-**T300 bedienen (Software 0038).** Öffne **Konfigurieren → Erweitert**.
+**T300 bedienen (Software 0038).** Öffne **Konfigurieren** am T300-Eintrag.
 Wähle unter **Freigegebene Einstellungen** einzelne der
 [sieben Funktionen](docs/T300.md#t300-bedienen-oder-prüfen)
 oder aktiviere **Alle freigeben**. Vier Schalter steuern
@@ -145,7 +144,9 @@ wurden am Gerät noch nicht geprüft.
 Prüfe die Auswahl vor dem Bestätigen. Sie gilt auch für Automationen.
 Für die Warmwasserkarte reicht Lesezugriff. Lass dafür die Auswahl leer
 und **Alle freigeben** aus. Die Uhr ist von der Auswahl ausgenommen.
-Der Wechsel zurück zu **Basis** entfernt die erweiterten Rechte.
+Die Bedienung und die automatische Wiederverbindung benötigen zusätzliche
+Messwerte. Für die Standardwerte allein leere die Auswahl und schalte auch
+**Alle freigeben**, die Wiederverbindung und **Zusätzliche Messwerte** aus.
 Beim Speichern kann HA den Eintrag neu laden und
 reguläre Messwerte abrufen. Für Änderungen am Speicher muss **F17**
 am Gerät freigegeben sein. Die Integration aktiviert F17 nie selbst.
@@ -154,7 +155,7 @@ Schreibbefehle. Die [Einzelrechte](docs/T300_CONTROL_QUALIFICATION.md)
 sind bisher offline geprüft. Die Abnahme dieser Auswahl am Gerät steht aus.
 
 Beim Update bleiben bisherige Freigaben der sieben Einstellungen erhalten.
-Die frühere T300-Minutenaktion entfällt. In **Erweitert** liest
+Die frühere T300-Minutenaktion entfällt. Bei **Zusätzliche Messwerte** liest
 `proxon_hesp.read_t300_clock` die Uhr auf Anforderung. Ob das Gerät alle
 sieben Zeitwerte zusammen liefert, ist noch offen. Zwei optionale Sensoren zeigen
 den [letzten eindeutigen Uhrvergleich](docs/T300.md#t300-uhr-mit-home-assistant-vergleichen)
@@ -180,7 +181,7 @@ Auftrag wirksam war, kann offenbleiben.
 - **T300.** Bei einer der sieben Einstellungen nutze
   `proxon_hesp.reconcile_t300_command` mit der Vorgangs-ID aus der Diagnose
   und dem aktuell am Display abgelesenen Wert. Der [Leseabgleich](docs/T300.md#offene-aufträge-im-leseprofil-klären)
-  wartet in **Erweitert** ohne Bedienrechte auf die nächste reguläre Abfrage.
+  wartet bei zusätzlichen Messwerten ohne Bedienung auf die nächste reguläre Abfrage.
   Mit Bedienrechten liest er den Wert separat. Der Abgleich schreibt nichts.
 
 ## Installation und Updates
@@ -195,8 +196,9 @@ Für den normalen Betrieb empfehlen wir die stabile Version.
 2. Die [aktuelle stabile Version](https://github.com/DNier/proxon-hesp-homeassistant/releases/latest)
    installieren und einen gegebenenfalls angeforderten Neustart ausführen.
 3. Unter **Einstellungen → Geräte & Dienste → Integration hinzufügen**
-   **PROXON HESP** auswählen. Gateway-Adresse, TCP-Port (Standard `4196`),
-   Name und Profil angeben. HESP startet passiv. Die T300 lässt sich allein
+   **PROXON HESP** auswählen. Unter **Gerät** die Wärmepumpe oder den
+   Warmwasserspeicher wählen, dann Gateway-Adresse, TCP-Port (Standard
+   `4196`) und Name angeben. HESP startet passiv. Die T300 lässt sich allein
    oder als zweiter Eintrag einrichten. Schon die Einrichtung prüft bekannte
    Register am angegebenen Gateway, ohne das Netzwerk zu durchsuchen.
    Softwarekennung und Modbus-Adresse allein identifizieren den Speicher
@@ -267,7 +269,7 @@ Zehntelgrad-Unterstützung.
 
 - In Eco Winter zeigt der [Luftstufenvergleich](docs/GETTING_STARTED.md#luftstufen-vergleichen)
   bei bestätigter Auswahl zusätzlich, ob Anforderung und Reglerstufe zur gespeicherten Stufe passen.
-- In **Erweitert** zeigt der optionale T300-Sensor **Letzte Uhrprüfung**
+- Bei zusätzlichen Messwerten zeigt der optionale T300-Sensor **Letzte Uhrprüfung**
   auch einen fehlgeschlagenen Versuch oder einen unplausiblen Verlauf der
   Gerätezeit. Die beiden Messwerte behalten den Zeitpunkt des letzten
   gültigen Vergleichs.

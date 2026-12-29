@@ -3,16 +3,16 @@
     "step": {
       "user": {
         "title": "PROXON HESP einrichten",
-        "description": "Die HESP-Einrichtung empfängt nur. Die P2-Bedienung ist standardmäßig gesperrt. Beim Wechsel der HESP-Gateway-Adresse oder des Ports werden die P2-Referenzauswahl, Bedienrechte und automatischen Zeitabgleiche zurückgesetzt. Das ausdrücklich gewählte T300-Profil liest bekannte Modbus-Register. T300-Gateway vorab auf transparentes RTU über TCP, 19200 Baud, 8E1 einstellen. Keine anderen Clients am gleichen Gateway betreiben. Ein Gerätetypwechsel braucht einen neuen Eintrag.",
+        "description": "Die Wärmepumpe sendet ihre Werte über HESP. Die Bedienung ist anfangs ausgeschaltet. Für die T300 mit Software 0038 liest Home Assistant beim Einrichten Modbus-Register. Das T300-Gateway dafür auf transparentes RTU über TCP mit 19200 Baud und 8E1 einstellen. Jedes Gateway nur mit einem Client verbinden.",
         "data": {
+          "profile": "Gerät",
           "host": "Host",
           "port": "Port",
           "name": "Name",
-          "profile": "Anlagenprofil",
           "unit_id": "Modbus-Adresse (nur T300)"
         },
         "data_description": {
-          "profile": "HESP oder separat angeschlossene T300 mit Software 0038 auswählen; keine Netzwerksuche."
+          "profile": "Für Wärmepumpe und Warmwasserspeicher jeweils einen eigenen Eintrag anlegen."
         }
       },
       "p2_capture_backup": {
@@ -23,17 +23,17 @@
         }
       },
       "reconfigure": {
-        "title": "PROXON HESP einrichten",
-        "description": "Die HESP-Einrichtung empfängt nur. Die P2-Bedienung ist standardmäßig gesperrt. Beim Wechsel der HESP-Gateway-Adresse oder des Ports werden die P2-Referenzauswahl, Bedienrechte und automatischen Zeitabgleiche zurückgesetzt. Das ausdrücklich gewählte T300-Profil liest bekannte Modbus-Register. T300-Gateway vorab auf transparentes RTU über TCP, 19200 Baud, 8E1 einstellen. Keine anderen Clients am gleichen Gateway betreiben. Ein Gerätetypwechsel braucht einen neuen Eintrag.",
+        "title": "Verbindung ändern",
+        "description": "Eine neue Adresse oder ein neuer Port setzt bei der P2 die BDE-Auswahl, die aktivierten Steuerfunktionen und den automatischen Zeitabgleich zurück. Die P2 empfängt beim Einrichten nur. Die T300 liest beim Verbinden Modbus-Register. Das T300-Gateway muss transparentes RTU über TCP mit 19200 Baud und 8E1 verwenden. Keine weiteren Clients am selben Gateway verbinden.",
         "data": {
+          "profile": "Gerät",
           "host": "Host",
           "port": "Port",
           "name": "Name",
-          "profile": "Anlagenprofil",
           "unit_id": "Modbus-Adresse (nur T300)"
         },
         "data_description": {
-          "profile": "HESP oder separat angeschlossene T300 mit Software 0038 auswählen; keine Netzwerksuche."
+          "profile": "Für ein anderes Gerät einen neuen Eintrag anlegen."
         }
       }
     },
@@ -932,52 +932,38 @@
         }
       },
       "t300": {
-        "title": "T300 · Lesen und bedienen",
-        "description": "Basis zeigt die wichtigsten Messwerte. Erweitert ergänzt weitere Messwerte und die Diagnose nach Lesepausen. Dort kannst du sieben Einstellungen einzeln oder gemeinsam zur Bedienung freigeben. Beim Wechsel zur Basis entfallen diese Freigaben.",
+        "title": "T300 · Messwerte und Steuerung",
+        "description": "Wähle die Funktionen für Home Assistant und deine Automationen. Für reinen Lesezugriff lass die Liste leer und „Alle freigeben“ aus. Änderungen an der Steuerung bestätigst du im nächsten Schritt. Das Speichern verstellt keine Gerätewerte.\n\nFür D01 (20–70 °C) und D03 (1–300 min) sind die Eingabegrenzen in Home Assistant vorläufig. Die Grenzwerte wurden am Gerät noch nicht geprüft.",
         "data": {
-          "t300_read_strategy": "Leseprofil",
+          "t300_extra_readings": "Zusätzliche Messwerte",
+          "t300_control_settings": "Freigegebene Einstellungen",
+          "t300_select_all": "Alle freigeben",
+          "t300_reference_recovery": "Bei Verbindungsfehlern erneut verbinden",
           "t300_reference_reset": "Gespeicherte Lesesperre zurücksetzen",
           "remove_clock_minute": "Inaktive Minutenfreigabe (D06) entfernen",
           "remove_inactive_legionella": "Inaktive Freigabe der Legionellenfunktion (D04) entfernen"
         },
         "data_description": {
-          "t300_reference_reset": "Nur nach Klärung der Ursache. Profil beibehalten. Der Eintrag bleibt deaktiviert.",
-          "remove_clock_minute": "Behalte das aktuelle Profil bei. Das Speichern entfernt die alte Freigabe. Die Uhr und aktive Bedienrechte bleiben unverändert.",
-          "remove_inactive_legionella": "Behalte das aktuelle Profil bei. Das Speichern entfernt die alte Freigabe. Die Einstellung am Gerät bleibt unverändert."
+          "t300_reference_reset": "Erst nach Klärung der Ursache zurücksetzen. Der Eintrag bleibt deaktiviert.",
+          "remove_clock_minute": "Bitte getrennt von anderen Änderungen speichern. Die Gerätewerte bleiben unverändert.",
+          "remove_inactive_legionella": "Bitte getrennt von anderen Änderungen speichern. Die Gerätewerte bleiben unverändert.",
+          "t300_reference_recovery": "Im laufenden Betrieb wartet Home Assistant zwischen 30 Sekunden und 5 Minuten. Ohne diese Option endet das Lesen nach drei aufeinanderfolgenden Fehlzyklen. Eine gespeicherte Sperre bleibt bestehen.",
+          "t300_select_all": "Wählt beim Fortfahren alle sieben Einstellungen aus. Die Uhr bleibt davon unberührt.",
+          "t300_extra_readings": "Zeigt Heizstab-Soll, Display-Standby, Legionellenfunktion und PV-Vorrang. Bedienung und automatische Wiederverbindung aktivieren diese Messwerte mit."
         }
       },
       "t300_restore_readonly": {
         "title": "T300 · Lesebetrieb wiederherstellen",
-        "description": "Die gespeicherten Bedienrechte und das Profil passen nicht zusammen. Das kann nach einem Profilwechsel in einer älteren Version vorkommen. Bei Bestätigung bleibt das passende Leseprofil Basis oder Erweitert erhalten. Alle Bedienrechte werden entfernt. Eine bestehende Lesesperre und das Auftragsjournal bleiben erhalten. Ist der Eintrag aktiviert und liegt keine Lesesperre vor, lädt Home Assistant ihn danach neu. Anschließend kannst du die Rechte einzeln neu vergeben.",
+        "description": "Die gespeicherten Einstellungen passen nicht zusammen. Mit der Bestätigung bleibt die bisherige Abfrage der Messwerte erhalten. Die Bedienung wird deaktiviert. Lesesperre und Auftragsprotokoll bleiben erhalten. Home Assistant lädt aktive Einträge ohne Lesesperre neu.",
         "data": {
           "confirm": "Bedienrechte entfernen und nur Lesen einrichten"
         }
       },
-      "t300_read": {
-        "title": "Erweitert · Bedienrechte",
-        "description": "Wähle die Funktionen, die Home Assistant und deine Automationen bedienen dürfen. Ohne Auswahl bleiben alle sieben Einstellungen gesperrt. Prüfe geänderte Rechte im nächsten Schritt. Das Speichern verstellt keinen Gerätewert.\n\nFür D01 (20–70 °C) und D03 (1–300 min) sind die Eingabegrenzen in Home Assistant vorläufig. Die Grenzwerte wurden am Gerät noch nicht geprüft.",
-        "data": {
-          "t300_control_settings": "Freigegebene Einstellungen",
-          "t300_select_all": "Alle freigeben",
-          "t300_reference_recovery": "Bei Verbindungsfehlern erneut verbinden"
-        },
-        "data_description": {
-          "t300_reference_recovery": "Im laufenden Betrieb wartet Home Assistant zwischen 30 Sekunden und 5 Minuten. Ohne diese Option endet das Lesen nach drei aufeinanderfolgenden Fehlzyklen. Eine gespeicherte Sperre bleibt bestehen.",
-          "t300_select_all": "Wählt beim Fortfahren alle sieben Einstellungen aus. Die Uhr bleibt davon unberührt."
-        }
-      },
       "t300_controls": {
-        "title": "T300 · Bedienrechte prüfen",
+        "title": "T300 · Auswahl bestätigen",
         "description": "**Bisher → nach dem Speichern**  \n✓ freigegeben · – gesperrt\n\n{operation_enabled} A · Betriebsfreigabe  \n{target_temperature} B · Warmwasser-Solltemperatur  \n{boost_configured} C · BOOST  \n{heat_rod_target} D01 · Heizstab-Solltemperatur  \n{display_standby} D03 · Display-Standby  \n{legionella_config} D04 · Legionellenfunktion  \n{pv_priority_configured} D05 · PV-Vorrang\n\nFür D01 (20–70 °C) und D03 (1–300 min) sind die Eingabegrenzen in Home Assistant vorläufig. Die Grenzwerte wurden am Gerät noch nicht geprüft.\n\nPrüfe bestehende Automationen. D04 kann den Hochtemperaturbetrieb aktivieren. Verlauf und Auftragsprotokoll bleiben erhalten.",
         "data": {
-          "confirm": "Gezeigte Bedienrechte übernehmen"
-        }
-      },
-      "t300_permissions": {
-        "title": "Basis · Bisherige Freigaben",
-        "description": "Wähle nur die Rechte aus, die du entziehen möchtest. Ohne Auswahl bleiben deine bisherigen Freigaben erhalten. Neue Freigaben gibt es im erweiterten Leseprofil.",
-        "data": {
-          "remove_legionella": "Bedienung der Legionellenfunktion (D04) entziehen"
+          "confirm": "Gezeigte Änderungen übernehmen"
         }
       },
       "bde_controls": {
@@ -1003,16 +989,16 @@
       "invalid_duration": "Eine ganze Zahl zwischen 30 und 600 eingeben.",
       "invalid_input": "Bitte einen gültigen Wert eingeben.",
       "t300_acquisition_active": "Der T300-Mitschnitt läuft. Nach dessen Abschluss erneut versuchen.",
-      "t300_reference_reset_requires_disabled": "Nur bei gespeichertem Lesestopp zurücksetzen. Eintrag deaktivieren und Profil unverändert lassen.",
-      "t300_keep_profile": "Behalte zum Entfernen inaktiver Freigaben das aktuelle Profil bei. Wechsle das Profil separat.",
+      "t300_reference_reset_requires_disabled": "Zum Zurücksetzen der Lesesperre den Eintrag zuerst deaktivieren.",
+      "t300_keep_profile": "Inaktive Freigaben bitte getrennt von anderen Änderungen entfernen.",
       "invalid_outdoor_temperature_sensor": "Wähle einen unabhängigen, aktivierten Temperatursensor in °C oder °F.",
       "confirmation_required": "Bitte die Auswahl ausdrücklich bestätigen.",
       "bde_reference_required": "Für die Bedienung zuerst die P2-Anzeige auswählen.",
-      "t300_reference_stopped": "Home Assistant hat das Lesen der T300 gestoppt. Kläre zuerst die Ursache. Setze die Lesesperre im deaktivierten Eintrag zurück und behalte dabei das Profil bei."
+      "t300_reference_stopped": "Das Lesen wurde gestoppt. Erst die Ursache klären, dann beim deaktivierten Eintrag die Lesesperre zurücksetzen."
     },
     "abort": {
       "options_changed": "Der Eintrag hat sich inzwischen geändert. Öffne die Optionen erneut.",
-      "invalid_t300_options": "Die gespeicherten T300-Optionen sind ungültig. Alle Einstellungen bleiben unverändert. Prüfe das Leseprofil und die bisherigen Freigaben."
+      "invalid_t300_options": "Die gespeicherten T300-Optionen sind ungültig. Alle Einstellungen bleiben unverändert. Prüfe die gespeicherten Funktionen."
     }
   },
   "config_subentries": {
@@ -1158,7 +1144,7 @@
     },
     "start_t300_acquisition": {
       "name": "T300-Lesediagnose starten",
-      "description": "Speichert die regulären Leseantworten der T300 in einer Datei. Nur im Profil Basis kannst du zusätzliche Register abfragen. Im Profil Erweitert bleibt die Bedienung über Home Assistant während der Aufnahme gesperrt.",
+      "description": "Speichert die regulären Leseantworten der T300 in einer Datei. Zusätzliche Register kannst du nur beim Lesen der Standardwerte abfragen. Bei aktivierten zusätzlichen Messwerten bleibt die Bedienung über Home Assistant während der Aufnahme gesperrt.",
       "fields": {
         "config_entry_id": {
           "name": "Integrationseintrag",
@@ -1169,7 +1155,7 @@
           "description": "60 bis 172800 Sekunden; die Erfassung endet auch bei Erreichen der Datenlimits."
         },
         "candidates": {
-          "name": "Zusätzliche Registergruppen (nur Basis)",
+          "name": "Zusätzliche Registergruppen (nur bei Standardwerten)",
           "description": "Leer lassen, um nur die regulären Abfragen zu erfassen. Jede Auswahl löst zusätzliche Leseanfragen aus. Die Rohwerte dienen dem Vergleich mit dem Display. Zuordnung und Einheit können offen sein."
         },
         "replace": {
@@ -1212,7 +1198,7 @@
     },
     "reconcile_t300_command": {
       "name": "Offenen T300-Befehl lesend abgleichen",
-      "description": "Gib die Vorgangs-ID und genau eine aktuelle Anzeige ein. Im Profil Erweitert ohne Bedienrechte wartet Home Assistant auf die nächste reguläre Abfrage. Mit Bedienrechten liest die Aktion den Wert gesondert. Sie bestätigt nur den abgelesenen Wert und schreibt nichts.",
+      "description": "Gib die Vorgangs-ID und genau eine aktuelle Anzeige ein. Bei aktivierten zusätzlichen Messwerten ohne Bedienrechte wartet Home Assistant auf die nächste reguläre Abfrage. Mit Bedienrechten liest die Aktion den Wert gesondert. Sie bestätigt nur den abgelesenen Wert und schreibt nichts.",
       "fields": {
         "config_entry_id": {
           "name": "Integrationseintrag"
@@ -1237,7 +1223,7 @@
     },
     "read_t300_counter_words": {
       "name": "T300 · Zählerregister einmal ablesen",
-      "description": "Liest I47 bis I56 einmal im Profil Erweitert ohne Bedienrechte. Ausgenommen ist das frühere D06-Einzelprofil. Die Rohwerte dienen zum Vergleich mit der Systeminfo. Zuordnung und Einheiten sind offen.",
+      "description": "Liest I47 bis I56 einmal bei aktivierten zusätzlichen Messwerten ohne Bedienrechte. Ausgenommen ist das frühere D06-Einzelprofil. Die Rohwerte dienen zum Vergleich mit der Systeminfo. Zuordnung und Einheiten sind offen.",
       "fields": {
         "config_entry_id": {
           "name": "Integrationseintrag",
@@ -1247,7 +1233,7 @@
     },
     "read_t300_clock": {
       "name": "T300 · Datum und Uhrzeit ablesen",
-      "description": "Liest D06 im Profil Erweitert einmal über die bestehende Verbindung. Zeigt den möglichen Zeitversatz und welche Datums- und Uhrzeitfelder von Home Assistant abweichen. Die Geräteuhr bleibt unverändert.",
+      "description": "Liest D06 bei aktivierten zusätzlichen Messwerten einmal über die bestehende Verbindung. Zeigt den möglichen Zeitversatz und welche Datums- und Uhrzeitfelder von Home Assistant abweichen. Die Geräteuhr bleibt unverändert.",
       "fields": {
         "config_entry_id": {
           "name": "Integrationseintrag",
@@ -1261,7 +1247,7 @@
     },
     "reconcile_t300_clock_minute": {
       "name": "Offene T300-Minutenprüfung lesend abgleichen",
-      "description": "Vergleicht die Geräteuhr zweimal mit dem erwarteten Stand und schließt bei Übereinstimmung den angegebenen Auftrag im HA-Journal ab. Das funktioniert auch im Profil Erweitert ohne Bedienrechte. Die Uhr bleibt unverändert. Eine fehlende Schreibbestätigung bleibt als solche vermerkt.",
+      "description": "Vergleicht die Geräteuhr zweimal mit dem erwarteten Stand und schließt bei Übereinstimmung den angegebenen Auftrag im HA-Journal ab. Das funktioniert auch bei aktivierten zusätzlichen Messwerten ohne Bedienrechte. Die Uhr bleibt unverändert. Eine fehlende Schreibbestätigung bleibt als solche vermerkt.",
       "fields": {
         "config_entry_id": {
           "name": "Integrationseintrag"
@@ -1362,13 +1348,13 @@
       "message": "Ein separater T300-Eintrag ist erforderlich."
     },
     "t300_counter_read_unavailable": {
-      "message": "Die Zählerabfrage benötigt aktuelle Daten im Profil Erweitert ohne Bedienrechte. Sie ist während eines Mitschnitts und im früheren D06-Einzelprofil gesperrt."
+      "message": "Die Zählerabfrage benötigt aktuelle Daten bei aktivierten zusätzlichen Messwerten ohne Bedienrechte. Sie ist während eines Mitschnitts und im früheren D06-Einzelprofil gesperrt."
     },
     "t300_counter_read_failed": {
       "message": "Es liegen keine vollständigen Zählerdaten mit gültigen Zeitangaben vor. Der Abruf wurde nicht wiederholt."
     },
     "t300_clock_read_unavailable": {
-      "message": "Die Uhr lässt sich nur im Profil Erweitert mit aktuellen Daten und bestätigter Software 0038 ablesen. Während eines Mitschnitts ist der Abruf gesperrt."
+      "message": "Die Uhr lässt sich nur bei aktivierten zusätzlichen Messwerten mit aktuellen Daten und bestätigter Software 0038 ablesen. Während eines Mitschnitts ist der Abruf gesperrt."
     },
     "t300_clock_read_failed": {
       "message": "Die T300 hat keine eindeutig lesbare Uhrzeit im 24-Stunden-Format geliefert. Die Uhr wurde nicht verstellt."
@@ -1440,7 +1426,7 @@
       "message": "Der Leseabgleich ist fehlgeschlagen. Prüfe Vorgangs-ID, aktuelle Anzeige und Verbindung. HA hat keinen Schreibbefehl gesendet."
     },
     "t300_reference_read_only": {
-      "message": "Im Profil Erweitert die zusätzlichen Registergruppen leer lassen. Die Aufnahme erfasst die sieben regulären Leseblöcke."
+      "message": "Bei aktivierten zusätzlichen Messwerten die zusätzlichen Registergruppen leer lassen. Die Aufnahme erfasst die sieben regulären Leseblöcke."
     },
     "t300_invalid_clock_preview": {
       "message": "Wähle für die Vorschau ein Datum ab dem Jahr 2000 und eine eindeutige Uhrzeit in {zone}. Bei der Zeitumstellung kann eine Ortszeit fehlen oder doppelt vorkommen."
@@ -1512,12 +1498,6 @@
         "target_21_0": "21,0 °C"
       }
     },
-    "t300_read_strategy": {
-      "options": {
-        "standard": "Basis",
-        "esphome_reference_2026_5": "Erweitert"
-      }
-    },
     "t300_d04_display": {
       "options": {
         "off": "Aus",
@@ -1526,8 +1506,8 @@
     },
     "device_profile": {
       "options": {
-        "lt_zim_16_observed": "Wärmepumpe und Lüftung (HESP)",
-        "t300_v38_modbus": "T300 Warmwasser (Modbus, Software 0038)"
+        "lt_zim_16_observed": "Wärmepumpe und Lüftung",
+        "t300_v38_modbus": "T300 Warmwasserspeicher (Software 0038)"
       }
     },
     "t300_control_settings": {
