@@ -474,21 +474,28 @@ async def test_expired_compressor_sample_blocks_even_before_the_ha_sweep(hass, f
 
 @pytest.mark.parametrize("operation", ["disable", "remove"])
 async def test_retiring_control_stops_only_its_pending_action(
-    hass, frames, operation, tmp_path, monkeypatch
+    hass, operation, tmp_path, monkeypatch
 ):
     from custom_components.proxon_hesp.hesp import transport
+    from tests.test_bde_temperature_ha import _cycle
+    from tests.test_bde_transaction import COMFORT
 
     monkeypatch.setattr(transport, "select", Mock(return_value=([], [], [])))
     hass.config.config_dir = str(tmp_path)
-    async with setup_panel(hass, frames, {REF: True, **ALL}) as (entry, command):
+    # Deliver the same mode, stage and drive reports as a real target action.
+    stream = {"comfort": b"".join(_cycle(COMFORT))}
+    async with setup_panel(hass, stream, {REF: True, **ALL}) as (entry, command):
         runtime = entry.runtime_data
-        panel_state(runtime)
         runtime.writer.is_closing.return_value = False
         session = runtime._bde_session
-        # The command also checks the identity of the last regular mode frame.
-        for key in ("operating_mode", "target_temperature"):
-            sample, received = runtime.values[key]
-            session.observe_setting(key, [sample], received, time.monotonic())
+        for source, keys in (
+            ("controller_fan_level", ("raw_0208",)),
+            ("fan_controls", ("fan_supply_control", "fan_extract_control")),
+        ):
+            samples = [runtime.values[k][0] for k in keys]
+            session.observe_setting(
+                source, samples, runtime.values[keys[0]][1], time.monotonic()
+            )
         command.side_effect = session.execute
         registry = er.async_get(hass)
         entities = ids(hass)
