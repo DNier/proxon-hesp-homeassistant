@@ -89,10 +89,10 @@ Ein fehlender Schlüssel gilt als `false`. Ein ungültiger Wert erscheint
 als `null` und muss geprüft werden. Auch bei abgewählter Referenz oder
 deaktivierter Entität kann ein gespeichertes `true` erhalten sein.
 
-Vor dem [Rückweg](CONTROL_UPGRADE.md#rückweg-vorbereiten) beide Schalter
+Vor dem [Rückweg auf 0.18.1](CONTROL_UPGRADE.md#rückweg-vorbereiten) beide Schalter
 im aktiven Referenzprofil ausschalten und `false` im Export prüfen.
 Bei bereits abgewählter Referenz entfernt ein erneutes Speichern ohne
-Referenz auch die vier BDE-Berechtigungen. Zuvor diese Auswahl und die
+Referenz auch die fünf BDE-Berechtigungen. Zuvor diese Auswahl und die
 Zuordnung eines externen Sensors sichern und die Sensorwahl beibehalten.
 Nach einem erneuten Upgrade die gespeicherten Optionen prüfen, bevor
 Automationen wieder anlaufen.

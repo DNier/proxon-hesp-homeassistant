@@ -29,6 +29,8 @@ LOCAL = "127.0.0.1"
 BASE = "1a8d7fb6f5aa0524f7d87c9b63bfebcbc2d3ab59"  # v0.18.1
 EARLIER = "959952d4a1ca54e92f5b0e629086468aea4db2dc"  # v0.17.6
 CONTROL_BASE = "f9465e9e2cf2f40f7e5a82e0d34dbc14cbedccce"  # v0.19.0
+RC_BASE = "92ae6faf0035fd5bd220416f73de1bb0850161e8"  # v0.24.0
+CONTROL_BASES = {"from_0190": CONTROL_BASE, "from_0240": RC_BASE}
 POLL = [
     (3, 0, 4),
     (3, 9, 2),
@@ -240,7 +242,7 @@ async def _check_panel_journals(panel, stage, basic, *, seed):
         assert not clock.blocked and clock.record.status == "aborted"
 
 
-async def _check_permissions(hass, panel, tank, stage, c, basic, *, from_0190):
+async def _check_permissions(hass, panel, tank, stage, c, basic, *, control_base):
     from custom_components.proxon_hesp.t300_settings import SETTINGS
 
     runtime = tank.runtime_data
@@ -253,9 +255,9 @@ async def _check_permissions(hass, panel, tank, stage, c, basic, *, from_0190):
     assert not panel.options.get("reconnect_clock_sync")
     if stage == "before":
         await _record(hass, panel, tank, basic)
-    if from_0190 or stage not in ("before", "rollback"):
+    if control_base or stage not in ("before", "rollback"):
         await _check_panel_journals(
-            panel, stage, basic, seed=stage == ("before" if from_0190 else "upgrade")
+            panel, stage, basic, seed=stage == ("before" if control_base else "upgrade")
         )
     if basic:
         assert not runtime.control_capabilities and runtime.control_owner is None
@@ -265,6 +267,14 @@ async def _check_permissions(hass, panel, tank, stage, c, basic, *, from_0190):
     _check_pending(runtime)
     assert runtime.reference_recovery_enabled
     assert len(SETTINGS) == 7
+    if control_base == RC_BASE:
+        # Keep a mixed selection through *every* start, without saving a form.
+        assert rt.bde_permissions == {"eco_level", "boost", "ptc"}
+        assert runtime.control_capabilities == {"boost_configured", "legionella_config"}
+        assert tank.options[c.CONF_T300_CLOCK_AFTER_GAP] is True
+        assert tank.options[c.CONF_T300_CLOCK_DST] is False
+        assert tank.options[c.CONF_T300_CLOCK_MINUTE_QUALIFICATION] is False
+        return
     if stage in ("before", "upgrade"):
         assert runtime.control_capabilities == set(SETTINGS)
     if stage == "upgrade":
@@ -280,26 +290,34 @@ async def _check_permissions(hass, panel, tank, stage, c, basic, *, from_0190):
         assert tank.options[c.CONF_T300_CLOCK_MINUTE_QUALIFICATION] is False
         assert tank.options[c.CONF_T300_REFERENCE_RECOVERY] is True
         assert runtime.control_capabilities == (
-            set() if stage == "rollback" and not from_0190 else {"boost_configured"}
+            set() if stage == "rollback" and not control_base else {"boost_configured"}
         )
     assert tank.options["unrelated_option"] == "retained"
     assert not runtime.acquisition.recording
     assert rt.bde_permissions == {"eco_level", "boost"}
 
 
-def _tank_options(c, basic, from_0190):
+def _tank_options(c, basic, control_base):
     if basic:
         return {c.CONF_T300_READ_STRATEGY: c.T300_READ_STANDARD}
-    if from_0190:
+    if control_base:
         from custom_components.proxon_hesp.t300_settings import SETTINGS
 
-        return {
+        options = {
             c.CONF_T300_READ_STRATEGY: c.T300_READ_ESPHOME_REFERENCE,
             c.CONF_T300_CONTROL_SETTINGS: sorted(SETTINGS),
             c.CONF_T300_REFERENCE_RECOVERY: True,
             c.CONF_T300_CLOCK_MINUTE_QUALIFICATION: False,
             "unrelated_option": "retained",
         }
+        if control_base == RC_BASE:
+            options[c.CONF_T300_CONTROL_SETTINGS] = [
+                "boost_configured",
+                "legionella_config",
+            ]
+            options[c.CONF_T300_CLOCK_AFTER_GAP] = True
+            options[c.CONF_T300_CLOCK_DST] = False
+        return options
     return {
         c.CONF_T300_READ_STRATEGY: c.T300_READ_ESPHOME_COMBINED,
         c.CONF_T300_CLOCK_MINUTE_QUALIFICATION: True,
@@ -441,14 +459,14 @@ async def _install_device(entries, profile, port, name):
     assert result["type"] == "create_entry", result.get("errors")
 
 
-def _check_clock_status(hass, registry, panel, stage):
+def _check_clock_status(hass, registry, panel, stage, *, preexisting=False):
     """Adding a diagnostic must not create an enabled entity on any install."""
     from homeassistant.helpers import entity_registry as er
 
     entity_id = registry.async_get_entity_id(
         "sensor", DOMAIN, f"{panel.unique_id}_device_clock_check_status"
     )
-    if stage == "before":
+    if stage == "before" and not preexisting:
         assert entity_id is None
         return
     assert entity_id
@@ -828,7 +846,7 @@ async def _room_installation(hass, stage, ports, ce, c, registry, devices):
     }
 
 
-def _check_timing_schema(service, entry_id, stage):
+def _check_timing_schema(service, entry_id, stage, *, preexisting=False):
     """Validate example data against HA's registered schema without dispatch."""
     import voluptuous as vol
     from homeassistant.core import SupportsResponse
@@ -837,7 +855,7 @@ def _check_timing_schema(service, entry_id, stage):
     schema = service.schema
     original = {"config_entry_id": entry_id}
     assert schema(original.copy()) == original
-    extended = stage in ("upgrade", "return", "restart")
+    extended = preexisting or stage in ("upgrade", "return", "restart")
     for field in ("observe_readiness", "observe_boost_sequence"):
         for enabled in (False, True):
             payload = {**original, field: enabled}
@@ -907,7 +925,7 @@ def _seed_statistics(hass, result, stage):
 
 
 async def exercise(
-    root, stage, ports, basic, device=None, *, scenario=None, from_0190=False
+    root, stage, ports, basic, device=None, *, scenario=None, control_base=None
 ):
     """Run in a fresh interpreter, with no loaded integration from another step."""
 
@@ -937,7 +955,7 @@ async def exercise(
 
     assert Path(c.__file__).is_relative_to(root)
     assert hasattr(c, "CONF_T300_CONTROL_SETTINGS") == (
-        from_0190 or stage not in ("before", "rollback")
+        control_base is not None or stage not in ("before", "rollback")
     )
 
     entries = hass.config_entries
@@ -1005,6 +1023,11 @@ async def exercise(
                             c.BDE_CONTROL_OPTIONS["boost"]: True,
                         }
                     ),
+                    **(
+                        {c.BDE_CONTROL_OPTIONS["ptc"]: True}
+                        if control_base == RC_BASE
+                        else {}
+                    ),
                 },
             )
             tank = _entry(
@@ -1016,7 +1039,7 @@ async def exercise(
                     "profile": c.PROFILE_T300,
                     "unit_id": 20,
                 },
-                _tank_options(c, basic, from_0190),
+                _tank_options(c, basic, control_base),
             )
             for entry in (panel, tank):
                 await entries.async_add(entry)
@@ -1029,11 +1052,13 @@ async def exercise(
         await hass.async_block_till_done()
         for entry in (panel, tank):
             assert entry.state is ce.ConfigEntryState.LOADED, entry.state
-        if from_0190:
+        if control_base:
             timing = hass.services.async_services_for_domain(DOMAIN)[
                 "get_p2_receive_timing"
             ]
-            _check_timing_schema(timing, panel.entry_id, stage)
+            _check_timing_schema(
+                timing, panel.entry_id, stage, preexisting=control_base == RC_BASE
+            )
         assert panel.runtime_data.capture.reason == "idle"
         if stage == "before":
             registry.async_update_entity(
@@ -1051,15 +1076,17 @@ async def exercise(
                 "climate.reference_zone", new_entity_id="climate.renamed"
             )
         await _check_permissions(
-            hass, panel, tank, stage, c, basic, from_0190=from_0190
+            hass, panel, tank, stage, c, basic, control_base=control_base
         )
         await hass.async_block_till_done()
-        _check_clock_status(hass, registry, panel, stage)
+        _check_clock_status(
+            hass, registry, panel, stage, preexisting=control_base == RC_BASE
+        )
         status_id = registry.async_get_entity_id(
             "sensor", DOMAIN, "panel_bde_command_status"
         )
-        legacy_rollback = stage == "rollback" and not from_0190
-        if basic or (stage == "before" and not from_0190):
+        legacy_rollback = stage == "rollback" and not control_base
+        if basic or (stage == "before" and not control_base):
             assert status_id is None
         else:
             assert status_id is not None
@@ -1073,7 +1100,9 @@ async def exercise(
             elif stage == "restart":
                 assert status.state == "unconfirmed"
                 assert status.attributes["setting"] == "eco_level"
-            elif stage == "return" or (from_0190 and stage in ("upgrade", "rollback")):
+            elif stage == "return" or (
+                control_base and stage in ("upgrade", "rollback")
+            ):
                 # The HA entity reflects the loaded journal. Our simulated crash
                 # writes only to storage and does not request a status update.
                 assert status.state == "aborted"
@@ -1098,6 +1127,8 @@ async def exercise(
             )
         await hass.async_block_till_done()
         result = _snapshot(panel, tank, registry, devices)
+        if control_base == RC_BASE:
+            result["tank_options"] = dict(tank.options)
         room_sensor = registry.async_get_entity_id(
             "binary_sensor", DOMAIN, "panel_room_zone-one_heating"
         )
@@ -1149,7 +1180,7 @@ def phase():
             list(map(int, sys.argv[3:])),
             sys.argv[2] == "basic",
             sys.argv[2] if sys.argv[2] in ("p2", "t300", "paired", "rooms") else None,
-            from_0190=sys.argv[2] == "from_0190",
+            control_base=CONTROL_BASES.get(sys.argv[2]),
         )
     )
 
@@ -1157,7 +1188,7 @@ def phase():
 def _copy_sources(folder, tag):
     target = folder / "custom_components" / DOMAIN
     if tag is not None:
-        if tag not in (EARLIER, BASE, CONTROL_BASE):
+        if tag not in (EARLIER, BASE, *CONTROL_BASES.values()):
             raise ValueError("Unsupported upgrade baseline")
         data = subprocess.check_output(
             [
@@ -1426,7 +1457,7 @@ def _verify_registry(previous, actual):
             )
 
 
-def _check_binding(previous, *, from_0190):
+def _check_binding(previous, *, already_bound):
     """Only legacy entries may acquire a binding during migration."""
     entry_id, unique_id, _, _, data, _ = previous["config"][0]
     identity = [entry_id, unique_id, data["profile"], data["host"], data["port"]]
@@ -1434,7 +1465,7 @@ def _check_binding(previous, *, from_0190):
         json.dumps(identity, separators=(",", ":")).encode()
     ).hexdigest()
     options = previous["panel_options"]
-    if from_0190:
+    if already_bound:
         assert options["p2_reference_binding"] == pin
     else:
         assert "p2_reference_binding" not in options
@@ -1442,7 +1473,13 @@ def _check_binding(previous, *, from_0190):
 
 
 async def run(
-    root, basic=False, *, device=None, fresh=False, from_0190=False, forward_only=False
+    root,
+    basic=False,
+    *,
+    device=None,
+    fresh=False,
+    control_case=None,
+    forward_only=False,
 ):
     import importlib.metadata
 
@@ -1567,10 +1604,10 @@ async def run(
             stages = ["fresh", "restart"] if fresh else ["before", "upgrade", "restart"]
         scenario = device or ("basic" if basic else "extended")
         baseline = EARLIER if basic else BASE
-        if from_0190:
+        if control_case:
             assert not (device or basic or fresh)
-            scenario = "from_0190"
-            baseline = CONTROL_BASE
+            scenario = control_case
+            baseline = CONTROL_BASES[scenario]
         for index, stage in enumerate(stages):
             tag = baseline if stage in ("before", "rollback") else None
             words[4, 14] = 1460 + index
@@ -1603,7 +1640,10 @@ async def run(
                 await asyncio.wait_for(asyncio.gather(*tasks), 3)
             assert not faults, faults
             assert code == 0 and not panel_bytes, (code, len(panel_bytes))
-            extra = {"before": POLL * 2, "upgrade": START}.get(stage, [])
+            extra = {
+                "before": POLL * 2,
+                "upgrade": [] if baseline == RC_BASE else START,
+            }.get(stage, [])
             expected = (
                 singles * (3 if stage == "before" else 1) if basic else START + extra
             )
@@ -1629,7 +1669,7 @@ async def run(
                 else:
                     _check_action_upgrade(original_actions, actions, stage)
             if device in (None, "rooms") and stage == "upgrade":
-                _check_binding(previous, from_0190=from_0190)
+                _check_binding(previous, already_bound=bool(control_case))
             _verify_registry(previous, current)
             previous = current
             _statistics_history(root, _temperature_probes(current), statistics)
@@ -1649,8 +1689,8 @@ async def run(
                     copies = snapshot
                 else:
                     assert snapshot == copies
-            if not device and (from_0190 or stage != "before"):
-                seed = stage == ("before" if from_0190 else "upgrade")
+            if not device and (control_case or stage != "before"):
+                seed = stage == ("before" if control_case else "upgrade")
                 _check_panel_history(root, stage, basic, seed=seed)
                 current_journals = _hashes((root / DOMAIN).glob("*/latest.json"))
                 assert len(current_journals) == (1 if basic else 2)
@@ -1684,6 +1724,11 @@ def _cases(argv=None):
         help="Upgrade and roll back a paired v0.19.0 setup with existing P2 journals.",
     )
     selection.add_argument(
+        "--from-0240",
+        action="store_true",
+        help="Exercise a paired v0.24.0 setup with individual grants and clock checks.",
+    )
+    selection.add_argument(
         "--forward",
         action="store_true",
         help="Check a single forward upgrade with existing rooms and HA actions.",
@@ -1708,8 +1753,9 @@ def _cases(argv=None):
     args = parser.parse_args(argv)
     if args.forward:
         return [{"device": "rooms", "forward_only": True}]
-    if args.from_0190:
-        return [{"from_0190": True}]
+    for scenario in CONTROL_BASES:
+        if getattr(args, scenario):
+            return [{"control_case": scenario}]
     single = args.single_device
     cases = [] if single or args.fresh_pair else [{"basic": True}, {"basic": False}]
     if args.fresh_pair or args.all:
@@ -1724,7 +1770,7 @@ def _cases(argv=None):
             for fresh in (True, False)
         ]
     if args.all:
-        cases.append({"from_0190": True})
+        cases.extend({"control_case": scenario} for scenario in CONTROL_BASES)
     return cases
 
 

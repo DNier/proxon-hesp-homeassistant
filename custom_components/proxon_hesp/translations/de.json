@@ -933,7 +933,7 @@
           "event_capture_enabled": "Puffert bis zu 180 Sekunden vor und nach Verdichterstart, Verdichterstopp oder einem Wechsel von Bit 28 (0x0208). Die vier neuesten Aufnahmen bleiben beim Neuladen desselben Anschlusses im Arbeitsspeicher. Vor einem HA-Neustart herunterladen.",
           "p2_reference_display": "Nur für P2 mit LT-ZIM V1.6 und BDE Comfort. Setzt das Modell auf PROXON P2 (HESP) und erweitert die Auswertung der oberen grünen LED, der Betriebsanzeige und der Luftstufe laut Steuerung. Eine aktivierte Schaltfläche für den Zeitabgleich kann damit auch für bestehende Automationen wieder nutzbar werden.",
           "outdoor_temperature_sensor": "Unabhängigen, möglichst schattigen Außenfühler in °C oder °F wählen. Für den Vergleich die Diagnose „Frischluftabweichung“ am Gerät aktivieren. Leeren beendet den Vergleich.",
-          "configure_bde_controls": "Öffnet die vier BDE-Berechtigungen im nächsten Schritt. Sonst bleiben sie unverändert. Wenn du die P2-Anzeige abwählst, entziehst du alle vier Rechte und schaltest den automatischen Zeitabgleich bei Zeitumstellung und Wiederverbindung aus."
+          "configure_bde_controls": "Öffnet die fünf BDE-Berechtigungen im nächsten Schritt. Sonst bleiben sie unverändert. Wenn du die P2-Anzeige abwählst, entziehst du alle fünf Rechte und schaltest den automatischen Zeitabgleich bei Zeitumstellung und Wiederverbindung aus."
         }
       },
       "t300": {
@@ -956,7 +956,7 @@
           "remove_inactive_legionella": "Bitte getrennt von anderen Änderungen speichern. Die Gerätewerte bleiben unverändert.",
           "t300_reference_recovery": "Im laufenden Betrieb wartet Home Assistant zwischen 30 Sekunden und 5 Minuten. Ohne diese Option endet das Lesen nach drei aufeinanderfolgenden Fehlzyklen. Eine gespeicherte Sperre bleibt bestehen.",
           "t300_select_all": "Wählt beim Fortfahren alle sieben Einstellungen aus. Die Uhr bleibt davon unberührt.",
-          "t300_extra_readings": "Zeigt Heizstab-Soll, Display-Standby, Legionellenfunktion und PV-Vorrang. Bedienung und automatische Wiederverbindung aktivieren diese Messwerte mit.",
+          "t300_extra_readings": "Zeigt Heizstab-Soll, Display-Standby, Legionellenfunktion und PV-Vorrang. Bedienung, automatische Wiederverbindung und jede der beiden Uhrprüfungen aktivieren diese Messwerte mit.",
           "t300_clock_after_gap": "Liest nach mindestens fünf Minuten Ausfall und zwei stabilen Lesezyklen zweimal die Uhr. Aktiviert zusätzliche Messwerte. Die Uhr bleibt unverändert.",
           "t300_clock_dst": "Vergleicht am Tag der Zeitumstellung um 04:15 Uhr zweimal die Gerätezeit mit Home Assistant. Aktiviert zusätzliche Messwerte. Die Uhr bleibt unverändert."
         }
@@ -977,12 +977,12 @@
       },
       "bde_controls": {
         "title": "P2 · BDE-Bedienung (experimentell)",
-        "description": "Nur für P2 mit LT-ZIM V1.6 und BDE Comfort. Freigegebene Luftstufe, Solltemperatur und Intensivlüftung können auch durch Automationen geändert werden. Der Betriebsartwechsel bleibt gesperrt. Das Speichern sendet nichts. Häkchen entfernen, um die jeweilige Freigabe zu widerrufen. Bedienung nur bei Verdichterstillstand. Außer für die Solltemperatur muss das Soll bei 21,0 °C liegen. Bei gesperrtem Schalter die Intensivlüftung am BDE beenden.",
+        "description": "Nur für P2 mit LT-ZIM V1.6 und BDE Comfort. Deine Auswahl gilt auch für Automationen, einschließlich der Freigabe für Wärmeelemente. Der Betriebsartwechsel bleibt gesperrt. Das Speichern sendet nichts. Häkchen entfernen, um die jeweilige Freigabe zu widerrufen. Bedienung nur bei Verdichterstillstand. Außer für die Solltemperatur muss das Soll bei 21,0 °C liegen. Bei gesperrtem Schalter die Intensivlüftung am BDE beenden.",
         "data": {
           "bde_control_mode": "Betriebsart (Wechsel nur am BDE)",
           "bde_control_eco_level": "Feste Luftstufe ändern (Eco Winter und Sommer, 1 bis 4)",
           "bde_control_target": "Zentrale Solltemperatur ändern (Komfort, 20,5 oder 21,0 °C)",
-          "bde_control_boost": "Intensivlüftung und Vorwahl (Komfort)",
+          "bde_control_boost": "Intensivlüftung schalten (Komfort, Vorwahl 30 min)",
           "bde_control_ptc": "Wärmeelemente freigeben (Komfort)"
         },
         "data_description": {

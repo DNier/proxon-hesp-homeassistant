@@ -7,11 +7,12 @@ the system.
 
 This is an independent community project. [Deutsche Hauptdokumentation](README.md)
 
-**0.24.0 pre-release.** On the P2, **Last clock check** flags conflicting
-calendar and time reports and blocks correction. The T300 can now compare
-its clock with Home Assistant after a reading gap and at daylight saving
-changes. Both checks start off. Your [seven control permissions](#t300-hot-water-tank)
-stay unchanged.
+**1.0.0rc1 is a pre-release for the P2 with BDE and the T300 with
+software 0038.** Keep your existing entries when upgrading from 0.24.0
+or rolling back. Export P2 recordings before restarting Home Assistant.
+Permissions remain individually selectable. Set the intensive ventilation
+preset on the BDE. T300 clock checks are read-only.
+
 Check the [release notes](RELEASE_NOTES.md) for your installed version.
 
 Since 0.17.0, you can add a separately connected **PROXON T300** with software
@@ -102,6 +103,14 @@ Updates appear under **Settings → Updates**. Keep the existing entries
 and restart Home Assistant after updating the integration. Compare
 [devices, permissions, counters and history](docs/CONTROL_UPGRADE.md#nach-jedem-wechsel)
 before resuming automations.
+
+**Rolling back to 0.24.0.** Use the [0.24.0 pre-release](https://github.com/DNier/proxon-hesp-homeassistant/releases/tag/v0.24.0)
+to replace the integration code. Keep the current configuration, database,
+recordings, journals and markers. An older backup can hide a pending command.
+Keep any read lock in place. Check the original entity IDs, device counters,
+both clock options and the last confirmed settings before resuming automations.
+If someone used the BDE, respect their selection. Never retry a command
+with an uncertain outcome.
 
 **Upgrading to 0.22.0.** The existing Eco permission now covers both Eco
 modes and four fixed levels. Review relative commands and summer automations.
@@ -206,8 +215,9 @@ individual [functions](docs/T300.md#t300-bedienen-oder-prüfen) under
 **Allowed settings** or enable **Grant all**. Review and
 confirm the selection. It also applies to automations. For read-only access,
 leave the list empty and **Grant all** off. The clock is excluded.
-Controls or automatic reconnection also enable additional readings. To return
-to standard readings alone, clear the selections and confirm the changes.
+Controls, automatic reconnection and either clock check enable additional
+readings. To return to standard readings only, clear the list and turn off
+**Grant all**, reconnection, both clock checks and **Additional readings**.
 Saving may reload the entry and trigger regular readings.
 Changes on the tank require write permission **F17**.
 The integration never enables F17 itself. Four switches control

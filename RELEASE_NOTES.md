@@ -3,6 +3,33 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 1.0.0rc1 – Wechsel von 0.24.0 und zurück
+
+Diese **Vorabversion** richtet sich an die P2 mit BDE und die T300 mit
+Software 0038. Die Bedienwege und Gerätekennungen von 0.24.0 bleiben
+erhalten. Es kommen keine Schreibrechte hinzu.
+
+- **P2.** Der Dialog erklärt, dass das Abwählen der P2-Anzeige alle fünf
+  BDE-Rechte einschließlich der Wärmeelemente entzieht. In Komfort kannst
+  du die Intensivlüftung bei 30 Minuten Vorwahl unter den bisherigen
+  Bedingungen schalten. Vorwahl, Betriebsart, Kühlfreigabe und Auto
+  bleiben am BDE. Die Bedienfolge aus HA steht am Gerät noch aus.
+- **T300.** Für die Rückkehr zu den Standardwerten die Auswahl leeren
+  und „Alle freigeben“, Wiederverbindung, beide Uhrprüfungen und
+  „Zusätzliche Messwerte“ ausschalten. Die Uhrprüfungen lesen nur.
+  Der Vergleich beim Minutenwechsel und D04 als Einzelrecht sind am
+  Gerät noch offen. Reagiert das Bedienteil nicht mehr, deaktiviere
+  den T300-Eintrag in HA.
+- **Vor Update und Rückweg.** Automationen pausieren, offene Aufträge
+  klären und P2-Aufnahmen exportieren. T300-Aufnahmen beenden und
+  zusammen mit Konfiguration, Datenbank und Auftragsdateien sichern.
+  Beim Rückweg auf 0.24.0 nur den Integrationscode austauschen.
+  Aktuelle Journale und Markierungen behalten. Nach dem Neustart
+  Kennungen, Rechte, Zähler und Verlauf vergleichen. Eine Wahl am BDE
+  hat Vorrang. Unbestätigte Aufträge nie wiederholen.
+
+[Anleitung für Update, Sicherung und Rückweg](https://github.com/DNier/proxon-hesp-homeassistant/blob/v1.0.0rc1/docs/CONTROL_UPGRADE.md)
+
 ## 0.24.0 – Geräteuhren mit Home Assistant vergleichen
 
 Diese **Vorabversion** unterscheidet eine klare Zeitabweichung von einer
