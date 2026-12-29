@@ -14,15 +14,19 @@ from custom_components.proxon_hesp.t300_permissions import (
     runtime_strategy,
 )
 from tests.test_diagnostic_options import (
+    ALL,
     BASIC,
+    BASIC_SELECTION,
     CONTROL,
     D04,
     D06,
+    EXTRA,
     MODE,
     READ,
     RECOVERY,
     REMOVE_CLOCK,
     REMOVE_INACTIVE_D04,
+    SETTINGS,
 )
 from tests.test_endpoint_ownership import configure
 from tests.test_t300_control_setup import INTENT, prepare
@@ -40,9 +44,6 @@ CHANGES = [{"port": 4197}, {"host": "other.invalid"}, {"unit_id": 21}]
 async def _revoke(hass, item):
     flow = hass.config_entries.options
     fid = (await flow.async_init(item.entry_id))["flow_id"]
-    await flow.async_configure(
-        fid, {c.CONF_T300_READ_STRATEGY: c.T300_READ_ESPHOME_REFERENCE}
-    )
     await flow.async_configure(fid, {c.CONF_T300_CONTROL_SETTINGS: []})
     result = await flow.async_configure(fid, {"confirm": True})
     assert result["type"] == "create_entry"
@@ -196,7 +197,13 @@ async def test_remove_inactive_flags_before_move_without_switching_profile(
         blocked = await configure(hass, new, item)
         assert blocked["errors"] == {"base": "t300_revoke_before_move"}
         form = await flow.async_init(item.entry_id)
-        assert set(form["data_schema"].schema) == {MODE, *removals}
+        assert set(form["data_schema"].schema) == {
+            EXTRA,
+            SETTINGS,
+            ALL,
+            RECOVERY,
+            *removals,
+        }
         result = await flow.async_configure(
             form["flow_id"], dict.fromkeys(removals, True)
         )
@@ -233,8 +240,8 @@ async def test_remove_only_clock_flag_preserves_existing_grants(context, profile
     flow = hass.config_entries.options
     form = await flow.async_init(item.entry_id)
     fid = form["flow_id"]
-    other = READ if profile == BASIC else BASIC
-    wrong = await flow.async_configure(fid, {MODE: other, REMOVE_CLOCK: True})
+    other = {EXTRA: True} if profile == BASIC else BASIC_SELECTION
+    wrong = await flow.async_configure(fid, {**other, REMOVE_CLOCK: True})
     assert wrong["errors"] == {"base": "t300_keep_profile"}
     assert item.options == before
     result = await flow.async_configure(fid, {REMOVE_CLOCK: True})

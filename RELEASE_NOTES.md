@@ -3,6 +3,29 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.23.0 – T300 direkt einrichten und bedienen
+
+In dieser **Vorabversion** wählst du bei der Einrichtung die Wärmepumpe
+oder den T300-Warmwasserspeicher mit Software 0038. Bestehende Einträge,
+Kennungen und Berechtigungen bleiben erhalten. Neue Einträge starten
+mit Lesezugriff.
+
+- Öffne am T300-Eintrag **Konfigurieren**. Wähle Betriebsfreigabe,
+  Warmwasser-Solltemperatur, BOOST, Heizstab-Solltemperatur, Display-Standby,
+  Legionellenfunktion und PV-Vorrang einzeln oder mit **Alle freigeben**.
+  Prüfe die Änderungen vor dem Bestätigen. Sie gelten auch für Automationen.
+  Die Uhr bleibt ausgenommen.
+- **Zusätzliche Messwerte** und die automatische Wiederverbindung lassen
+  sich auch ohne Bedienrechte nutzen. Das Speichern verstellt keine
+  Gerätewerte. Für Schreibbefehle muss F17 am Gerät freigegeben sein.
+- Alle sieben Funktionen wurden gemeinsam an Software 0038 erprobt.
+  Die neue Einzelwahl wurde in Home Assistant simuliert. Die Grenzen für
+  D01 und D03 sind vorläufig. Bleibt ein Auftrag offen, prüfe die Anzeige
+  am Speicher und gleiche den Wert ab, ohne den Befehl zu wiederholen.
+- Reagiert das Bedienteil während der Abfragen nicht mehr, deaktiviere
+  den T300-Eintrag in Home Assistant. Das Beenden einer Aufnahme allein
+  stoppt die Abfragen nicht.
+
 ## 0.22.0 – Feste Luftstufen in Eco Winter und Eco Sommer
 
 Diese **Vorabversion** erweitert die vorhandene Eco-Auswahl der P2 mit BDE

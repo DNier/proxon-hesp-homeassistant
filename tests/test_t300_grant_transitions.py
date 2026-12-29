@@ -14,6 +14,7 @@ from custom_components.proxon_hesp.t300_write_guard import (
     T300WriteGuard,
     WriteGuardError,
 )
+from tests.test_diagnostic_options import BASIC_SELECTION, suggestion
 from tests.test_t300_individual_setup import CHANGES, STARTUP, _controls, _request
 from tests.test_t300_individual_setup import entry as entry
 from tests.test_t300_individual_setup import grants as grants
@@ -116,16 +117,9 @@ async def test_basic_to_extended_select_all_during_guard_check(
         await verify(guard)
         monkeypatch.setattr(T300WriteGuard, "verify_current", verify)
         flow = hass.config_entries.options
-        fid = (await flow.async_init(entry.entry_id))["flow_id"]
-        details = await flow.async_configure(
-            fid, {c.CONF_T300_READ_STRATEGY: c.T300_READ_ESPHOME_REFERENCE}
-        )
-        field = next(
-            key
-            for key in details["data_schema"].schema
-            if key == c.CONF_T300_CONTROL_SETTINGS
-        )
-        assert field.description["suggested_value"] == []
+        form = await flow.async_init(entry.entry_id)
+        fid = form["flow_id"]
+        assert suggestion(form, c.CONF_T300_CONTROL_SETTINGS) == ["legionella_config"]
         review = await flow.async_configure(fid, {"t300_select_all": True})
         assert review["step_id"] == "t300_controls"
         assert review["description_placeholders"] == {
@@ -167,7 +161,7 @@ async def test_remove_dormant_opt_ins_during_open(hass, reference_state, keep_ex
         choice = (
             {"remove_clock_minute": True, "remove_inactive_legionella": True}
             if keep_extended
-            else {c.CONF_T300_READ_STRATEGY: c.T300_READ_STANDARD}
+            else BASIC_SELECTION
         )
         result = await flow.async_configure(fid, choice)
         assert result["type"] == "create_entry"

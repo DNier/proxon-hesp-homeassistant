@@ -23,7 +23,6 @@ async def _change(hass, item, selection):
     assert item.state is ConfigEntryState.SETUP_IN_PROGRESS
     options = hass.config_entries.options
     fid = (await options.async_init(item.entry_id))["flow_id"]
-    await options.async_configure(fid, {})
     review = await options.async_configure(fid, selection)
     assert review["step_id"] == "t300_controls"
     saved = await options.async_configure(fid, {"confirm": True})
@@ -82,7 +81,7 @@ async def test_basic_revoke_during_setup(hass, setup_state, monkeypatch, phase):
     item = setup_state.entry(enabled=True)
 
     async def revoke(runtime):
-        await _change(hass, item, {"remove_legionella": True})
+        await _change(hass, item, {c.CONF_T300_CONTROL_SETTINGS: []})
 
     retired = _interrupt(hass, monkeypatch, phase, revoke)
     await hass.config_entries.async_setup(item.entry_id)
@@ -153,7 +152,6 @@ async def test_revoke_with_open_journal_and_restore_grants(
     # This second edit needs the normal listener on the replacement owner.
     flow = hass.config_entries.options
     fid = (await flow.async_init(entry.entry_id))["flow_id"]
-    await flow.async_configure(fid, {})
     await flow.async_configure(fid, {"t300_select_all": True})
     result = await flow.async_configure(fid, {"confirm": True})
     assert result["type"] == "create_entry"

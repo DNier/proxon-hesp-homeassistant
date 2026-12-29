@@ -23,10 +23,12 @@ BASIC = c.T300_READ_STANDARD
 READ = c.T300_READ_ESPHOME_REFERENCE
 CONTROL = c.T300_READ_ESPHOME_COMBINED
 SETTINGS = c.CONF_T300_CONTROL_SETTINGS
+EXTRA = "t300_extra_readings"
 ALL = "t300_select_all"
 REMOVE_CLOCK = "remove_clock_minute"
 REMOVE_INACTIVE_D04 = "remove_inactive_legionella"
 CONFIRM_CLOCK = "confirm_clock_removal"
+BASIC_SELECTION = {EXTRA: False, SETTINGS: [], RECOVERY: False}
 META = {"device_class": "temperature", "unit_of_measurement": "°C"}
 
 
@@ -100,7 +102,7 @@ def suggestion(form, field):
 @pytest.mark.parametrize(
     ("old", "effective", "retry"),
     [
-        (BASIC, None, False),
+        (BASIC, ["legionella_config"], False),
         (READ, [], True),
         (CONTROL, sorted(SETTING_KEYS), True),
         (c.T300_READ_ESPHOME_TARGET, ["target_temperature"], False),
@@ -108,41 +110,78 @@ def suggestion(form, field):
         (c.T300_READ_ESPHOME_CLOCK, [], False),
     ],
 )
-async def test_t300_initial_choices_and_unchanged_profiles(hass, old, effective, retry):
+@pytest.mark.parametrize("submit_suggestions", [False, True])
+async def test_t300_initial_choices_and_unchanged_profiles(
+    hass, old, effective, retry, submit_suggestions
+):
     saved = {MODE: old, D04: True, D06: True, RECOVERY: old != CONTROL}
     entry = entry_for(hass, saved)
     flow = hass.config_entries.options
     form = await flow.async_init(entry.entry_id)
     schema = form["data_schema"].schema
-    fields = {MODE, REMOVE_CLOCK}
+    assert form["step_id"] == "t300"
+    fields = {EXTRA, SETTINGS, ALL, RECOVERY, REMOVE_CLOCK}
     if old in (READ, c.T300_READ_ESPHOME_CLOCK, c.T300_READ_ESPHOME_TARGET):
         fields.add(REMOVE_INACTIVE_D04)
     assert set(schema) == fields
-    assert schema[MODE].config["options"] == [BASIC, READ]
-    assert suggestion(form, MODE) == (BASIC if old == BASIC else READ)
-    details = await flow.async_configure(form["flow_id"], {})
-    if old == BASIC:
-        assert set(details["data_schema"].schema) == {"remove_legionella"}
-        unchanged = {}
-    else:
-        assert details["step_id"] == "t300_read"
-        fields = details["data_schema"].schema
-        assert set(fields[SETTINGS].config["options"]) == SETTING_KEYS
-        assert fields[SETTINGS].config["multiple"] is True
-        assert REMOVE_CLOCK not in fields
-        assert suggestion(details, SETTINGS) == effective
-        assert suggestion(details, RECOVERY) is retry
-        unchanged = {SETTINGS: effective, RECOVERY: retry, ALL: False}
-    done = await flow.async_configure(form["flow_id"], unchanged)
+    assert set(schema[SETTINGS].config["options"]) == SETTING_KEYS
+    assert schema[SETTINGS].config["multiple"] is True
+    assert suggestion(form, EXTRA) is (old != BASIC)
+    assert suggestion(form, SETTINGS) == effective
+    assert suggestion(form, RECOVERY) is retry
+    unchanged = {EXTRA: old != BASIC, SETTINGS: effective, RECOVERY: retry, ALL: False}
+    done = await flow.async_configure(
+        form["flow_id"], unchanged if submit_suggestions else {}
+    )
     assert done["type"] == "create_entry"
     assert entry.options == saved
+
+
+@pytest.mark.parametrize("old", [CONTROL, c.T300_READ_ESPHOME_TARGET, READ])
+async def test_clearing_required_readings_preserves_legacy_options(hass, old):
+    saved = {MODE: old, D04: True, D06: True, RECOVERY: old == READ}
+    entry = entry_for(hass, saved)
+    flow = hass.config_entries.options
+    form = await flow.async_init(entry.entry_id)
+    result = await flow.async_configure(form["flow_id"], {EXTRA: False})
+    assert result["type"] == "create_entry"
+    assert entry.options == saved
+
+
+@pytest.mark.parametrize(
+    ("selection", "grants", "retry"),
+    [
+        ({EXTRA: True}, [], False),
+        ({EXTRA: False, RECOVERY: True}, [], True),
+        ({EXTRA: False, SETTINGS: ["boost_configured"]}, ["boost_configured"], False),
+        ({EXTRA: False, ALL: True}, sorted(SETTING_KEYS), False),
+    ],
+)
+async def test_extra_readings_follow_required_features(hass, selection, grants, retry):
+    entry = entry_for(hass, {})
+    flow = hass.config_entries.options
+    form = await flow.async_init(entry.entry_id)
+    fid = form["flow_id"]
+    result = await flow.async_configure(fid, selection)
+    if grants:
+        assert result["step_id"] == "t300_controls"
+        assert entry.options == {}
+        result = await flow.async_configure(fid, {"confirm": True})
+    assert result["type"] == "create_entry"
+    assert entry.options[MODE] == READ
+    assert entry.options[SETTINGS] == grants
+    assert entry.options.get(RECOVERY, False) is retry
+    assert EXTRA not in entry.options and ALL not in entry.options
+    reopened = await flow.async_init(entry.entry_id)
+    assert suggestion(reopened, EXTRA) is True
+    assert suggestion(reopened, SETTINGS) == grants
+    assert suggestion(reopened, RECOVERY) is retry
 
 
 async def test_combined_requires_confirmation_and_preserves_recording(hass):
     entry = entry_for(hass, {})
     flow = hass.config_entries.options
     form = await flow.async_init(entry.entry_id)
-    await flow.async_configure(form["flow_id"], {MODE: READ})
     confirm = await flow.async_configure(form["flow_id"], {ALL: True})
     assert confirm["step_id"] == "t300_controls"
     summary = confirm["description_placeholders"]
@@ -170,7 +209,6 @@ async def test_edited_legacy_rights_keep_effective_retry(hass, old, selected, re
     entry = entry_for(hass, saved)
     flow = hass.config_entries.options
     fid = (await flow.async_init(entry.entry_id))["flow_id"]
-    await flow.async_configure(fid, {})
     review = await flow.async_configure(fid, {SETTINGS: selected})
     assert set(review["data_schema"].schema) == {"confirm"}
     assert entry.options == saved
@@ -198,7 +236,7 @@ async def test_basic_never_reactivates_saved_permissions(hass, original):
     entry = entry_for(hass, saved)
     flow = hass.config_entries.options
     fid = (await flow.async_init(entry.entry_id))["flow_id"]
-    result = await flow.async_configure(fid, {MODE: BASIC})
+    result = await flow.async_configure(fid, BASIC_SELECTION)
     if original[MODE] == CONTROL or SETTINGS in original:
         assert result["step_id"] == "t300_controls"
         assert entry.options == saved
@@ -208,7 +246,8 @@ async def test_basic_never_reactivates_saved_permissions(hass, original):
     else:
         assert result["type"] == "create_entry"
     assert entry.options[MODE] == BASIC
-    assert entry.options[RECOVERY] and entry.options["other"] == 1
+    assert entry.options[RECOVERY] is False
+    assert entry.options["other"] == 1
     assert not entry.options.get(D04) and not entry.options.get(D06)
     assert SETTINGS not in entry.options
 
@@ -218,9 +257,7 @@ async def test_basic_never_reactivates_saved_permissions(hass, original):
     [
         D04,
         D06,
-        RECOVERY,
-        SETTINGS,
-        ALL,
+        "remove_legionella",
         c.CONF_T300_REFERENCE_RESET,
         REMOVE_CLOCK,
         REMOVE_INACTIVE_D04,
@@ -240,7 +277,6 @@ async def test_stale_step_cannot_clear_a_new_stop_or_grant_control(hass, change)
     entry = entry_for(hass, {MODE: READ, SETTINGS: ["target_temperature"]})
     flow = hass.config_entries.options
     fid = (await flow.async_init(entry.entry_id))["flow_id"]
-    await flow.async_configure(fid, {})
     await flow.async_configure(fid, {ALL: True})
     if change == "stop":
         hass.config_entries.async_update_entry(
@@ -260,14 +296,12 @@ async def test_stale_step_cannot_clear_a_new_stop_or_grant_control(hass, change)
     assert entry.options == saved
 
 
-@pytest.mark.parametrize("choice", [{ALL: True}, {RECOVERY: True}, {MODE: BASIC}])
+@pytest.mark.parametrize("choice", [{ALL: True}, {RECOVERY: True}, BASIC_SELECTION])
 async def test_clock_profile_cannot_transfer_dormant_permissions(hass, choice):
     saved = {MODE: c.T300_READ_ESPHOME_CLOCK, D04: True, D06: True}
     entry = entry_for(hass, saved)
     flow = hass.config_entries.options
     fid = (await flow.async_init(entry.entry_id))["flow_id"]
-    if MODE not in choice:
-        await flow.async_configure(fid, {})
     review = await flow.async_configure(fid, choice)
     if ALL in choice:
         assert review["description_placeholders"] == dict.fromkeys(
@@ -281,7 +315,7 @@ async def test_clock_profile_cannot_transfer_dormant_permissions(hass, choice):
     else:
         assert review["type"] == "create_entry"
     assert entry.options[D04] is False and entry.options[D06] is False
-    if MODE in choice:
+    if choice == BASIC_SELECTION:
         assert entry.options[MODE] == BASIC
         assert SETTINGS not in entry.options
     else:
@@ -292,17 +326,17 @@ async def test_clock_profile_cannot_transfer_dormant_permissions(hass, choice):
 
 
 @pytest.mark.parametrize("lang", ["de", "en"])
-def test_profile_choices_and_diagnostics_are_localized(lang):
+def test_t300_choices_and_diagnostics_are_localized(lang):
     path = Path("custom_components/proxon_hesp/translations") / f"{lang}.json"
     strings = json.loads(path.read_text())
-    assert set(strings["selector"][MODE]["options"]) == {BASIC, READ}
+    assert MODE not in strings["selector"]
     labels = strings["selector"][SETTINGS]["options"]
     assert set(labels) == SETTING_KEYS
     steps = strings["options"]["step"]
-    for key in (REMOVE_CLOCK, REMOVE_INACTIVE_D04):
+    assert MODE not in steps["t300"]["data"]
+    for key in (EXTRA, ALL, RECOVERY, REMOVE_CLOCK, REMOVE_INACTIVE_D04):
         assert steps["t300"]["data"][key]
         assert steps["t300"]["data_description"][key]
-    assert steps["t300_read"]["data"][ALL]
     assert CONFIRM_CLOCK not in steps["t300_controls"]["data"]
     assert "qualify_t300_clock_minute" not in strings["services"]
     assert "reconcile_t300_clock_minute" in strings["services"]
@@ -315,18 +349,21 @@ def test_profile_choices_and_diagnostics_are_localized(lang):
         assert strings["entity"]["binary_sensor"][key]["name"]
 
 
-@pytest.mark.parametrize("strategy", ["individual", CONTROL, c.T300_READ_ESPHOME_CLOCK])
+@pytest.mark.parametrize(
+    "strategy", [BASIC, READ, "individual", CONTROL, c.T300_READ_ESPHOME_CLOCK]
+)
 async def test_no_hidden_legacy_profile_choices_or_unreviewed_grants(hass, strategy):
     entry = entry_for(hass, {MODE: READ})
     flow = hass.config_entries.options
     fid = (await flow.async_init(entry.entry_id))["flow_id"]
     with pytest.raises(InvalidData):
         await flow.async_configure(fid, {MODE: strategy})
-    await flow.async_configure(fid, {})
     for malformed in (
         {D06: True},
         {SETTINGS: ["clock_minute_qualification"]},
         {ALL: 1},
+        {EXTRA: 1},
+        {RECOVERY: 1},
     ):
         with pytest.raises(InvalidData):
             await flow.async_configure(fid, malformed)
@@ -361,7 +398,6 @@ async def test_rights_survive_reopening_and_recovery_only_change(hass):
     entry = entry_for(hass, original)
     flow = hass.config_entries.options
     fid = (await flow.async_init(entry.entry_id))["flow_id"]
-    await flow.async_configure(fid, {})
     chosen = ["target_temperature", "heat_rod_target"]
     review = await flow.async_configure(fid, {SETTINGS: chosen})
     assert set(review["data_schema"].schema) == {"confirm"}
@@ -370,8 +406,8 @@ async def test_rights_survive_reopening_and_recovery_only_change(hass):
     await flow.async_configure(fid, {"confirm": True})
     expected = {**original, SETTINGS: sorted(chosen), D04: False, D06: False}
     assert entry.options == expected
-    fid = (await flow.async_init(entry.entry_id))["flow_id"]
-    details = await flow.async_configure(fid, {})
+    details = await flow.async_init(entry.entry_id)
+    fid = details["flow_id"]
     assert suggestion(details, SETTINGS) == sorted(chosen)
     result = await flow.async_configure(fid, {RECOVERY: True})
     assert result["type"] == "create_entry"

@@ -13,7 +13,7 @@ from custom_components.proxon_hesp.t300_permissions import (
     reference_recovery_enabled,
     runtime_strategy,
 )
-from tests.test_diagnostic_options import entry_for
+from tests.test_diagnostic_options import BASIC_SELECTION, EXTRA, entry_for
 from tests.test_t300_clock_qualification import seed_clock
 from tests.test_t300_combined_setup import entry as entry
 from tests.test_t300_combined_setup import peer as peer
@@ -90,12 +90,11 @@ async def test_basic_round_trip_preserves_legacy_counter_scope(hass, old):
     item = entry_for(hass, {PROFILE: old, D06: True})
     flow = hass.config_entries.options
     fid = (await flow.async_init(item.entry_id))["flow_id"]
-    await flow.async_configure(fid, {PROFILE: BASIC})
+    await flow.async_configure(fid, BASIC_SELECTION)
     assert item.options[PROFILE] == BASIC
     assert not counter_snapshot_allowed(item.options)
     fid = (await flow.async_init(item.entry_id))["flow_id"]
-    await flow.async_configure(fid, {PROFILE: READ})
-    await flow.async_configure(fid, {})
+    await flow.async_configure(fid, {EXTRA: True})
     assert item.options[PROFILE] == READ
     assert not configured_permissions(item.options).settings
     assert counter_snapshot_allowed(item.options) is (old == READ)
@@ -198,7 +197,6 @@ async def test_failed_setup_repair_keeps_pending_legacy_clock(hass, entry, peer)
     # must leave all actions blocked by the original unconfirmed operation.
     peer.calls.clear()
     fid = (await flow.async_init(entry.entry_id))["flow_id"]
-    await flow.async_configure(fid, {})
     review = await flow.async_configure(fid, {CHOICE: ["boost_configured"]})
     assert review["step_id"] == "t300_controls"
     assert review["description_placeholders"]["display_standby"] == "– → –"

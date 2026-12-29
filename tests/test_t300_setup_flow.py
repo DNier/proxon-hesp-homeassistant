@@ -22,6 +22,7 @@ from custom_components.proxon_hesp.const import (
     CONF_T300_CONTROL_SETTINGS,
     CONF_T300_LEGIONELLA_CONTROL,
     CONF_T300_READ_STRATEGY,
+    CONF_T300_REFERENCE_RECOVERY,
     CONF_UNIT_ID,
     DOMAIN,
     PROFILE,
@@ -191,7 +192,12 @@ async def test_t300_has_no_rooms_or_hesp_capture_options(hass):
         assert form["type"] is FlowResultType.FORM
         assert form["step_id"] == "t300"
         assert form["data_schema"]({}) == {}
-        assert list(form["data_schema"].schema) == ["t300_read_strategy"]
+        assert set(form["data_schema"].schema) == {
+            "t300_extra_readings",
+            CONF_T300_CONTROL_SETTINGS,
+            "t300_select_all",
+            CONF_T300_REFERENCE_RECOVERY,
+        }
         result = await hass.config_entries.options.async_configure(form["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert entry.options == {}
@@ -217,9 +223,6 @@ async def test_t300_control_option_preserves_marker_and_never_opens_a_connection
     )
     with patch(T300_PROBE) as probe:
         form = await hass.config_entries.options.async_init(entry.entry_id)
-        await hass.config_entries.options.async_configure(
-            form["flow_id"], {CONF_T300_READ_STRATEGY: T300_READ_ESPHOME_REFERENCE}
-        )
         review = await hass.config_entries.options.async_configure(
             form["flow_id"], {CONF_T300_CONTROL_SETTINGS: ["legionella_config"]}
         )
@@ -253,12 +256,8 @@ async def test_t300_disabling_control_retains_persistence_marker(hass):
     )
     entry.add_to_hass(hass)
     form = await hass.config_entries.options.async_init(entry.entry_id)
-    revoke = await hass.config_entries.options.async_configure(
-        form["flow_id"], {"t300_read_strategy": "standard"}
-    )
-    assert revoke["step_id"] == "t300_permissions"
     review = await hass.config_entries.options.async_configure(
-        form["flow_id"], {"remove_legionella": True}
+        form["flow_id"], {CONF_T300_CONTROL_SETTINGS: []}
     )
     assert review["step_id"] == "t300_controls"
     result = await hass.config_entries.options.async_configure(

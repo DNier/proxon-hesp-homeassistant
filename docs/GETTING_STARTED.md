@@ -19,15 +19,15 @@ Aktiviere die Entität für die Wiederverbindung bei Bedarf zuerst am Gerät
 in Home Assistant. Prüfe dabei auch Automationen, die alle Schalter einschalten.
 
 Eine separat angeschlossene **T300 mit Softwarekennung `0038`** kann als
-weiterer Integrationseintrag mit eigenem Gerät hinzukommen. Das ausdrücklich
-gewählte T300-Profil liest Modbus-Register im 30-Sekunden-Intervall.
+weiterer Integrationseintrag mit eigenem Gerät hinzukommen. Home Assistant liest
+die Modbus-Register der T300 alle 30 Sekunden.
 An einer Referenzanlage war die T300 während des Abfragebetriebs mehrfach
 vorübergehend auch am Gerät nicht bedienbar. Vor der Einrichtung die
 [Hinweise zum Bedienausfall](T300.md#zeitweiser-bedienausfall) lesen.
 
 ## Versionsstand
 
-Diese Anleitung beschreibt den Stand für die Vorabversion **0.22.0**.
+Diese Anleitung beschreibt den Stand für die Vorabversion **0.23.0**.
 Für den normalen Betrieb empfehlen wir die
 [aktuelle stabile Version](https://github.com/DNier/proxon-hesp-homeassistant/releases/latest).
 Für die **Vorabversion 0.18.1** gilt die
@@ -51,7 +51,7 @@ Für das HESP-Profil:
   Das Gateway reicht die HESP-Daten direkt weiter. Das Bedienteil (BDE) bleibt
   angeschlossen.
 
-Wähle das dokumentierte Anlagenprofil `lt_zim_16_observed` bei der Einrichtung.
+Wähle unter **Gerät** den Eintrag **Wärmepumpe und Lüftung**.
 Die Integration erkennt Modell, Platinenrevision und Firmware nicht automatisch.
 Als Modell in Home Assistant erscheint standardmäßig **PROXON (HESP)**.
 Die Option **BDE-Anzeige für P2-Referenzgerät** übernimmt die gewählte
@@ -69,9 +69,9 @@ Verhalten nach einem Stromausfall stehen unter [Herstellerangaben](MANUFACTURER_
 
 Für T300 einen separaten RS485-Anschluss und ein eigenes Gateway mit
 **19200 Baud, 8E1** im transparenten RTU-über-TCP-Betrieb verwenden.
-Keinen weiteren Modbus-Master parallel betreiben. Das
-Profil **T300 Warmwasser (Modbus, Software 0038)** und die bestätigte Modbus-Adresse angeben,
-der Standardwert ist **20**. Die Einrichtung prüft bekannte Register am
+Keinen weiteren Modbus-Master parallel betreiben. Unter **Gerät** den
+**T300 Warmwasserspeicher (Software 0038)** wählen und die bestätigte
+Modbus-Adresse angeben. Der Standardwert ist **20**. Die Einrichtung prüft bekannte Register am
 angegebenen Gateway. Eine Netzwerk- oder Adresssuche findet nicht statt.
 [Voraussetzungen und unterstützte Entitäten](T300.md)
 
@@ -122,9 +122,11 @@ Marketplace ist seit Home Assistant 2026.11 der eingebaute Nachfolger von HACS.
 3. **PROXON HESP** installieren. Einen gegebenenfalls angeforderten Neustart
    ausführen.
 4. **Einstellungen → Geräte & Dienste → Integration hinzufügen → PROXON HESP**
-   öffnen. Gateway-Adresse, TCP-Port (Standard `4196`), Name und Anlagenprofil
-   angeben. Für T300 das T300-Profil und die bestätigte Modbus-Adresse wählen
-   und einen weiteren Eintrag anlegen. Den HESP-Eintrag behalten.
+   öffnen. Unter **Gerät** die Wärmepumpe oder den Warmwasserspeicher wählen.
+   Gateway-Adresse, TCP-Port (Standard `4196`) und Name angeben.
+   Für die T300 zusätzlich die bestätigte Modbus-Adresse eintragen.
+   Bei zwei Geräten je einen Eintrag anlegen. Beim Ändern der Verbindung
+   bleibt der Gerätetyp fest zugeordnet.
 
 Für IPv4 alle vier Zahlen dezimal ohne führende Nullen eingeben.
 Abgekürzte oder gepackte Schreibweisen und Hexadezimalzahlen werden
@@ -141,8 +143,8 @@ Beim HESP-Profil wartet der Verbindungstest bis zu 20 Sekunden auf gültige,
 unterstützte Telegramme. T300 prüft durch gezielte Leseabfragen Softwarekennung
 und beide Tanktemperaturregister. Im Standardprofil sind von 18 Entitäten
 neun aktiviert. Acht Diagnosen und die [Warmwasserprognose](T300_FORECAST.md)
-sind standardmäßig deaktiviert. Neue Einträge starten mit **Basis** und reinem
-Lesezugriff. Unter **Konfigurieren → Erweitert** findest du
+sind standardmäßig deaktiviert. Neue Einträge starten mit reinem
+Lesezugriff. Unter **Konfigurieren → Zusätzliche Messwerte** findest du
 vier [Anzeigen für D01, D03, D04 und D05](T300_REGISTER_MATRIX.md) und die
 optionale [Diagnose nach Lesepausen](#einstellungen-nach-lesepause-geändert).
 Für diese Anzeigen brauchst du keine Bedienrechte.
@@ -152,7 +154,7 @@ Für die **Anzeige** nach dem Neustart das Dashboard neu laden und über
 und die T300-Speicherkarte](T300.md#dashboard) lassen sich getrennt anordnen.
 Beide nutzen die vorhandenen Entitäten und benötigen keine Zusatzressource.
 
-Für die **Bedienung** am T300-Eintrag unter **Erweitert** die gewünschten
+Für die **Bedienung** am T300-Eintrag unter **Konfigurieren** die gewünschten
 [Einstellungen](T300.md#t300-bedienen-oder-prüfen) auswählen. **Alle freigeben**
 umfasst vier Schalter und drei Zahlenfelder. Prüfe die angezeigten Änderungen
 vor dem Bestätigen. Die Auswahl gilt auch für Automationen. Das Speichern kann
@@ -399,7 +401,7 @@ Fühler und des Lufteinlasses. Die Schwellen sind Anhaltspunkte.
 
 ### Einstellungen nach Lesepause geändert
 
-Am T300-Gerät mit dem Leseprofil **Erweitert**
+Am T300-Gerät bei aktivierten zusätzlichen Messwerten
 die gleichnamige Diagnose aktivieren. Sie prüft sieben Einstellungen aus
 den vorhandenen Messblöcken. Änderungen lösen keine Rückstellung aus.
 [Vergleich, Grenzen und weitere Profile](T300.md#einstellungen-nach-lesepause)

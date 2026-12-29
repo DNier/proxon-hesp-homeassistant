@@ -8,8 +8,8 @@ der vollständige Kalenderabgleich für 0.24 stehen aus.
 ## Offline-Stand zur Übernahme der Rechte
 
 Der [Optionsdialog](../custom_components/proxon_hesp/t300_options.py)
-bietet die Leseprofile **Basis** und **Erweitert**. Für Erweitert kann man
-sieben Einstellungen einzeln freigeben. **Alle freigeben** füllt die Auswahl
+zeigt direkt die sieben Einstellungen. **Zusätzliche Messwerte** erlaubt
+auch eine rein lesende Nutzung. **Alle freigeben** füllt die Auswahl
 einmalig. Vor einer Änderung zeigt HA die bisherigen und die künftigen
 Rechte nebeneinander. Auch eine frühere D06-Minutenfreigabe erlaubt keine
 Uhränderung mehr. Ein aktiver Mitschnitt sperrt den Wechsel. Eine gespeicherte

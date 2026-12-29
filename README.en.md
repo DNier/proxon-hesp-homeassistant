@@ -7,15 +7,14 @@ the system.
 
 This is an independent community project. [Deutsche Hauptdokumentation](README.md)
 
-**Version scope.** This guide covers the **0.22.0 pre-release**.
-The [central target comparison](docs/BDE_CONTROLS_UI.md#central-target-comparison)
-and [intensive ventilation timer](docs/BDE_CONTROLS_UI.md#intensive-ventilation-timer)
-show recent panel feedback. Use the panel to set the duration.
+**0.23.0 pre-release.** Choose the device during setup. In the T300 entry
+you can grant access to the [seven controls](#t300-hot-water-tank)
+individually or all at once. Your existing selection stays in place.
 Check the [release notes](RELEASE_NOTES.md) for your installed version.
 
 Since 0.17.0, you can add a separately connected **PROXON T300** with software
-identifier `0038` as its own configuration entry and device. This explicitly
-selected profile polls Modbus registers every 30 seconds.
+identifier `0038` as its own configuration entry and device. Home Assistant
+polls the Modbus registers every 30 seconds.
 
 > On one installation the **T300 control panel stopped responding on
 > several occasions**, including with the read-only seven-block profile.
@@ -64,7 +63,8 @@ boards, panel and bus segment with the [compatibility guide](docs/COMPATIBILITY.
    [latest stable release](https://github.com/DNier/proxon-hesp-homeassistant/releases/latest).
    Restart Home Assistant if requested.
 3. Open **Settings → Devices & services → Add integration → PROXON HESP**.
-   Enter the gateway host, TCP port (default `4196`), name and documented profile.
+   Choose the heat pump or hot water tank under **Device**, then enter the
+   gateway host, TCP port (default `4196`) and name.
    HESP starts in passive mode. Add a T300 on its own or as a separate entry
    with its confirmed Modbus unit ID (default **20**). Setup reads known
    registers at the configured gateway without scanning the network.
@@ -188,21 +188,22 @@ For the HESP profile:
   Enabling the daylight saving switch can also correct the clock immediately.
   Automated button calls only qualify during the verified DST adjustment window.
 
-The default T300 profile **Basic** starts read-only with **18 entities**. Nine are enabled by default.
+The T300 starts read-only with **18 entities**. Nine are enabled by default.
 Eight diagnostics and the heating end estimate are disabled by default.
-**Extended** also shows the heater setpoint (D01), display
+**Additional readings** shows the heater setpoint (D01), display
 standby delay (D03), Legionella setting (D04) and PV priority (D05).
 The optional **Settings changed after a reading gap** diagnostic compares
 seven settings after a gap of at least five minutes. It never writes to the
 tank.
 [Register details (German)](docs/T300_REGISTER_MATRIX.md).
 
-**T300 controls (software 0038).** Open **Configure → Extended**. Select
+**T300 controls (software 0038).** Open **Configure** on the T300 entry. Select
 individual [functions](docs/T300.md#t300-bedienen-oder-prüfen) under
 **Allowed settings** or enable **Grant all**. Review and
 confirm the selection. It also applies to automations. For read-only access,
 leave the list empty and **Grant all** off. The clock is excluded.
-Switching back to **Basic** removes the extended permissions.
+Controls or automatic reconnection also enable additional readings. To return
+to standard readings alone, clear the selections and confirm the changes.
 Saving may reload the entry and trigger regular readings.
 Changes on the tank require write permission **F17**.
 The integration never enables F17 itself. Four switches control
@@ -217,7 +218,7 @@ for the heater target (D01, 20–70 °C) and display standby delay
 These limits still need verification on the tank.
 
 Updates preserve existing grants for these seven settings. The card works with read access alone.
-The old minute-only action is retired. In **Extended**,
+The old minute-only action is retired. With **Additional readings**,
 `proxon_hesp.read_t300_clock` reads the clock on demand. Reading all seven
 values in one block still needs verification on the tank. Two optional sensors show
 the last reliable [manual clock comparison](docs/T300.md#t300-uhr-mit-home-assistant-vergleichen)
@@ -243,7 +244,7 @@ outcome may remain unknown.
   [Recovering a P2 command](docs/BDE_CONTROLS_UI.md#recovering-an-interrupted-operation-019-development)
 - **T300.** For one of the seven settings, use
   `proxon_hesp.reconcile_t300_command` with the operation ID from diagnostics
-  and the current value on the tank display. In **Extended** without control
+  and the current value on the tank display. With **Additional readings** without control
   permissions the [read-only check](docs/T300.md#offene-aufträge-im-leseprofil-klären)
   waits for the next regular poll. With control permissions it reads the
   value separately.
@@ -256,7 +257,7 @@ outcome may remain unknown.
 - In Eco winter, [Fan level comparison](docs/BDE_CONTROLS_UI.md#when-each-entity-is-available)
   also shows whether the requested level and the controller level each match
   the confirmed selection.
-- In **Extended**, the optional T300 sensor **Last clock check** also shows
+- With **Additional readings**, the optional T300 sensor **Last clock check** also shows
   failed attempts and flags a device clock that advanced too little or too far.
   Both clock readings keep the time of the last valid comparison.
 - When you re-enable an entity, both device cards wait for a new report

@@ -14,8 +14,11 @@ from custom_components.proxon_hesp.const import (
     CONF_CAPTURE_DURATION,
     CONF_EVENT_CAPTURE,
     CONF_P2_REFERENCE_DISPLAY,
+    CONF_PROFILE,
+    CONF_UNIT_ID,
     DOMAIN,
     PROFILE,
+    PROFILE_T300,
 )
 from custom_components.proxon_hesp.hesp.transport import NoSupportedData
 
@@ -27,6 +30,11 @@ async def test_form_and_create(hass):
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
     assert result["type"] is FlowResultType.FORM
+    fields = result["data_schema"].schema
+    assert next(iter(fields)) == CONF_PROFILE
+    assert fields[CONF_PROFILE].config["read_only"] is False
+    assert fields[CONF_PROFILE].config["options"] == [PROFILE, PROFILE_T300]
+    assert CONF_UNIT_ID in fields
     with (
         patch("custom_components.proxon_hesp.config_flow.probe") as probe,
         patch("custom_components.proxon_hesp.async_setup_entry", return_value=True),
@@ -37,6 +45,7 @@ async def test_form_and_create(hass):
         await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"]["host"] == "gateway.test"
+    assert CONF_UNIT_ID not in result["data"]
     assert len(result["result"].unique_id) == 32
     probe.assert_awaited_once()
 
@@ -61,6 +70,56 @@ async def test_duplicate_never_opens_second_connection(hass):
         )
     assert result["reason"] == "already_configured"
     probe.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("profile", "other"), [(PROFILE, PROFILE_T300), (PROFILE_T300, PROFILE)]
+)
+async def test_reconfigure_keeps_device_type_even_after_invalid_submission(
+    hass, profile, other
+):
+    stored = {"host": INPUT["host"], "port": INPUT["port"], CONF_PROFILE: profile}
+    if profile == PROFILE_T300:
+        stored[CONF_UNIT_ID] = 21
+    entry = MockConfigEntry(domain=DOMAIN, data=stored, title="Old", unique_id="stable")
+    entry.add_to_hass(hass)
+    flow = hass.config_entries.flow
+    form = await flow.async_init(
+        DOMAIN,
+        context={
+            "source": config_entries.SOURCE_RECONFIGURE,
+            "entry_id": entry.entry_id,
+        },
+    )
+    with (
+        patch("custom_components.proxon_hesp.config_flow.probe") as p2,
+        patch("custom_components.proxon_hesp.t300_connection.async_probe_t300") as t300,
+        patch.object(hass.config_entries, "async_schedule_reload"),
+    ):
+        schema = form["data_schema"]
+        assert schema.schema[CONF_PROFILE].config["read_only"] is True
+        assert (CONF_UNIT_ID in schema.schema) == (profile == PROFILE_T300)
+        assert schema({}) == {**stored, "name": "Old"}
+        with pytest.raises(InvalidData):
+            await flow.async_configure(form["flow_id"], {"unknown": True})
+        retry = await flow.async_configure(
+            form["flow_id"], {CONF_PROFILE: other, "host": "other.test"}
+        )
+        assert retry["errors"] == {"base": "profile_change_not_supported"}
+        assert entry.data == stored
+        assert retry["data_schema"].schema[CONF_PROFILE].config["read_only"] is True
+        assert retry["data_schema"]({}) == {
+            **stored,
+            "host": "other.test",
+            "name": "Old",
+        }
+        result = await flow.async_configure(
+            retry["flow_id"], {"name": "New", "host": stored["host"]}
+        )
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.title == "New" and entry.data == stored
+    p2.assert_not_called()
+    t300.assert_not_called()
 
 
 async def test_reconfigure_preserves_identity_and_skips_same_endpoint_probe(hass):

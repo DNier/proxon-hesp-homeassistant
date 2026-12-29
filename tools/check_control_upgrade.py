@@ -77,10 +77,7 @@ async def _limit_permissions(entries, tank, c, *, revoke=False):
     """Use HA's real options flow. A narrower opt-in must survive the round trip."""
     form = await entries.options.async_init(tank.entry_id)
     flow = form["flow_id"]
-    menu = await entries.options.async_configure(
-        flow, {c.CONF_T300_READ_STRATEGY: c.T300_READ_ESPHOME_REFERENCE}
-    )
-    assert menu["step_id"] == "t300_read"
+    assert form["step_id"] == "t300"
     confirm = await entries.options.async_configure(
         flow,
         {

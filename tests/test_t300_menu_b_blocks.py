@@ -100,8 +100,7 @@ async def test_menu_b_on_block_plan(
         flow = hass.config_entries.options
         form = await flow.async_init(entry.entry_id)
         original = dict(entry.options)
-        details = await flow.async_configure(form["flow_id"], {})
-        assert details["step_id"] == "t300_read"
+        assert form["step_id"] == "t300"
         result = await flow.async_configure(
             form["flow_id"], {c.CONF_T300_CONTROL_SETTINGS: ["target_temperature"]}
         )
