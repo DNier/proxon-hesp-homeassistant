@@ -13,7 +13,7 @@ from custom_components.proxon_hesp.hesp.bde_recovery import DeliveryRecovery
 from tests.test_bde_control_entities import command_state
 from tests.test_bde_ha_replay import cycle
 from tests.test_bde_recovery import restart
-from tests.test_bde_transaction import BOOST, COMFORT, ECO3, NEXT, TRIGGER, frame
+from tests.test_bde_transaction import BOOST, COMFORT, ECO2, ECO3, NEXT, TRIGGER, frame
 
 
 def rotation(status="1a930090", valves="a7000000", rpm=3300.0, state=COMFORT):
@@ -68,6 +68,41 @@ def test_three_matching_complete_references_only(status, valves, running):
     assert sample.context and sample.level == 3 and sample.setting("boost") is False
     for other in ("mode", "target", "eco_level"):
         assert sample.setting(other) is None
+
+
+@pytest.mark.parametrize(
+    ("status", "valves"),
+    [
+        ("12110092", "27000000"),
+        ("12930080", "27000000"),
+        ("12930092", "27000000"),
+        ("12930092", "a7000000"),
+    ],
+)
+def test_eco_winter_heating_feedback_only_resolves_off_for_bound_boost(status, valves):
+    rows = rotation(status, valves, state=ECO2)
+    (sample,) = observe(rows * 3 + [TRIGGER])
+    assert sample.context and sample.level == 2
+    assert sample.setting("boost", reference_boost=True) is False
+    assert sample.setting("boost") is None
+    for other in ("mode", "target", "eco_level"):
+        assert sample.setting(other) is None
+    assert not observe(rows * 3 + [TRIGGER], reference_boost=False)
+    assert not observe(rows * 2 + rotation(status, valves, 0, ECO2) + [TRIGGER])
+    assert not observe(rows * 2 + rotation(status, valves, state=ECO3) + [TRIGGER])
+
+
+@pytest.mark.parametrize("word", ["1a130092", "1a930082"])
+def test_eco_winter_level_three_requires_exact_word_and_uninterrupted_mode(word):
+    rows = rotation(word, "27000000", state=ECO3)
+    (sample,) = observe(rows * 3 + [TRIGGER])
+    assert sample.context and sample.level == 3
+    assert sample.setting("boost", reference_boost=True) is False
+    assert sample.setting("target") is None
+    assert not observe(rows * 3 + [TRIGGER], reference_boost=False)
+    for other in (ECO2, COMFORT, BOOST):
+        assert not observe(rotation(word, state=other) * 3 + [TRIGGER])
+    assert not observe(rows * 2 + rotation("1a930092", state=ECO3) + [TRIGGER])
 
 
 @pytest.mark.parametrize(
@@ -186,7 +221,10 @@ async def test_context_never_unlocks_another_operation(
 
 
 @pytest.mark.parametrize("pin", [None, "bad"])
-async def test_context_does_not_span_a_lost_binding(hass, monkeypatch, tmp_path, pin):
+@pytest.mark.parametrize("rows", [rotation(), rotation("12100080", state=ECO2)])
+async def test_context_does_not_span_a_lost_binding(
+    hass, monkeypatch, tmp_path, pin, rows
+):
     async with restart(hass, monkeypatch, tmp_path, "boost", True, False) as (
         session,
         feed,
@@ -196,7 +234,7 @@ async def test_context_does_not_span_a_lost_binding(hass, monkeypatch, tmp_path,
         entry = session.entry
         original = entry.options
         assert CONF_P2_BINDING in original
-        feed(*(rotation() * 2))
+        feed(*(rows * 2))
         invalid = dict(original)
         if pin is None:
             invalid.pop(CONF_P2_BINDING)
@@ -206,11 +244,11 @@ async def test_context_does_not_span_a_lost_binding(hass, monkeypatch, tmp_path,
         async with session.runtime.config_update_lock:
             hass.config_entries.async_update_entry(entry, options=invalid)
             assert entry.options == invalid
-            feed(*(rotation() * 4))
+            feed(*(rows * 4))
             hass.config_entries.async_update_entry(entry, options=original)
-            feed(*(rotation() * 2))
+            feed(*(rows * 2))
         await hass.async_block_till_done()
         assert session.blocked and issue() is not None
-        feed(*rotation(), TRIGGER)
+        feed(*rows, TRIGGER)
         await hass.async_block_till_done()
         assert not session.blocked and session.journal.record.observed is False

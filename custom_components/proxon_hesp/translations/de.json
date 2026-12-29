@@ -167,6 +167,13 @@
               "panel": "BDE-Antwort und Anlagenmeldungen",
               "manual": "Manuelle Prüfung am BDE und Anlagenmeldungen"
             }
+          },
+          "boost_observed": {
+            "name": "Intensivlüftung beim Abgleich",
+            "state": {
+              "on": "Ein",
+              "off": "Aus"
+            }
           }
         }
       },
@@ -670,6 +677,12 @@
           },
           "duration_at_start_minutes": {
             "name": "Vorwahl beim Start in Minuten"
+          },
+          "requested_level": {
+            "name": "Angeforderte Stufe"
+          },
+          "controller_level": {
+            "name": "Reglerstufe"
           }
         }
       }
@@ -679,7 +692,43 @@
         "name": "Verdichter läuft"
       },
       "intensive_ventilation": {
-        "name": "Intensivlüftung aktiv"
+        "name": "Intensivlüftung aktiv",
+        "state_attributes": {
+          "time_status": {
+            "name": "Zeitstatus",
+            "state": {
+              "off": "Aus",
+              "active_unknown": "Aktiv · Restzeit unbekannt",
+              "active_estimated": "Aktiv · Restzeit geschätzt"
+            }
+          },
+          "remaining_minutes": {
+            "name": "Geschätzte Restzeit in Minuten"
+          },
+          "preset_readback_minutes": {
+            "name": "Zuletzt zurückgelesene Vorwahl in Minuten"
+          },
+          "duration_at_start_minutes": {
+            "name": "Vorwahl beim Start in Minuten"
+          },
+          "requested_level": {
+            "name": "Angeforderte Stufe"
+          },
+          "controller_level": {
+            "name": "Reglerstufe"
+          },
+          "operating_limit": {
+            "name": "Schaltgrenze im aktuellen Betrieb",
+            "state": {
+              "missing": "Aktuelle Betriebswerte fehlen",
+              "mode": "Schalten nur in Komfort",
+              "compressor": "Schalten bei laufendem Verdichter noch nicht erprobt",
+              "valves": "Ventilstellung außerhalb des erprobten Bereichs",
+              "target": "Schalten bisher nur bei 21 °C Soll erprobt",
+              "level": "Luftstufe passt noch nicht zur Intensivmeldung"
+            }
+          }
+        }
       },
       "bypass_status": {
         "name": "Bypass-Schaltzustand"

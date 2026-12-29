@@ -18,6 +18,7 @@ from .hesp.p2_fan_reference import (
     MAX_COMPLETE_FAN_SOURCE_AGE,
     MAX_SOURCE_AGE,
     P2_CONTEXT_CONTROLLER_FAN_LEVELS,
+    P2_CONTROLLER_FAN_LEVELS,
 )
 
 SETTING_READBACKS = {
@@ -173,8 +174,6 @@ COMFORT_GREEN_LED_CONTINUITY_CONTEXTS = (
 )
 MODE_STATUS_SOURCE_KEYS = ("operating_mode", "raw_0208")
 FAN_FEEDBACK_SIZES = {"fan_controls": 2, "fan_supply_curve": 4, "fan_extract_curve": 4}
-# Exact P2 references requiring a fresh preceding Eco Winter mode receipt.
-P2_CONTROLLER_FAN_LEVELS = {"1a130092": 3, "1a930082": 3}
 # Preserve the existing generic-stage suppression outside the P2 option.
 # New P2 contexts must never change this fallback for other installations.
 LEGACY_WINTER_FAN_WORDS = frozenset({"1a130092", "1a930082", "12930080", "12930092"})

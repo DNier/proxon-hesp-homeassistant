@@ -102,3 +102,16 @@ def test_withheld_stop_guidance(name):
     assert "{name}" in issue["title"] and "BDE" in issue["description"]
     attrs = strings["entity"]["sensor"]["bde_command_status"]["state_attributes"]
     assert set(attrs["boost_request"]["state"]) == {"on", "off"}
+    assert set(attrs["boost_observed"]["state"]) == {"on", "off"}
+    binary = strings["entity"]["binary_sensor"]["intensive_ventilation"]
+    feedback = binary["state_attributes"]
+    switch = strings["entity"]["switch"]["bde_control_boost"]
+    assert switch["state_attributes"].items() <= feedback.items()
+    assert set(feedback["operating_limit"]["state"]) == {
+        "missing",
+        "mode",
+        "compressor",
+        "target",
+        "level",
+        "valves",
+    }

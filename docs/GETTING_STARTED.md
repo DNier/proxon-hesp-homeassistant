@@ -27,7 +27,7 @@ vorübergehend auch am Gerät nicht bedienbar. Vor der Einrichtung die
 
 ## Versionsstand
 
-Diese Anleitung beschreibt den Stand für die Vorabversion **0.19.1**.
+Diese Anleitung beschreibt den Stand für die Vorabversion **0.19.2**.
 Für den normalen Betrieb empfehlen wir die
 [aktuelle stabile Version](https://github.com/DNier/proxon-hesp-homeassistant/releases/latest).
 Für die **Vorabversion 0.18.1** gilt die
@@ -268,12 +268,25 @@ weist HA den Auftrag ohne Abfrage zurück.
 
 ### Zeit der Intensivlüftung anzeigen
 
-Öffne in Home Assistant die Details von **BDE-Intensivlüftung** und
-klappe die Attribute auf. Bei einem bestätigten Start siehst du die
-Startdauer und die geschätzten Restminuten direkt am Schalter.
-Eine frisch zurückgelesene Vorwahl wird getrennt angezeigt. Bei
-unbekannter Restzeit fehlt die Minutenangabe. Bei Aus steht dort 0.
-Die Anzeige nutzt den vorhandenen Empfang und ändert die Vorwahl nicht.
+Öffne auf der Referenz-P2 **Intensivlüftung aktiv → Attribute**. Ab
+0.19.2 siehst du hier auch ohne Schaltfreigabe die verfügbaren Zeitwerte
+und die Luftstufen. Dieselben Werte findest du am Schalter
+**BDE-Intensivlüftung**, solange er verfügbar ist.
+
+- **Angeforderte Stufe** und **Reglerstufe** erscheinen gemeinsam, wenn
+  beide frisch vorliegen. Beim Einschalten kann die P2 bereits 4 anfordern,
+  während der Regler noch 3 meldet. Beim Ausschalten kann erst die
+  Anforderung auf 3 zurückgehen. Für den Erfolg des HA-Auftrags zählt der
+  [BDE-Auftragsstatus](DIAGNOSTICS.md#ergebnis-einer-bde-bedienung).
+- Die **zuletzt zurückgelesene Vorwahl** erscheint nur bei einer frischen
+  Antwort. Die **Vorwahl beim Start** gehört zum bestätigten HA-Start.
+  Bei unbekannter Restzeit fehlt die Minutenangabe. Bei Aus bedeutet 0
+  lediglich, dass gerade keine Intensivlüftung gemeldet wird.
+- **Schaltgrenze im aktuellen Betrieb** zeigt am Sensor beispielsweise an,
+  dass der Verdichter läuft. 21 °C Soll und Verdichterstillstand beschreiben
+  den bisher erprobten Schaltvorgang. Verändere dafür keine Heizeinstellung.
+  Fehlt der Hinweis, prüft HA beim Auftrag weiterhin Rechte, Zeitfenster,
+  Vorwahl und Rückmeldungen.
 
 Am P2-Referenzgerät lassen sich unter **Entitäten** die beiden zunächst
 deaktivierten Sensoren **Intensivlüftung · Zeitstatus** und

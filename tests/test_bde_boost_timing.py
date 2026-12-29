@@ -2,10 +2,12 @@
 
 import asyncio
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from math import nextafter
 from types import SimpleNamespace
 
 import pytest
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
 from custom_components.proxon_hesp import coordinator
@@ -18,6 +20,7 @@ from custom_components.proxon_hesp.hesp.decoder import (
     BDE_MODE_KEY,
     Reading,
 )
+from tests.test_bde_control_entities import GRANTS, REF, edit, ids
 from tests.test_bde_ha_replay import cycle, replay
 from tests.test_bde_transaction import BOOST, COMFORT, frame, reply
 
@@ -437,6 +440,100 @@ async def test_boost_switch_shows_time_without_optional_sensors(
         assert attrs["remaining_minutes"] == 29
         assert attrs["duration_at_start_minutes"] == 30
         assert "preset_readback_minutes" not in attrs
+        active = registry.async_get_entity_id(
+            "binary_sensor", DOMAIN, "panel_intensive_ventilation"
+        )
+        # A compressor start removes the switch, not the current run.
+        await receive(173.5, b"".join(cycle(replace(BOOST, rpm=2650.0))))
+        assert hass.states.is_state(switch, "unavailable")
+        observed = hass.states.get(active).attributes
+        assert observed["operating_limit"] == "compressor"
+        assert observed["remaining_minutes"] == 29
+        assert observed["duration_at_start_minutes"] == 30
+        # Stopping and restarting locally cannot transfer the HA estimate.
+        await receive(178.4, b"".join(cycle(replace(COMFORT, rpm=2650.0))))
+        assert hass.states.is_state(active, "off")
+        assert hass.states.get(active).attributes["remaining_minutes"] == 0
+        await receive(183.3, b"".join(cycle(replace(BOOST, rpm=2650.0))))
+        observed = hass.states.get(active).attributes
+        assert observed["time_status"] == "active_unknown"
+        assert "remaining_minutes" not in observed
+        assert "duration_at_start_minutes" not in observed
+        with pytest.raises(HomeAssistantError):
+            await session.runtime.async_bde_control("boost", False)
+        assert not session.reservations_started
+        writer.write.assert_not_called()
+
+
+async def test_passive_boost_reports_operating_limits_and_late_stage(
+    hass, monkeypatch, tmp_path
+):
+    hass.config.config_dir = str(tmp_path)
+    async with replay(hass, monkeypatch, COMFORT) as (session, writer, receive):
+        switch = ids(hass)["boost"]
+        active = er.async_get(hass).async_get_entity_id(
+            "binary_sensor", DOMAIN, "panel_intensive_ventilation"
+        )
+
+        def attrs():
+            return hass.states.get(active).attributes
+
+        await receive(101, reply(0x195, 30))
+        assert attrs()["preset_readback_minutes"] == 30
+        await receive(102, cycle(replace(COMFORT, target=20.5))[53])
+        assert hass.states.is_state(switch, "unavailable")
+        assert attrs()["operating_limit"] == "target"
+        await receive(103, cycle(COMFORT)[53] + cycle(BOOST)[67])
+        assert attrs()["operating_limit"] == "level"
+        await receive(104, cycle(BOOST)[69])
+        assert attrs()["requested_level"] == 4 and attrs()["controller_level"] == 3
+        assert "operating_limit" not in attrs()
+        await receive(104.5, cycle(BOOST)[66])
+        for entity in (active, switch):
+            assert hass.states.get(entity).attributes["controller_level"] == 4
+        await receive(105, frame("224000", 0x208, bytes.fromhex("ffffffff")))
+        for entity in (active, switch):
+            assert "controller_level" not in hass.states.get(entity).attributes
+        await receive(105.5, cycle(BOOST)[66])
+        assert attrs()["controller_level"] == 4
+        # A fresh controller cannot keep the six-second mode report alive.
+        await receive(106, cycle(BOOST)[66])
+        assert "controller_level" not in attrs()
+        await receive(107, frame("224000", 0x6C, bytes.fromhex("27000000")))
+        assert attrs()["operating_limit"] == "valves"
+        await receive(108, frame("224000", 0x51C, bytes.fromhex("ffffffff")))
+        assert attrs()["operating_limit"] == "missing"
+        assert "controller_level" not in attrs()
+        await receive(109, None)
+        assert hass.states.is_state(active, "unavailable")
+        assert "remaining_minutes" not in attrs()
+        assert not session.reservations_started
+        writer.write.assert_not_called()
+
+
+async def test_time_and_levels_remain_visible_without_control_grant(
+    hass, monkeypatch, tmp_path
+):
+    hass.config.config_dir = str(tmp_path)
+    async with replay(hass, monkeypatch, COMFORT) as (session, writer, receive):
+        await edit(hass, session.entry, {GRANTS["boost"]: False})
+        assert session.entry.options[REF] is True and not session.permissions
+        assert hass.states.is_state(ids(hass)["boost"], "unavailable")
+        active = er.async_get(hass).async_get_entity_id(
+            "binary_sensor", DOMAIN, "panel_intensive_ventilation"
+        )
+        await receive(101, reply(0x195, 30))
+        await receive(102, b"".join(cycle(replace(COMFORT, rpm=2650.0))))
+        attrs = hass.states.get(active).attributes
+        assert attrs["requested_level"] == attrs["controller_level"] == 3
+        assert attrs["operating_limit"] == "compressor"
+        assert attrs["preset_readback_minutes"] == 30
+        assert attrs["remaining_minutes"] == 0
+        await receive(131, b"".join(cycle(BOOST)))
+        attrs = hass.states.get(active).attributes
+        assert attrs["time_status"] == "active_unknown"
+        assert "preset_readback_minutes" not in attrs
+        assert "remaining_minutes" not in attrs
         writer.write.assert_not_called()
 
 

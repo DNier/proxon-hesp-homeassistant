@@ -7,8 +7,9 @@ the system.
 
 This is an independent community project. [Deutsche Hauptdokumentation](README.md)
 
-**Version scope.** This guide covers the changes for the **0.19.1 pre-release**.
-See the [changes to fan levels, clock checks and device cards](#other-changes-in-0191).
+**Version scope.** This guide covers the **0.19.2 pre-release**.
+See [intensive ventilation feedback](docs/BDE_CONTROLS_UI.md#intensive-ventilation-timer)
+for the new read-only display.
 Check the [release notes](RELEASE_NOTES.md) for your installed version.
 
 Since 0.17.0, you can add a separately connected **PROXON T300** with software
@@ -132,9 +133,11 @@ For the HESP profile:
 - With **P2 reference BDE display** enabled, diagnostics show recent
   [panel replies](docs/BDE_READBACKS.md) for mode, central target, reported
   level, requested level, stored Eco level, boost and preset. No polling is added.
-- The optional [intensive ventilation timer](docs/BDE_CONTROLS_UI.md#intensive-ventilation-timer)
-  separates the latest preset from the duration verified at start. An
-  estimate requires a confirmed HA start and continuous feedback.
+- On the reference P2, **Intensive ventilation active** shows the requested
+  and reported levels when both are available, even without control permission.
+  The [timer](docs/BDE_CONTROLS_UI.md#intensive-ventilation-timer) separates
+  the last preset readback from the duration verified at start. Estimates
+  require a confirmed HA start and continuous feedback.
 - Version 0.19.0 adds two optional P2 sensors for the
   [stored Eco choice and fan levels](docs/BDE_READBACKS.md#p2-fan-level-readbacks).
   A difference between request and controller is displayed without any

@@ -701,6 +701,10 @@ class ProxonRuntime:
                 sources.update(BDE_CONTROL_OPTIONS.values())
             if "raw_118000_01f8" in sources:
                 sources.add("intensive_ventilation")
+            if "controller_fan_level" in self._observed_sources:
+                # The regulator can catch up after the flag and request.
+                # A rejected 0208 also withdraws the comparison immediately.
+                sources.add(BDE_CONTROL_OPTIONS["boost"])
             now = time.monotonic()
             cutoff = now - STALE_SECONDS
             sources.update(

@@ -7,11 +7,13 @@ from unittest.mock import call
 
 import pytest
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 
 from custom_components.proxon_hesp import bde_journal
+from custom_components.proxon_hesp.const import DOMAIN
 from tests.test_bde_control_entities import command_state, ids
 from tests.test_bde_ha_replay import cycle, replay
-from tests.test_bde_transaction import BOOST, COMFORT, frame, query, reply
+from tests.test_bde_transaction import BOOST, COMFORT, ECO2, frame, query, reply
 
 PRESET = query(0x195)
 READ = query(0x19A)
@@ -166,15 +168,55 @@ async def test_direct_019a_and_demand_wait_for_late_controller_and_drive(change,
     await change.early_readback()
     assert change.session.runtime.diagnostics()["bde_boost_operations"] is None
     assert hass.states.is_state(change.entity, "on" if change.after.boost else "off")
+    attrs = hass.states.get(change.entity).attributes
+    assert attrs["requested_level"] == change.after.level
+    assert attrs["controller_level"] == change.before.level
     # Another otherwise usable slot must not repeat the read or the SET.
     await change.rotation(change.lagging)
     change.assert_waiting()
     assert change.session.runtime.diagnostics()["bde_boost_operations"] is None
     await change.rotation(change.after, converging=True)
     await change.confirmed()
+    attrs = hass.states.get(change.entity).attributes
+    assert attrs["requested_level"] == attrs["controller_level"] == change.after.level
     direction = "on" if change.after.boost else "off"
     operations = change.session.runtime.diagnostics()["bde_boost_operations"]
     assert operations[direction]["ms_from_set"]["confirmed"] == 18500
+
+
+async def test_local_eco_takeover_after_restart_never_replays_a_boost(
+    hass, monkeypatch, tmp_path
+):
+    hass.config.config_dir = str(tmp_path)
+    async with replay(hass, monkeypatch, BOOST, prior_boost=False) as peer:
+        session, writer, receive = peer
+        switch = ids(hass)["boost"]
+        active = er.async_get(hass).async_get_entity_id(
+            "binary_sensor", DOMAIN, "panel_intensive_ventilation"
+        )
+        assert session.blocked and hass.states.is_state(active, "on")
+        for i, raw in enumerate(cycle(ECO2) * 3):
+            await receive(100.05 + i * 0.05, raw)
+        assert session.blocked and hass.states.is_state(active, "off")
+        await receive(114.75, cycle(ECO2)[0])
+        await hass.async_block_till_done()
+        assert not session.blocked and session.journal.record.status == "unconfirmed"
+        assert command_state(hass) == ("reconciled", "boost")
+        assert hass.states.is_state(switch, "unavailable")
+        attrs = hass.states.get(active).attributes
+        assert attrs["operating_limit"] == "mode"
+        assert attrs["requested_level"] == attrs["controller_level"] == 2
+        # A local return to Comfort needs its own fresh Comfort target.
+        await receive(115, b"".join(cycle(COMFORT)))
+        assert hass.states.is_state(switch, "unavailable")
+        await receive(120, b"".join(cycle(COMFORT)))
+        assert hass.states.is_state(switch, "off")
+        assert hass.states.get(active).attributes["remaining_minutes"] == 0
+        assert "operating_limit" not in hass.states.get(active).attributes
+        assert (
+            session.confirmed == session.attempted == session.reservations_started == 0
+        )
+        writer.write.assert_not_called()
 
 
 async def test_cancelled_service_keeps_confirmation_but_cannot_continue(

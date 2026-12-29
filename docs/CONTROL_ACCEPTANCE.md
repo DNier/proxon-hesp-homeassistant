@@ -1,7 +1,7 @@
 # Stand der Bedienfunktionen bis 1.0
 
-Ausgangspunkt ist **v0.18.1**. Diese Übersicht trennt die Vorabversion
-**0.19.0** vom lokalen Stand für **0.19.1**. Eine simulierte Antwort prüft die Software. Die Anzeige
+Ausgangspunkt ist **v0.18.1**. Diese Übersicht beschreibt die Stände
+der Reihe **0.19.x**. Eine simulierte Antwort prüft die Software. Die Anzeige
 am Gerät, die tatsächliche Wirkung und der Betrieb nach einer Installation
 brauchen jeweils eigene Belege.
 
@@ -25,7 +25,15 @@ Für die [passive Prüfung der Empfangszeiten](DIAGNOSTICS.md#zeitfenster-und-au
 liegen inzwischen weitere Mitschnitte vor (Paket 4 unten).
 Der [begleitete Versuch](P2_CONTROL_QUALIFICATION.md#erster-begleiteter-ha-test-der-intensivlüftung)
 braucht eine eigene Freigabe und einen natürlich stehenden Verdichter.
-Der Betrieb mit laufendem Verdichter bleibt gesperrt.
+Das Schalten mit laufendem Verdichter bleibt gesperrt.
+
+### Intensivlüftung in 0.19.2
+
+Die [passive Anzeige](GETTING_STARTED.md#zeit-der-intensivlüftung-anzeigen)
+bleibt bei Verdichterlauf und ohne Bedienrecht nutzbar. Nach Unterbrechung
+kann die [lokale Übernahme in Eco Winter](P2_CONTROL_QUALIFICATION.md#passiver-abgleich-bei-abweichender-bde-bedienung)
+einen offenen Lüftungsauftrag klären. Der begleitete Ein- und Ausschaltversuch
+über HA und der Vergleich mit der lokalen Bedienung am BDE stehen aus.
 
 ### Lokaler Stand für 0.19.1
 
