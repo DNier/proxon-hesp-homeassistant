@@ -3,6 +3,26 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 1.0.0rc2 – Betriebsart und Vorwahl direkt am BDE lesen
+
+Diese **Vorabversion** ergänzt zwei manuelle Aktionen für die P2.
+Wähle unter Entwicklerwerkzeuge → Aktionen den P2-Eintrag. Du brauchst
+die jeweilige bestehende Freigabe und das Bedienrecht für die Entität.
+
+- **Betriebsart am BDE lesen** (`proxon_hesp.read_bde_mode`) vergleicht
+  die laufende Meldung mit einer direkten Antwort. Bisher sind nur die
+  direkten Codes für Komfort und Eco Winter zugeordnet.
+- **Vorwahl der Intensivlüftung am BDE lesen**
+  (`proxon_hesp.read_bde_boost_preset`) liest in Komfort die Vorwahl
+  auch bei laufendem Verdichter. Die Lüftung bleibt unverändert.
+  Nur 30 Minuten sind bisher direkt belegt.
+
+Beide Aktionen stellen höchstens eine Anfrage und benötigen ein sicheres
+Zeitfenster. Es gibt keine automatische Abfrage und keine zusätzlichen
+Schreibrechte. Die neuen Aktionen wurden in HA simuliert. Der Abgleich
+an der P2 steht aus. Die T300 bleibt unverändert. Behalte beim Update
+die vorhandenen Einträge und exportiere laufende Aufnahmen vor dem Neustart.
+
 ## 1.0.0rc1 – Wechsel von 0.24.0 und zurück
 
 Diese **Vorabversion** richtet sich an die P2 mit BDE und die T300 mit

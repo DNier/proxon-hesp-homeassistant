@@ -9,8 +9,11 @@ Das Projekt wird unabhängig von Zimmermann entwickelt. Der Hersteller
 unterstützt die [externe HESP-Auswertung](docs/MANUFACTURER_INFORMATION.md)
 nicht. [English overview](README.en.md)
 
-**1.0.0rc1 ist eine Vorabversion für die P2 mit BDE und die T300 mit
-Software 0038.** Für den [Wechsel von 0.24.0 und zurück](docs/CONTROL_UPGRADE.md#wechsel-zwischen-0240-und-100rc1)
+**1.0.0rc2 ist eine Vorabversion für die P2 mit BDE und die T300 mit
+Software 0038.** In HA kannst du jetzt die [Betriebsart am BDE
+abfragen](docs/GETTING_STARTED.md#betriebsart-am-bde-vergleichen) und die
+[Vorwahl der Intensivlüftung lesen](docs/GETTING_STARTED.md#zeit-der-intensivlüftung-anzeigen).
+Für den [bisherigen Wechsel zwischen 0.24.0 und RC1](docs/CONTROL_UPGRADE.md#wechsel-zwischen-0240-und-100rc1)
 behalte die vorhandenen Einträge. Exportiere P2-Aufnahmen vor dem Neustart.
 Die Bedienrechte bleiben einzeln wählbar. Die Vorwahl der Intensivlüftung
 änderst du am BDE. Die T300-Uhr lässt sich in HA nur vergleichen.

@@ -1305,6 +1305,26 @@
         }
       }
     },
+    "read_bde_mode": {
+      "name": "Betriebsart am BDE lesen",
+      "description": "Vergleicht eine Antwort des BDE (0191) mit der regulären Betriebsart. Erfordert die Freigabe und das Bedienrecht für die Betriebsart. Ändert keine Einstellung.",
+      "fields": {
+        "config_entry_id": {
+          "name": "P2",
+          "description": "Betroffener HESP-Eintrag."
+        }
+      }
+    },
+    "read_bde_boost_preset": {
+      "name": "Vorwahl der Intensivlüftung am BDE lesen",
+      "description": "Liest in Komfort einmal die Vorwahl (0195). Liefert bestätigte Minuten oder einen unbestätigten Code. Erfordert die Freigabe und das Bedienrecht für den Schalter der Intensivlüftung. Ändert keine Einstellung.",
+      "fields": {
+        "config_entry_id": {
+          "name": "P2",
+          "description": "Betroffener HESP-Eintrag."
+        }
+      }
+    },
     "read_bde_eco_level": {
       "name": "Eco-Auswahl am BDE lesen",
       "description": "Liest einmal die gespeicherte Wahl in Eco Winter oder Eco Sommer. Liefert den Rohwert von 0196, die zugeordnete Feststufe, die Anforderung und die Reglerstufe. Erfordert die Berechtigung für die Eco-Stufe. Ändert keine Einstellung.",

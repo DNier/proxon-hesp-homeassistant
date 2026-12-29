@@ -1,5 +1,13 @@
 # Stand der Bedienfunktionen bis 1.0
 
+### 1.0.0rc2 · Betriebsart und Vorwahl
+
+Die beiden neuen [Einzelabfragen](BDE_READBACKS.md) nutzen die bestehenden
+Freigaben. Die Antworten sind in HA simuliert. Am Gerät stehen der direkte
+Vergleich von `0191` in Eco Sommer, Ofen und Aus sowie der Vergleich von
+`0195` mit einer zweiten Vorwahl aus. Für eine Änderung der Betriebsart
+müssen die Auswirkungen auf die Freigaben gesondert belegt werden.
+
 ### 1.0.0rc1 ab 0.24.0
 
 Der Kandidat übernimmt die Bedienwege von 0.24.0. Die

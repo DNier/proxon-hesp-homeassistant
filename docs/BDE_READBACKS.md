@@ -3,11 +3,20 @@
 The P2 decoder observes direct responses to a BDE Comfort panel query.
 These are occasional replies. Passive diagnostics never initiate queries.
 A separately authorized [panel action](BDE_CONTROLS_UI.md) can read `0196`
-for an Eco level change, or `019A` for intensive ventilation. It
+for an Eco level change, or `019A` for intensive ventilation. Manual
+queries also cover the mode (`0191`) and boost preset (`0195`). HA
 never queries or writes `0192` or `019D`. The diagnostic snapshot alone
 cannot establish the sender of a query or confirm a change.
 A matching point number on another route, for example a controller
 temperature or room module value, is a different observation.
+
+With the mode grant and access to the mode selector, call
+`proxon_hesp.read_bde_mode` with the P2 `config_entry_id`. The response
+keeps the regular `mode` from `020A` separate from the direct `raw_0191`
+word. Only 2 and 3 have verified direct meanings in `readback_mode`.
+Other words leave that field null. The regular mode must remain stable.
+A known conflicting reply fails the comparison. Neither a match nor an
+unmapped code provides evidence of permission retention across transitions.
 
 All direct readings age from delivery to Home Assistant. Processing a
 backlog cannot extend their 30-second lifetime. A reply split across reads
@@ -179,6 +188,15 @@ immediately. A second direct reply on the same point in one delivery
 withdraws the displayed comparison or preset until a fresh reply arrives.
 The `0195` menu covers 30 to 120 in steps of five. A matching but unverified
 code is displayed separately, without treating it as a valid duration.
+
+The action `proxon_hesp.read_bde_boost_preset` takes a `config_entry_id`.
+It requires the P2 boost grant and access to the enabled switch. In Comfort
+with stable demand for level 3 (4 during boost), even while heating,
+it queries `0195` once. The result includes `mode`, `active` and `raw_0195`.
+Code 30 supplies `preset_readback_minutes`. Code 35 and other unverified
+menu codes supply only `unconfirmed_preset_code`. The unused field is null.
+A late or ambiguous reply fails the action, even with a cached preset.
+This read sends no SET and cannot start or extend a countdown.
 
 Version 0.19.1 also compares the last preset before a
 start, the last one during that run and the last one before the next

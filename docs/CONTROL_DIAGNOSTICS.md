@@ -18,7 +18,7 @@ belegt weder eine Gerätefunktion noch eine Schreibfreigabe.
 ## Welche Aktionen greifen auf das Gerät zu?
 
 Alle Namen in der Tabelle gehören zur Kategorie `proxon_hesp`. Die Tabelle
-beschreibt die 15 eigenen Aktionen der Integration. Für die Bedienelemente
+beschreibt die 17 eigenen Aktionen der Integration. Für die Bedienelemente
 wie Schalter und Zahlenfelder gelten die separaten Freigaben der
 [P2](BDE_CONTROLS_UI.md) und der [T300](T300.md#t300-bedienen-oder-prüfen).
 
@@ -26,6 +26,8 @@ wie Schalter und Zahlenfelder gelten die separaten Freigaben der
 |---|---|
 | `mark_observation`, `start_event_capture` | Markierung oder Aufnahme für den laufenden P2-Empfang. Keine Geräteabfrage. |
 | `get_p2_receive_timing` | Zeigt den bisherigen P2-Empfang. Optional misst `observe_readiness` 15 Sekunden lang die [lokale Wartezeit](DIAGNOSTICS.md#empfangszeiten-der-p2). `observe_boost_sequence` vergleicht 45 Sekunden lang zusätzlich die [Zeitfenster der Intensivlüftung](DIAGNOSTICS.md#vier-zeitfenster-für-die-intensivlüftung). Nur für Administratoren, ohne Geräteabfrage. |
+| `read_bde_mode` | Vergleicht einmal die BDE-Antwort mit der Betriebsart im laufenden Empfang. Ändert weder Modus noch Freigaben. |
+| `read_bde_boost_preset` | Liest in Komfort einmal die Vorwahl. Startet keine Lüftung und verändert keinen Timer. |
 | `read_bde_eco_level` | Liest in Eco Winter oder Eco Sommer einmal die gespeicherte Wahl am BDE und zeigt Anforderung und Reglerstufe separat. Sendet keinen Stellbefehl und hebt keine Sperre auf. |
 | `read_bde_permissions` | Fragt in Komfort beide Freigaben einmalig ab. Kann einen offenen Wärmeelementauftrag abgleichen. Sendet keinen Stellbefehl. |
 | `set_bde_mode` | Prüft die Felder der Zielbetriebsart. Kann mit eigener Berechtigung die Wärmeelementfreigabe in Komfort ändern. Bei ungeklärtem Wechsel oder abweichender Kühlwahl entfällt der gesamte Auftrag. |

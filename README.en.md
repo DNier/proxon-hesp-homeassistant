@@ -7,8 +7,10 @@ the system.
 
 This is an independent community project. [Deutsche Hauptdokumentation](README.md)
 
-**1.0.0rc1 is a pre-release for the P2 with BDE and the T300 with
-software 0038.** Keep your existing entries when upgrading from 0.24.0
+**1.0.0rc2 is a pre-release for the P2 with BDE and the T300 with
+software 0038.** Two [manual panel queries](docs/BDE_READBACKS.md)
+let you compare the operating mode and inspect the boost preset.
+Keep your existing entries when upgrading from 0.24.0
 or rolling back. Export P2 recordings before restarting Home Assistant.
 Permissions remain individually selectable. Set the intensive ventilation
 preset on the BDE. T300 clock checks are read-only.

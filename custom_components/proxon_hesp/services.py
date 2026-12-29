@@ -154,6 +154,28 @@ def async_register_services(hass: HomeAssistant) -> None:
             translation_domain=DOMAIN, translation_key="entry_not_loaded"
         )
 
+    async def read_bde_mode(call: ServiceCall) -> ServiceResponse:
+        return await panel_for_call(call).read_mode(call.context)
+
+    hass.services.async_register(
+        DOMAIN,
+        "read_bde_mode",
+        read_bde_mode,
+        schema=vol.Schema({vol.Required("config_entry_id"): str}),
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+
+    async def read_bde_boost_preset(call: ServiceCall) -> ServiceResponse:
+        return await panel_for_call(call).read_boost_preset(call.context)
+
+    hass.services.async_register(
+        DOMAIN,
+        "read_bde_boost_preset",
+        read_bde_boost_preset,
+        schema=vol.Schema({vol.Required("config_entry_id"): str}),
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+
     async def read_bde_eco_level(call: ServiceCall) -> ServiceResponse:
         return await panel_for_call(call).read_eco_level(call.context)
 

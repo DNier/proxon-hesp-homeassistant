@@ -1406,6 +1406,8 @@ def _check_action_upgrade(baseline, actions, stage):
         "get_p2_receive_timing",
         "reconcile_bde_eco_level",
         "read_bde_permissions",
+        "read_bde_mode",
+        "read_bde_boost_preset",
         "read_bde_eco_level",
         "set_bde_mode",
     }

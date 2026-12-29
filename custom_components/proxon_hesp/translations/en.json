@@ -1305,6 +1305,26 @@
         }
       }
     },
+    "read_bde_mode": {
+      "name": "Read the operating mode from the panel",
+      "description": "Compares a single panel reply (0191) with the regular mode report. Requires the mode grant and access to the mode selector. Changes no settings.",
+      "fields": {
+        "config_entry_id": {
+          "name": "P2",
+          "description": "The affected HESP entry."
+        }
+      }
+    },
+    "read_bde_boost_preset": {
+      "name": "Read the boost preset from the panel",
+      "description": "Reads the preset (0195) once in Comfort. Returns verified minutes or an unconfirmed code. Requires the boost grant and permission to control the boost switch. Changes no settings.",
+      "fields": {
+        "config_entry_id": {
+          "name": "P2",
+          "description": "The affected HESP entry."
+        }
+      }
+    },
     "read_bde_eco_level": {
       "name": "Read Eco selection from the panel",
       "description": "Reads the panel once in Eco winter or summer. Returns the raw 0196 value, mapped fixed level, demand and controller level. Requires the Eco control permission. Changes no settings.",
