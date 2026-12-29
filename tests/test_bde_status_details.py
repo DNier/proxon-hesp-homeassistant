@@ -40,13 +40,16 @@ async def test_old_gateway_does_not_hide_new_requests(
         entry, options={REF: True, **ALL, CONF_P2_BINDING: binding_for(entry)}
     )
     monkeypatch.setattr(replay, "create_entry", lambda *_: entry)
-    async with replay.replay(hass, monkeypatch, ECO3) as (session, writer, _):
+    async with replay.replay(hass, monkeypatch, ECO3) as (session, writer, receive):
         assert command_state(hass) == ("idle", None)
+        await receive(101, reply(0x19A, 1))
         with pytest.raises(HomeAssistantError) as err:
             await select(hass, "mode", "comfort", Context())
-        assert err.value.translation_key == "bde_control_mode_preservation"
+        assert err.value.translation_key == "bde_control_panel_conflict"
         assert command_state(hass) == ("refused", "mode")
         assert "resolution" not in status(hass).attributes
+        assert status(hass).attributes["refusal_reason"] == "intensive_ventilation"
+        await receive(102, b"".join(replay.cycle(ECO3)))
         context = Context()
         await select(hass, "mode", "eco_winter", context)
         assert command_state(hass) == ("unchanged", "mode")
@@ -59,13 +62,16 @@ async def test_old_gateway_does_not_hide_new_requests(
 async def test_status_distinguishes_different_refusals_and_clears_on_new_result(
     panel, hass
 ):
+    await panel.receive(100.5, reply(0x19A, 1))
     for key, option, reason in [
-        ("mode", "comfort", "mode_preservation"),
+        ("mode", "comfort", "intensive_ventilation"),
         ("eco_level", "3", "eco_unknown"),
     ]:
         with pytest.raises(HomeAssistantError):
             await select(hass, key, option, Context())
         assert status(hass).attributes["refusal_reason"] == reason
+        if key == "mode":
+            await panel.receive(100.8, b"".join(replay.cycle(ECO3)))
     await panel.receive(101, reply(0x196, 3))
     await panel.select(3)
     assert status(hass).state == "unchanged"

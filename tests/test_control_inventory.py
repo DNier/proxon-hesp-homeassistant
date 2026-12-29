@@ -128,8 +128,8 @@ CLOCK = {
 }
 BDE = {
     "select": {"bde_control_mode", "bde_control_eco_level"},
-    "number": {"bde_control_target"},
-    "switch": {"bde_control_boost", "bde_control_ptc"},
+    "number": {"bde_control_target", "bde_control_duration"},
+    "switch": {"bde_control_boost", "bde_control_ptc", "bde_control_cooling"},
 }
 TANK = {
     "sensor": {
@@ -200,7 +200,9 @@ async def test_panel_inventory_includes_disabled_entities_and_retirements(hass, 
         for old, replacements in RAW_SENSOR_REPLACEMENTS.items():
             assert ("sensor", old) not in rows
             assert set(replacements) <= PANEL["sensor"]
-        assert ALL.keys() == {key for _, key in inventory(BDE)}
+        assert ALL.keys() | {"bde_control_duration"} == {
+            key for _, key in inventory(BDE)
+        }
         command.assert_not_awaited()
 
 
@@ -262,6 +264,7 @@ OPTIONS = {
     "t300": {
         "t300_extra_readings",
         "t300_clock_after_gap",
+        "t300_clock_auto_sync",
         "t300_clock_dst",
         "t300_reference_reset",
         *INACTIVE,
@@ -345,7 +348,9 @@ async def test_tank_menu_distinguishes_legacy_and_active_grants(hass, saved, ste
             summary["legionella_config"] = "✓ → –"
         review = await flow.async_configure(form["flow_id"], choice)
         check_form(review, "t300_controls")
-        assert review["description_placeholders"] == summary
+        assert review["description_placeholders"] == summary | dict.fromkeys(
+            c.T300_CLOCK_CHECKS, "– → –"
+        )
     assert item.options == saved
 
 
@@ -417,11 +422,9 @@ def test_inventory_localized_without_exposing_dormant_clock(language):
     described = inventory(PANEL, RAW, LOCAL, CLOCK, BDE, TANK, TANK_DERIVED)
     for pair in tank_pairs():
         described.update(pair)
-    # The release registers neither the clock placeholder nor the isolated
-    # duration trial. The latter uses the existing switch permission.
+    # Duration uses the existing boost switch permission.
     assert inventory(labels["entity"]) == described | {
         ("datetime", "t300_device_datetime"),
-        ("number", "bde_control_duration"),
     }
     target = labels["entity"]["sensor"]["target_temperature"]["state_attributes"]
     assert (

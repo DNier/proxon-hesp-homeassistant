@@ -73,7 +73,7 @@ def test_route_selectors_length_and_checksum_must_match():
     assert decoder.stats.checksum_rejected == decoder.stats.bde_mode_replies == 1
 
 
-@pytest.mark.parametrize("code", (0, 1, 4, 5, 0x102, 0x200, 0x300, 0xFFFF))
+@pytest.mark.parametrize("code", (5, 0x102, 0x200, 0x300, 0xFFFF))
 def test_unconfirmed_code_clears_only_the_mode_snapshot(code):
     panel = BdeDisplay(p2_reference=True)
     now = 100

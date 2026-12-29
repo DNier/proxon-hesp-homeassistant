@@ -32,9 +32,9 @@ async def _change_and_echo(panel, before, after):
     [
         (COMFORT, COOLER, COMFORT, "21.0"),
         (COOLER, COMFORT, COOLER, "20.5"),
-        (COMFORT, COOLER, replace(COMFORT, target=22.0), "unavailable"),
+        (COMFORT, COOLER, replace(COMFORT, target=22.0), "22.0"),
     ],
-    ids=["return-to-21", "return-to-20.5", "outside-write-range"],
+    ids=["return-to-21", "return-to-20.5", "new-target-22"],
 )
 async def test_manual_override_at_readback_resolves_passively_on_same_link(
     panel, before, after, manual, control

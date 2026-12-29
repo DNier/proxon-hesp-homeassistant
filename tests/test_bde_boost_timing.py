@@ -7,7 +7,6 @@ from math import nextafter
 from types import SimpleNamespace
 
 import pytest
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
 from custom_components.proxon_hesp import coordinator
@@ -443,11 +442,11 @@ async def test_boost_switch_shows_time_without_optional_sensors(
         active = registry.async_get_entity_id(
             "binary_sensor", DOMAIN, "panel_intensive_ventilation"
         )
-        # A compressor start removes the switch, not the current run.
+        # A compressor start leaves the current fan state and estimate intact.
         await receive(173.5, b"".join(cycle(replace(BOOST, rpm=2650.0))))
-        assert hass.states.is_state(switch, "unavailable")
+        assert hass.states.is_state(switch, "on")
         observed = hass.states.get(active).attributes
-        assert observed["operating_limit"] == "compressor"
+        assert "operating_limit" not in observed
         assert observed["remaining_minutes"] == 29
         assert observed["duration_at_start_minutes"] == 30
         # Stopping and restarting locally cannot transfer the HA estimate.
@@ -459,8 +458,7 @@ async def test_boost_switch_shows_time_without_optional_sensors(
         assert observed["time_status"] == "active_unknown"
         assert "remaining_minutes" not in observed
         assert "duration_at_start_minutes" not in observed
-        with pytest.raises(HomeAssistantError):
-            await session.runtime.async_bde_control("boost", False)
+        await session.runtime.async_bde_control("boost", True)
         assert not session.reservations_started
         writer.write.assert_not_called()
 
@@ -481,8 +479,8 @@ async def test_passive_boost_reports_operating_limits_and_late_stage(
         await receive(101, reply(0x195, 30))
         assert attrs()["preset_readback_minutes"] == 30
         await receive(102, cycle(replace(COMFORT, target=20.5))[53])
-        assert hass.states.is_state(switch, "unavailable")
-        assert attrs()["operating_limit"] == "target"
+        assert hass.states.is_state(switch, "off")
+        assert "operating_limit" not in attrs()
         await receive(103, cycle(COMFORT)[53] + cycle(BOOST)[67])
         assert attrs()["operating_limit"] == "level"
         await receive(104, cycle(BOOST)[69])
@@ -526,7 +524,7 @@ async def test_time_and_levels_remain_visible_without_control_grant(
         await receive(102, b"".join(cycle(replace(COMFORT, rpm=2650.0))))
         attrs = hass.states.get(active).attributes
         assert attrs["requested_level"] == attrs["controller_level"] == 3
-        assert attrs["operating_limit"] == "compressor"
+        assert "operating_limit" not in attrs
         assert attrs["preset_readback_minutes"] == 30
         assert attrs["remaining_minutes"] == 0
         await receive(131, b"".join(cycle(BOOST)))

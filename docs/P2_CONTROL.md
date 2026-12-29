@@ -1,0 +1,69 @@
+# P2-Bedienung ab 1.0.0rc3
+
+Unter **Einstellungen → Geräte & Dienste → PROXON HESP → Konfigurieren**
+den P2-Eintrag auswählen und die BDE-Bedienung öffnen. Sechs Rechte sind
+einzeln wählbar. Bestehende Rechte bleiben erhalten. Die Kühlfreigabe
+ist nach einem Update zunächst deaktiviert.
+
+| Betriebsart | Wärmeelemente | Aktive Kühlung | Zentrales Soll | Lüftung |
+| --- | --- | --- | --- | --- |
+| Komfort | Ja/Nein | Ja/Nein | 18–30 °C | Intensivlüftung |
+| Eco Winter | Ja/Nein | entfällt | 18–30 °C | feste Stufe 1–4 |
+| Eco Sommer | entfällt | Ja/Nein | 18–30 °C | feste Stufe 1–4 |
+| Ofen | Ja/Nein | entfällt | 18–30 °C | am BDE |
+| Aus | entfällt | entfällt | entfällt | entfällt |
+
+Ein fehlender Messwert bleibt unbekannt. „Entfällt“ beschreibt eine im
+Menü fehlende Frage. Die Freigabe für Wärmeelemente sagt nichts darüber
+aus, ob gerade ein Heizelement eingeschaltet ist.
+
+## Betriebsart und Freigaben
+
+Der Moduswähler ändert nur die Betriebsart. Für die Kombination gibt es
+die Aktion **proxon_hesp.set_bde_mode**. Beispiel für einen Wechsel auf
+Eco Winter mit ausdrücklicher Freigabe der Wärmeelemente
+
+```yaml
+action: proxon_hesp.set_bde_mode
+data:
+  config_entry_id: "DEIN_P2_EINTRAG"
+  mode: eco_winter
+  heat_elements: true
+```
+
+Ohne `mode` gilt das aktuelle Menü. Gültige Modi sind `comfort`,
+`eco_winter`, `eco_summer`, `stove` und `off`. Mit `active_cooling` kann
+die Kühlfreigabe im passenden Zielmenü mitgegeben werden. Für jedes
+angegebene Feld ist das zugehörige Bedienrecht erforderlich. Ausgelassene
+Freigaben lösen keinen Schreibbefehl aus.
+
+Die Schritte laufen einzeln in der Reihenfolge Betriebsart, Wärmeelemente,
+Kühlung. HA liest beide Freigaben vor und nach einem Moduswechsel und
+vergleicht die direkten Antworten. Ein lokaler Eingriff oder eine fehlende
+Bestätigung beendet die Folge. Bereits ausgeführte Schritte bleiben bestehen.
+Prüfe dann die aktuelle Anzeige am BDE. Mit `proxon_hesp.read_bde_permissions`
+kannst du die Werte erneut lesen und eine offene Freigabe klären.
+
+## Sollwert und Lüftung
+
+Der zentrale Sollwert ist in Schritten von 0,5 °C einstellbar. Während der
+Intensivlüftung bleiben Modus, Freigaben, Sollwert und Eco-Stufe gesperrt.
+Der Verdichter darf laufen. Ein geeignetes Zeitfenster und aktuelle Werte
+sind weiterhin erforderlich. Bei fehlender Bestätigung sendet HA keinen
+zweiten Stellbefehl.
+
+- [Eco-Auswahl](BDE_ECO.md) trennt gespeicherte Stufe, Anforderung und
+  Reglerstufe. Auto und Wochenprogramm werden weiter am BDE gewählt.
+- [Intensivlüftung](BDE_BOOST.md) hat ein gemeinsames Bedienrecht für
+  Schalter und Dauer. Vor dem Ändern der Dauer einmal
+  `proxon_hesp.read_bde_boost_preset` aufrufen. Die Restzeit ist geschätzt.
+
+## Nachweis am Referenzgerät
+
+Die P2 meldete alle fünf Betriebsarten über 020A. Direkte Wechsel zwischen
+Komfort und Eco Winter, Sollwerte von 20,5 und 21 °C und die Wärmeelemente
+über 023F mit Kontrolle an 028F wurden am Referenzgerät beobachtet.
+Die weiteren Moduscodes, die Daueränderung über 0195, die direkte
+Kühlfreigabe über 022A sowie der Erhalt beider Freigaben beim Moduswechsel
+sind in diesem Kandidaten zunächst durch Simulation abgedeckt.
+Die Rückmeldung 022C zur Kühlung ist ein eigener Messwert.

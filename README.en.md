@@ -7,14 +7,10 @@ the system.
 
 This is an independent community project. [Deutsche Hauptdokumentation](README.md)
 
-**1.0.0rc2 is a pre-release for the P2 with BDE and the T300 with
-software 0038.** Two [manual panel queries](docs/BDE_READBACKS.md)
-let you compare the operating mode and inspect the boost preset.
-Keep your existing entries when upgrading from 0.24.0
-or rolling back. Export P2 recordings before restarting Home Assistant.
-Permissions remain individually selectable. Set the intensive ventilation
-preset on the BDE. Administrators can [set the T300 hour and minute](docs/T300.md#t300-uhr-auf-ha-zeit-stellen)
-to local Home Assistant time with a separate confirmation.
+**1.0.0rc3 is a pre-release for the P2 with BDE and T300 software 0038.**
+It adds separate permissions for heating elements and active cooling,
+a boost duration control and optional [T300 clock correction](docs/T300.md#uhr-automatisch-stellen).
+Keep the existing entries and export recordings before restarting HA.
 
 Check the [release notes](RELEASE_NOTES.md) for your installed version.
 
@@ -166,30 +162,12 @@ For the HESP profile:
   [stored Eco choice and fan levels](docs/BDE_READBACKS.md#p2-fan-level-readbacks).
   A difference between request and controller is displayed without any
   automatic adjustment.
-- [Experimental P2 controls](docs/BDE_CONTROLS_UI.md) have five independent
-  permissions. HA blocks mode changes, including those from automations.
-  It is unclear whether heating element and active cooling permissions persist
-  across a mode change. Change mode on the BDE and check both permissions there.
-  Select **fixed levels 1–4** in Eco winter or summer. Use
-  `proxon_hesp.read_bde_eco_level` to compare the stored level with demand
-  and controller feedback. Use the BDE for Auto and the weekly schedule.
-  In Comfort, adjust the central **target
-  to 20.5 or 21.0 °C** and switch **intensive ventilation** with a preset
-  duration of 30 minutes. Changes require a stopped compressor, both defrost
-  and changeover valves reported **off**, and a suitable communication window.
-  Fan level and intensive ventilation also require a **21.0 °C** target.
-  To change the target, the requested level must be 3 and the measured room
-  temperature must be between 20.5 and 22 °C. Turn off intensive ventilation
-  before changing the target or fan level. The Home Assistant control path
-  has been tested offline only.
-  If the compressor starts during intensive ventilation, use the BDE to
-  end intensive ventilation early if needed.
-- **Allow heating elements (Comfort)** adds a separate switch for the central
-  permission. It requires level 3, 21 °C, compressor stopped, intensive ventilation
-  off and cooling allowed. The operating mode attributes distinguish Yes, No,
-  Unknown and Not applicable for all five modes. They do not indicate heat output.
-  See [operation and limits](docs/BDE_CONTROLS_UI.md#heating-elements-in-comfort)
-  for `proxon_hesp.read_bde_permissions` and `proxon_hesp.set_bde_mode`.
+- [P2 controls](docs/P2_CONTROL.md) support all five modes, a central
+  18–30 °C target, [fixed Eco levels 1–4](docs/BDE_ECO.md) and
+  [boost with a preset and estimated remaining time](docs/BDE_BOOST.md).
+  Leave Auto and the weekly schedule on the panel. Mode changes compare the
+  stored heating and cooling choices. Only explicit choices issue commands
+  for those permissions. Review the field evidence before enabling controls.
 - Optionally compare T3 with an independent outdoor temperature sensor selected
   in the HESP options. Enable **Fresh air deviation** on the device. Only
   fresh readings with a running supply fan count towards the comparison.

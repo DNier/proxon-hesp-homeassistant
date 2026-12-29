@@ -8,12 +8,14 @@ from copy import deepcopy
 from pathlib import Path
 
 import pytest
+import voluptuous as vol
 import yaml
 from homeassistant.core import Context
 from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers import selector
+from homeassistant.helpers import selector, service
 from homeassistant.helpers.script import Script, async_validate_actions_config
+from homeassistant.setup import async_setup_component
 
 from custom_components.proxon_hesp.const import DOMAIN
 from tests import test_bde_ha_replay as replay
@@ -342,6 +344,37 @@ def test_bde_result_uses_only_existing_entities_and_localized_fields():
             expected["options"]
         )
         assert language["exceptions"]["bde_result_missing"]["message"]
+
+
+async def test_result_schema_normalizes_all_panel_choices(hass):
+    assert await async_setup_component(hass, DOMAIN, {})
+    schema = hass.services.async_services_for_domain(DOMAIN)[
+        "require_bde_result"
+    ].schema
+    targets = [f"{i / 2:.1f}" for i in range(36, 61)]
+    aliases = {f"target_{value.replace('.', '_')}": value for value in targets}
+    actions = (await service.async_get_all_descriptions(hass))[DOMAIN]
+    fields = actions["require_bde_result"]["fields"]
+    options = fields["expected"]["selector"]["select"]["options"]
+    assert set(options) == {
+        "on",
+        "off",
+        "1",
+        "2",
+        "3",
+        "4",
+        "comfort",
+        "eco_winter",
+        "eco_summer",
+        "stove",
+        *aliases,
+    }
+    for value in [*options, *targets]:
+        data = schema({"control": "number.target", "expected": value})
+        assert data["expected"] == aliases.get(value, value)
+    for invalid in ("17.5", "20.25", "30.5", "target_31_0", "auto", True):
+        with pytest.raises(vol.Invalid):
+            schema({"control": "number.target", "expected": invalid})
 
 
 @pytest.mark.parametrize(

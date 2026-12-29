@@ -103,7 +103,8 @@
               "target": "Central target temperature",
               "eco_level": "Fixed Eco fan level",
               "duration": "Intensive ventilation preset",
-              "ptc": "Heating elements"
+              "ptc": "Heating elements",
+              "cooling": "Active cooling"
             }
           },
           "boost_request": {
@@ -737,6 +738,9 @@
       },
       "bde_control_ptc": {
         "name": "BDE heating element permission"
+      },
+      "bde_control_cooling": {
+        "name": "BDE active cooling permission"
       }
     },
     "binary_sensor": {
@@ -774,9 +778,9 @@
             "state": {
               "missing": "Waiting for current readings",
               "mode": "Switching only supported in Comfort",
-              "compressor": "Switching with the compressor running is unverified",
+              "compressor": "Invalid compressor speed",
               "valves": "Valve state outside the verified range",
-              "target": "Switching verified only at a target of 21 °C",
+              "target": "Invalid temperature target",
               "level": "Requested level does not match the intensive ventilation flag"
             }
           },
@@ -869,7 +873,7 @@
         "name": "Intensive ventilation · Preset"
       },
       "bde_control_target": {
-        "name": "BDE Comfort target temperature",
+        "name": "Central BDE target temperature",
         "state_attributes": {
           "panel_target_c": {
             "name": "Last panel target readback in °C"
@@ -893,8 +897,11 @@
       "bde_control_mode": {
         "name": "BDE operating mode",
         "state": {
+          "off": "Off",
+          "eco_summer": "Eco summer",
+          "eco_winter": "Eco winter",
           "comfort": "Comfort",
-          "eco_winter": "Eco winter"
+          "stove": "Stove"
         }
       },
       "bde_control_eco_level": {
@@ -948,7 +955,8 @@
           "remove_clock_minute": "Remove inactive minute permission (D06)",
           "remove_inactive_legionella": "Remove inactive legionella permission (D04)",
           "t300_clock_after_gap": "Check clock after a reading gap",
-          "t300_clock_dst": "Check clock at daylight saving changes"
+          "t300_clock_dst": "Check clock at daylight saving changes",
+          "t300_clock_auto_sync": "Automatically correct a clear clock difference"
         },
         "data_description": {
           "t300_reference_reset": "Reset only after resolving the cause. The entry stays disabled.",
@@ -957,8 +965,9 @@
           "t300_reference_recovery": "While running, Home Assistant waits between 30 seconds and 5 minutes. Without this option, reading stops after three consecutive failed cycles. Saved locks remain in effect.",
           "t300_select_all": "Selects all seven settings for review. Clock permissions are unaffected.",
           "t300_extra_readings": "Shows the heater setpoint, display standby delay, Legionella setting and PV priority. Controls, automatic reconnection and either clock check also enable these readings.",
-          "t300_clock_after_gap": "Read the clock twice after a gap of at least five minutes and two stable polls. Enables additional readings. Leaves the clock unchanged.",
-          "t300_clock_dst": "Compare the clock twice at 04:15 local time on the day the clocks change. Enables additional readings. Leaves the clock unchanged."
+          "t300_clock_after_gap": "Read the clock twice after a gap of at least five minutes and two stable polls. Enables additional readings.",
+          "t300_clock_dst": "Compare the clock twice at 04:15 local time on the day the clocks change. Enables additional readings.",
+          "t300_clock_auto_sync": "Applies only to selected clock checks in the combined control profile. Sets the hour and minute to local HA time. The date and weekday must match. Automatic correction still needs verification on a physical tank."
         }
       },
       "t300_restore_readonly": {
@@ -970,27 +979,29 @@
       },
       "t300_controls": {
         "title": "T300 · Confirm selection",
-        "description": "**Current → after saving**  \n✓ allowed · – blocked\n\n{operation_enabled} A · Operation  \n{target_temperature} B · Water target temperature  \n{boost_configured} C · BOOST  \n{heat_rod_target} D01 · Heat rod target temperature  \n{display_standby} D03 · Display standby  \n{legionella_config} D04 · Legionella function  \n{pv_priority_configured} D05 · PV priority\n\nHome Assistant uses provisional input limits for D01 (20–70 °C) and D03 (1–300 min). These limits have not yet been verified on the tank.\n\nCheck existing automations. D04 can activate high-temperature operation. History and command records are retained.",
+        "description": "**Current → after saving**  \n✓ allowed · – blocked\n\n{operation_enabled} A · Operation  \n{target_temperature} B · Water target temperature  \n{boost_configured} C · BOOST  \n{heat_rod_target} D01 · Heat rod target temperature  \n{display_standby} D03 · Display standby  \n{legionella_config} D04 · Legionella function  \n{pv_priority_configured} D05 · PV priority  \n{t300_clock_after_gap} D06 · Set clock after a reading gap  \n{t300_clock_dst} D06 · Set clock at daylight saving changes\n\nHome Assistant uses provisional input limits for D01 (20–70 °C) and D03 (1–300 min). These limits have not yet been verified on the tank.\n\nCheck existing automations. D04 can activate high-temperature operation. History and command records are retained.",
         "data": {
           "confirm": "Apply these changes"
         }
       },
       "bde_controls": {
         "title": "P2 · BDE controls (experimental)",
-        "description": "Only for a P2 with LT-ZIM V1.6 and BDE Comfort. Your choices also apply to automations, including permission to enable heating elements. Mode changes remain blocked. Saving sends nothing. Clear a checkbox to revoke that permission. Controls require the compressor to be stopped. Except for target adjustments, the target must be 21.0 °C. End intensive ventilation on the BDE if the switch is unavailable.",
+        "description": "For P2 with LT-ZIM V1.6 and BDE Comfort. Select the controls you want to enable, including for automations. Saving sends no commands. Stop intensive ventilation before other changes. Local panel operation takes priority.",
         "data": {
-          "bde_control_mode": "Operating mode (change on the BDE only)",
+          "bde_control_mode": "Change operating mode",
           "bde_control_eco_level": "Change fixed fan level (Eco winter and summer, 1 to 4)",
-          "bde_control_target": "Change central target temperature (Comfort, 20.5 or 21.0 °C)",
-          "bde_control_boost": "Switch intensive ventilation (Comfort, 30 min preset)",
-          "bde_control_ptc": "Allow heating elements (Comfort)"
+          "bde_control_target": "Change central target temperature (18 to 30 °C)",
+          "bde_control_boost": "Switch intensive ventilation and set its duration (Comfort)",
+          "bde_control_ptc": "Change heating element permission",
+          "bde_control_cooling": "Change active cooling permission"
         },
         "data_description": {
-          "bde_control_mode": "The selector shows Comfort or Eco winter. Even with this permission, Home Assistant blocks mode changes because it is unclear whether the heating element and active cooling permissions are preserved.",
+          "bde_control_mode": "Comfort, Eco winter, Eco summer, Stove or Off. Selecting a mode alone sends no change to the permissions.",
           "bde_control_eco_level": "The selector shows demand. Its details show the controller level and the level read directly from the panel. Use the panel for Auto and the weekly schedule.",
-          "bde_control_boost": "On and off require 30 minutes. Use the panel to set the preset from 30 to 120 minutes in five-minute steps.",
-          "bde_control_target": "Requires a measured room temperature from 20.5 to 22 °C.",
-          "bde_control_ptc": "Allows automations to change the central heating element permission. Requires level 3, 21 °C, intensive ventilation off, compressor stopped and cooling allowed. Does not indicate heating power."
+          "bde_control_boost": "Allows automations to switch intensive ventilation and set a preset of 30 to 120 minutes in five-minute steps. Read the panel preset before changing it. Preset changes have only been tested in simulation.",
+          "bde_control_target": "In all modes except Off, in 0.5 °C steps. Room thermostats are unaffected.",
+          "bde_control_ptc": "In Comfort, Eco winter and Stove. This permission indicates whether heating elements may be used.",
+          "bde_control_cooling": "In Comfort and Eco summer. This permission allows active cooling when needed."
         }
       }
     },
@@ -999,6 +1010,7 @@
       "invalid_input": "Enter a valid value.",
       "t300_acquisition_active": "T300 acquisition is running. Try again after it completes.",
       "t300_reference_reset_requires_disabled": "Disable the entry before clearing the reading lock.",
+      "t300_clock_auto_requirements": "Select at least one clock check and one T300 setting for the combined control profile.",
       "t300_keep_profile": "Remove inactive options separately from other changes.",
       "invalid_outdoor_temperature_sensor": "Select an independent, enabled temperature sensor in °C or °F.",
       "confirmation_required": "Confirm this choice to continue.",
@@ -1290,8 +1302,8 @@
       }
     },
     "read_bde_permissions": {
-      "name": "Read BDE permissions in Comfort",
-      "description": "Reads mode, cooling and heating element permissions once. Requires the heating element control grant and cooling allowed. Reconciles an unresolved heating element command without repeating it.",
+      "name": "Read BDE permissions",
+      "description": "Read the stored choices once. An unresolved permission change can be checked without repeating it.",
       "fields": {
         "config_entry_id": {
           "name": "P2 entry"
@@ -1300,22 +1312,22 @@
     },
     "set_bde_mode": {
       "name": "Check and apply BDE mode and permissions",
-      "description": "Only heating elements in Comfort can be changed. Mode and cooling are checked. Omitted settings are preserved. An unverified transition stops the whole request.",
+      "description": "Apply only the supplied settings. Check the target menu and compare stored permissions before and after each change. Stop on any conflict.",
       "fields": {
         "config_entry_id": {
           "name": "P2 entry"
         },
         "mode": {
           "name": "Operating mode",
-          "description": "Leave empty to use the current mode. Change modes on the BDE."
+          "description": "Leave empty to keep the current mode."
         },
         "heat_elements": {
           "name": "Heating elements",
-          "description": "On the BDE in Comfort, Eco winter and Stove. HA changes are limited to Comfort."
+          "description": "For Comfort, Eco winter and Stove. Leave empty to preserve the choice."
         },
         "active_cooling": {
           "name": "Active cooling",
-          "description": "On the BDE in Comfort and Eco summer. In Comfort, Yes can be required as a condition. Change cooling on the BDE."
+          "description": "For Comfort and Eco summer. Leave empty to preserve the choice."
         }
       }
     },
@@ -1331,7 +1343,7 @@
     },
     "read_bde_boost_preset": {
       "name": "Read the boost preset from the panel",
-      "description": "Reads the preset (0195) once in Comfort. Returns verified minutes or an unconfirmed code. Requires the boost grant and permission to control the boost switch. Changes no settings.",
+      "description": "Reads the preset (0195) in minutes once in Comfort. Enables editing for 30 seconds and reconciles a pending preset change. Requires permission to control the boost switch. Changes no settings.",
       "fields": {
         "config_entry_id": {
           "name": "P2",
@@ -1341,7 +1353,7 @@
     },
     "read_bde_eco_level": {
       "name": "Read Eco selection from the panel",
-      "description": "Reads the panel once in Eco winter or summer. Returns the raw 0196 value, mapped fixed level, demand and controller level. Requires the Eco control permission. Changes no settings.",
+      "description": "Reads the saved Eco selection once in Comfort, Eco winter or Eco summer. Returns the raw 0196 value and mapped fixed level separately from current demand and controller level. Requires the Eco control permission. Changes no settings.",
       "fields": {
         "config_entry_id": {
           "name": "P2",
@@ -1536,12 +1548,37 @@
         "2": "Eco level 2",
         "3": "Eco level 3",
         "4": "Eco level 4",
-        "on": "Boost on",
-        "off": "Boost off",
+        "on": "On",
+        "off": "Off",
         "comfort": "Comfort",
         "eco_winter": "Eco winter",
         "target_20_5": "20.5 °C",
-        "target_21_0": "21.0 °C"
+        "target_21_0": "21.0 °C",
+        "eco_summer": "Eco summer",
+        "stove": "Stove",
+        "target_18_0": "18.0 °C",
+        "target_18_5": "18.5 °C",
+        "target_19_0": "19.0 °C",
+        "target_19_5": "19.5 °C",
+        "target_20_0": "20.0 °C",
+        "target_21_5": "21.5 °C",
+        "target_22_0": "22.0 °C",
+        "target_22_5": "22.5 °C",
+        "target_23_0": "23.0 °C",
+        "target_23_5": "23.5 °C",
+        "target_24_0": "24.0 °C",
+        "target_24_5": "24.5 °C",
+        "target_25_0": "25.0 °C",
+        "target_25_5": "25.5 °C",
+        "target_26_0": "26.0 °C",
+        "target_26_5": "26.5 °C",
+        "target_27_0": "27.0 °C",
+        "target_27_5": "27.5 °C",
+        "target_28_0": "28.0 °C",
+        "target_28_5": "28.5 °C",
+        "target_29_0": "29.0 °C",
+        "target_29_5": "29.5 °C",
+        "target_30_0": "30.0 °C"
       }
     },
     "t300_d04_display": {
@@ -1622,6 +1659,10 @@
       "title": "P2 controls locked for {name}",
       "description": "Home Assistant is waiting for a direct report of the stored Eco level and three matching cycles. If this remains unresolved, check the saved selection in the BDE fan menu. For fixed levels 1 to 4 with boost off, an administrator can run proxon_hesp.reconcile_bde_eco_level with operation ID {operation_id}. The action sends nothing."
     },
+    "bde_control_duration": {
+      "title": "Unconfirmed intensive ventilation preset on {name}",
+      "description": "Check the preset on the panel. In Comfort, run proxon_hesp.read_bde_boost_preset to read the stored value and clear the interlock. Home Assistant will not repeat the change."
+    },
     "bde_control_boost_stop_waiting": {
       "title": "Stop request for intensive ventilation on {name} unconfirmed",
       "description": "Check the BDE and stop intensive ventilation there if it is still running and you want to end it. Home Assistant will not retry. P2 controls stay locked until three consistent reporting cycles in Comfort mode. If the lock persists, check reception and the operating mode."
@@ -1632,7 +1673,11 @@
     },
     "bde_control_ptc": {
       "title": "{name} – Heating element permission unresolved",
-      "description": "Check the setting at the panel. Do not repeat the command. Under the original Comfort conditions use Read BDE permissions in Comfort. This reconciles the current setting while preserving the original uncertain result."
+      "description": "Check the heating element permission on the panel. Use proxon_hesp.read_bde_permissions to read the current setting. Do not repeat the command."
+    },
+    "bde_control_cooling": {
+      "title": "Cooling permission unconfirmed for {name}",
+      "description": "Check the cooling permission on the panel. Use proxon_hesp.read_bde_permissions to read the current setting. Do not repeat the command."
     }
   }
 }

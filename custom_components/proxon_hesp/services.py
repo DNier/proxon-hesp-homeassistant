@@ -28,7 +28,7 @@ from .const import (
 )
 from .coordinator import ProxonRuntime
 from .hesp.bde_mode import PanelSettings
-from .hesp.decoder import MODES
+from .hesp.decoder import BDE_TARGETS, MODES
 
 if TYPE_CHECKING:
     from . import ProxonConfigEntry
@@ -36,8 +36,10 @@ if TYPE_CHECKING:
 SERVICE_MARK_OBSERVATION = "mark_observation"
 SERVICE_START_EVENT_CAPTURE = "start_event_capture"
 # HA translation keys cannot contain periods. Keep existing YAML values and
-# the result payload in Celsius, and normalize only the two selector aliases.
-_TARGET_OPTIONS = {"target_20_5": "20.5", "target_21_0": "21.0"}
+# the result payload in Celsius, and normalize only the selector aliases.
+_TARGET_OPTIONS = {
+    f"target_{value:.1f}".replace(".", "_"): f"{value:.1f}" for value in BDE_TARGETS
+}
 SCHEMA = vol.Schema(
     {
         vol.Required("config_entry_id"): cv.string,
@@ -112,15 +114,12 @@ def async_register_services(hass: HomeAssistant) -> None:
                     vol.In(
                         (
                             "on",
-                            "off",
                             "1",
                             "2",
                             "3",
                             "4",
-                            "comfort",
-                            "eco_winter",
-                            "20.5",
-                            "21.0",
+                            *MODES.values(),  # Includes "off" for switches too.
+                            *_TARGET_OPTIONS.values(),
                         )
                     ),
                 ),
@@ -198,53 +197,33 @@ def async_register_services(hass: HomeAssistant) -> None:
         supports_response=SupportsResponse.OPTIONAL,
     )
 
-    async def set_bde_mode(call: ServiceCall) -> None:
+    async def set_bde_mode(call: ServiceCall) -> ServiceResponse:
         """Validate the entire target menu before reserving any single action."""
         session = panel_for_call(call)
         session.abort_result()
-        data = call.data
-        target = data.get("mode")
-        heat = data.get("heat_elements")
-        cooling = data.get("active_cooling")
-        current = session.panel_mode()
-        if current is None:
-            raise ServiceValidationError(
-                translation_domain=DOMAIN, translation_key="bde_control_unavailable"
+        changes = {
+            key: call.data[field]
+            for field, key in (
+                ("mode", "mode"),
+                ("heat_elements", "ptc"),
+                ("active_cooling", "cooling"),
             )
-        choices = PanelSettings(target or current).menu_choices()
-        if (heat is not None and "ptc" not in choices) or (
-            cooling is not None and "cooling" not in choices
-        ):
-            raise ServiceValidationError(
-                translation_domain=DOMAIN, translation_key="bde_mode_field"
-            )
-        if target is not None and target != current:
-            # There is no qualified preservation order in either direction.
-            raise ServiceValidationError(
-                translation_domain=DOMAIN,
-                translation_key="bde_control_mode_preservation",
-            )
-        if cooling is not None:
-            # An explicit matching choice is a condition, never a cooling SET.
-            if (
-                not cooling
-                or current != "comfort"
-                or not session.cooling_report_enabled()
-            ):
-                raise ServiceValidationError(
-                    translation_domain=DOMAIN, translation_key="bde_cooling_unverified"
-                )
-        if heat is not None:
-            await session.execute("ptc", heat, context=call.context)
-        elif cooling is not None:
-            # Verify the explicit value again in the bounded read-only exchange.
-            await session.read_permissions(call.context)
-        elif target is not None:
-            await session.execute("mode", target, context=call.context)
-        else:
+            if field in call.data
+        }
+        if not changes:
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="bde_control_invalid"
             )
+        target = changes.get("mode") or session.panel_mode()
+        if target is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="bde_control_unavailable"
+            )
+        if changes.keys() - {"mode"} - PanelSettings(target).menu_choices().keys():
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="bde_mode_field"
+            )
+        return await session.set_panel(changes, call.context)
 
     def choice(value):
         if type(value) is bool:
@@ -265,6 +244,7 @@ def async_register_services(hass: HomeAssistant) -> None:
                 vol.Optional("active_cooling"): choice,
             }
         ),
+        supports_response=SupportsResponse.OPTIONAL,
     )
 
     async def get_p2_receive_timing(call: ServiceCall) -> ServiceResponse:

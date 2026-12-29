@@ -12,6 +12,18 @@ from datetime import datetime
 
 from .checksum import checksum
 
+DEFROST_VALVE_WORDS = frozenset(
+    {
+        "25000000",
+        "27000000",
+        "a7000000",
+        "25020000",
+        "27020000",
+        "a7020000",
+        "e7000000",
+        "c7000000",
+    }
+)
 MODES = {0: "off", 1: "eco_summer", 2: "eco_winter", 3: "comfort", 4: "stove"}
 # Complete status words compared with the display, including Stove mode.
 # Do not extract a plausible level from an unverified status word.
@@ -140,9 +152,9 @@ def known_preset(value) -> bool:
     )
 
 
-# Only settings observed on this route. Regular 020A supports more modes.
-BDE_MODES = {code: MODES[code] for code in (2, 3)}
-BDE_TARGETS = (20.5, 21.0)
+# The P2 menu range is distinct from individual field observations.
+BDE_MODES = MODES.copy()
+BDE_TARGETS = tuple(i / 2 for i in range(36, 61))
 # Only 0196 encodes the fixed Eco choice. A fixed 4 does not imply boost.
 # 0192 and 019D retain their independently observed ranges.
 BDE_FAN_POINTS = {

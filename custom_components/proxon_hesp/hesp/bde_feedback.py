@@ -30,8 +30,8 @@ _ROOM = bytes.fromhex("1180002602000008")
 
 
 def room_in_range(value: float) -> bool:
-    """Room measurement observed during both validated target changes."""
-    return type(value) is float and 20.5 <= value <= 22.0
+    """Use the same plausible measurement range as the room sensor (0226)."""
+    return type(value) is float and -20 <= value <= 60
 
 
 def room_sample(frame: bytes) -> bool | None:

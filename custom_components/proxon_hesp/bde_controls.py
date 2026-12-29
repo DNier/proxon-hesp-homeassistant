@@ -10,12 +10,14 @@ from .const import (
     BDE_CONTROL_OPTIONS,
     CONF_P2_REFERENCE_DISPLAY,
     CONF_PROFILE,
+    DEFROST_VALVE_WORDS,
     DOMAIN,
     PROFILE,
 )
 from .endpoint import owns_endpoint
-from .hesp.bde_feedback import NORMAL_VALVES, room_in_range
-from .hesp.decoder import BDE_TARGET_KEY, ECO_LEVELS, ECO_MODES
+from .hesp.bde_feedback import room_in_range
+from .hesp.bde_mode import PanelSettings
+from .hesp.decoder import BDE_TARGET_KEY, BDE_TARGETS, ECO_LEVELS, ECO_MODES, MODES
 from .p2_binding import binding_matches
 
 # Shared prerequisites of bde_current_value. Access can also change without
@@ -34,6 +36,7 @@ _EXTRA_INPUTS = {
     "target": {"room_temperature", BDE_TARGET_KEY},
     "eco_level": {"bde_eco_selection"},
     "ptc": {"bde_permissions"},
+    "cooling": {"bde_permissions"},
 }
 BOOST_INPUTS = _COMMON_INPUTS | {"bde_boost_timer", BDE_CONTROL_OPTIONS["boost"]}
 
@@ -86,7 +89,7 @@ def visible_controls(runtime, entry) -> frozenset[str]:
 def bde_operating_conditions(runtime, key: str) -> bool:
     """Require the qualified starting word even after a known mode transition."""
     valves = runtime.control_input("raw_006c")
-    if valves is None or valves.value != NORMAL_VALVES.hex():
+    if valves is None or valves.value not in DEFROST_VALVE_WORDS:
         return False
     if key != "target":
         return True
@@ -95,11 +98,7 @@ def bde_operating_conditions(runtime, key: str) -> bool:
 
 
 def _boost_baseline(runtime) -> tuple[bool | None, str | None]:
-    """Keep the qualified write envelope separate from passive P2 feedback.
-
-    The target and compressor state describe the recorded 019A exchange.
-    They cannot invalidate an observed run or identify its heating mode.
-    """
+    """Check the Comfort fan context before pinning target and compressor."""
 
     def value(name: str):
         reading = runtime.control_input(name)
@@ -123,11 +122,11 @@ def _boost_baseline(runtime) -> tuple[bool | None, str | None]:
         return None, "mode"
     if not runtime._bde_session.comfort_target_ready:
         return None, "missing"
-    if rpm != 0.0:
+    if not 0 <= rpm <= 10000:
         return None, "compressor"
     if not bde_operating_conditions(runtime, "boost"):
         return None, "valves"
-    if target != 21.0:
+    if not 15 <= target <= 30:
         return None, "target"
     if level != (4 if active else 3):
         return None, "level"
@@ -135,9 +134,14 @@ def _boost_baseline(runtime) -> tuple[bool | None, str | None]:
 
 
 def heat_ready(runtime) -> bool:
-    """A missing readback permits a guarded enquiry, never an assumed No."""
-    active, _ = _boost_baseline(runtime)
-    return active is False and runtime._bde_session.cooling_report_enabled()
+    """A joint read can inspect both choices even if one menu item is hidden."""
+    return bde_current_value(runtime, "mode") not in (None, "off")
+
+
+def permission_ready(runtime, key: str) -> bool:
+    """Offer changes only for the choices actually shown in this mode."""
+    mode = bde_current_value(runtime, "mode")
+    return mode is not None and key in PanelSettings(mode).menu_choices()
 
 
 def boost_feedback(runtime, active: bool | None, *, passive: bool = False) -> dict:
@@ -176,8 +180,11 @@ def bde_current_value(runtime, key: str) -> str | int | float | bool | None:
     """
     if type(key) is not str or control_group(key) not in BDE_CONTROL_OPTIONS:
         return None
-    if key == "ptc":
-        return runtime._bde_session.heat_readback() if heat_ready(runtime) else None
+    if key in ("ptc", "cooling"):
+        if not permission_ready(runtime, key):
+            return None
+        session = runtime._bde_session
+        return session.heat_readback() if key == "ptc" else session.cooling_readback()
     if key in ("boost", "duration"):
         active, _ = _boost_baseline(runtime)
         if key == "boost" or active is None:
@@ -198,27 +205,35 @@ def bde_current_value(runtime, key: str) -> str | int | float | bool | None:
     target = value("target_temperature")
     if (
         type(mode) is not str
-        or mode not in (ECO_MODES if key == "eco_level" else ("comfort", "eco_winter"))
+        or mode not in MODES.values()
+        or boost is not False
         or type(level) is not int
-        or type(boost) is not bool
         or type(rpm) is not float
-        or rpm != 0.0
-        or type(target) is not float
-        or target not in (20.5, 21.0)
-        or (key != "target" and target != 21.0)
+        or not 0 <= rpm <= 10000
     ):
         return None
-    if key == "target" and not runtime._bde_session.comfort_target_ready:
-        return None
-    if boost:
-        return None
-    if key == "eco_level":
-        return level if level in ECO_LEVELS else None
-    if level != 3:
+    if mode == "off":
+        # The panel drops demand to zero in Off. No active setpoint is needed
+        # to leave Off. No other control is applicable here.
+        return mode if key == "mode" and level == 0 else None
+    if (
+        type(target) is not float
+        or not 15 <= target <= 30
+        or level not in ECO_LEVELS
+        or (mode == "comfort" and level != 3)
+    ):
         return None
     if key == "mode":
-        return mode
-    if key == "target" and mode == "comfort":
+        return (
+            None
+            if mode == "comfort" and not runtime._bde_session.comfort_target_ready
+            else mode
+        )
+    if key == "eco_level":
+        return level if mode in ECO_MODES else None
+    if key == "target" and target in BDE_TARGETS:
+        if mode == "comfort" and not runtime._bde_session.comfort_target_ready:
+            return None
         return target
     return None
 

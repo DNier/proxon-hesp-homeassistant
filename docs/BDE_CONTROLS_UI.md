@@ -1,5 +1,7 @@
 # P2 controls in Home Assistant
 
+> See [current controls from 1.0.0rc3](P2_CONTROL.md), [Eco](BDE_ECO.md) and [boost](BDE_BOOST.md). The following reference describes earlier releases.
+
 **Experimental.** For a PROXON P2 with LT-ZIM V1.6 and BDE Comfort. Existing entries keep
 their current reception and recording settings. The five control permissions
 are off by default, including for entries already using the P2 display option.

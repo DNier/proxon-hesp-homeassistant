@@ -103,7 +103,8 @@
               "target": "Zentrale Solltemperatur",
               "eco_level": "Feste Eco-Luftstufe",
               "duration": "Vorwahl der Intensivlüftung",
-              "ptc": "Wärmeelemente"
+              "ptc": "Wärmeelemente",
+              "cooling": "Aktive Kühlung"
             }
           },
           "boost_request": {
@@ -737,6 +738,9 @@
       },
       "bde_control_ptc": {
         "name": "BDE-Wärmeelemente freigeben"
+      },
+      "bde_control_cooling": {
+        "name": "BDE-Kühlbetrieb freigeben"
       }
     },
     "binary_sensor": {
@@ -774,9 +778,9 @@
             "state": {
               "missing": "Aktuelle Betriebswerte fehlen",
               "mode": "Schalten nur in Komfort",
-              "compressor": "Schalten bei laufendem Verdichter noch nicht erprobt",
+              "compressor": "Ungültige Verdichterdrehzahl",
               "valves": "Ventilstellung außerhalb des erprobten Bereichs",
-              "target": "Schalten bisher nur bei 21 °C Soll erprobt",
+              "target": "Ungültige Solltemperatur",
               "level": "Luftstufe passt noch nicht zur Intensivmeldung"
             }
           },
@@ -869,7 +873,7 @@
         "name": "Intensivlüftung · Vorwahl"
       },
       "bde_control_target": {
-        "name": "BDE-Solltemperatur in Komfort",
+        "name": "Zentrale BDE-Solltemperatur",
         "state_attributes": {
           "panel_target_c": {
             "name": "Zuletzt am BDE zurückgelesener Sollwert in °C"
@@ -893,8 +897,11 @@
       "bde_control_mode": {
         "name": "BDE-Betriebsart",
         "state": {
+          "off": "Aus",
+          "eco_summer": "Eco Sommer",
+          "eco_winter": "Eco Winter",
           "comfort": "Komfort",
-          "eco_winter": "Eco Winter"
+          "stove": "Ofen"
         }
       },
       "bde_control_eco_level": {
@@ -948,7 +955,8 @@
           "remove_clock_minute": "Inaktive Minutenfreigabe (D06) entfernen",
           "remove_inactive_legionella": "Inaktive Freigabe der Legionellenfunktion (D04) entfernen",
           "t300_clock_after_gap": "Uhr nach Lesepause prüfen",
-          "t300_clock_dst": "Uhr bei Zeitumstellung prüfen"
+          "t300_clock_dst": "Uhr bei Zeitumstellung prüfen",
+          "t300_clock_auto_sync": "Uhr bei eindeutiger Abweichung automatisch stellen"
         },
         "data_description": {
           "t300_reference_reset": "Erst nach Klärung der Ursache zurücksetzen. Der Eintrag bleibt deaktiviert.",
@@ -957,8 +965,9 @@
           "t300_reference_recovery": "Im laufenden Betrieb wartet Home Assistant zwischen 30 Sekunden und 5 Minuten. Ohne diese Option endet das Lesen nach drei aufeinanderfolgenden Fehlzyklen. Eine gespeicherte Sperre bleibt bestehen.",
           "t300_select_all": "Wählt beim Fortfahren alle sieben Einstellungen aus. Die Uhr bleibt davon unberührt.",
           "t300_extra_readings": "Zeigt Heizstab-Soll, Display-Standby, Legionellenfunktion und PV-Vorrang. Bedienung, automatische Wiederverbindung und jede der beiden Uhrprüfungen aktivieren diese Messwerte mit.",
-          "t300_clock_after_gap": "Liest nach mindestens fünf Minuten Ausfall und zwei stabilen Lesezyklen zweimal die Uhr. Aktiviert zusätzliche Messwerte. Die Uhr bleibt unverändert.",
-          "t300_clock_dst": "Vergleicht am Tag der Zeitumstellung um 04:15 Uhr zweimal die Gerätezeit mit Home Assistant. Aktiviert zusätzliche Messwerte. Die Uhr bleibt unverändert."
+          "t300_clock_after_gap": "Liest nach mindestens fünf Minuten Ausfall und zwei stabilen Lesezyklen zweimal die Uhr. Aktiviert zusätzliche Messwerte.",
+          "t300_clock_dst": "Vergleicht am Tag der Zeitumstellung um 04:15 Uhr zweimal die Gerätezeit mit Home Assistant. Aktiviert zusätzliche Messwerte.",
+          "t300_clock_auto_sync": "Gilt nur für die gewählten Uhrprüfungen im kombinierten Bedienprofil. Korrigiert Stunde und Minute nach HA-Ortszeit. Datum und Wochentag müssen stimmen. Die Automatik ist am Gerät noch ungeprüft."
         }
       },
       "t300_restore_readonly": {
@@ -970,27 +979,29 @@
       },
       "t300_controls": {
         "title": "T300 · Auswahl bestätigen",
-        "description": "**Bisher → nach dem Speichern**  \n✓ freigegeben · – gesperrt\n\n{operation_enabled} A · Betriebsfreigabe  \n{target_temperature} B · Warmwasser-Solltemperatur  \n{boost_configured} C · BOOST  \n{heat_rod_target} D01 · Heizstab-Solltemperatur  \n{display_standby} D03 · Display-Standby  \n{legionella_config} D04 · Legionellenfunktion  \n{pv_priority_configured} D05 · PV-Vorrang\n\nFür D01 (20–70 °C) und D03 (1–300 min) sind die Eingabegrenzen in Home Assistant vorläufig. Die Grenzwerte wurden am Gerät noch nicht geprüft.\n\nPrüfe bestehende Automationen. D04 kann den Hochtemperaturbetrieb aktivieren. Verlauf und Auftragsprotokoll bleiben erhalten.",
+        "description": "**Bisher → nach dem Speichern**  \n✓ freigegeben · – gesperrt\n\n{operation_enabled} A · Betriebsfreigabe  \n{target_temperature} B · Warmwasser-Solltemperatur  \n{boost_configured} C · BOOST  \n{heat_rod_target} D01 · Heizstab-Solltemperatur  \n{display_standby} D03 · Display-Standby  \n{legionella_config} D04 · Legionellenfunktion  \n{pv_priority_configured} D05 · PV-Vorrang  \n{t300_clock_after_gap} D06 · Uhr nach Lesepause automatisch stellen  \n{t300_clock_dst} D06 · Uhr bei Zeitumstellung automatisch stellen\n\nFür D01 (20–70 °C) und D03 (1–300 min) sind die Eingabegrenzen in Home Assistant vorläufig. Die Grenzwerte wurden am Gerät noch nicht geprüft.\n\nPrüfe bestehende Automationen. D04 kann den Hochtemperaturbetrieb aktivieren. Verlauf und Auftragsprotokoll bleiben erhalten.",
         "data": {
           "confirm": "Gezeigte Änderungen übernehmen"
         }
       },
       "bde_controls": {
         "title": "P2 · BDE-Bedienung (experimentell)",
-        "description": "Nur für P2 mit LT-ZIM V1.6 und BDE Comfort. Deine Auswahl gilt auch für Automationen, einschließlich der Freigabe für Wärmeelemente. Der Betriebsartwechsel bleibt gesperrt. Das Speichern sendet nichts. Häkchen entfernen, um die jeweilige Freigabe zu widerrufen. Bedienung nur bei Verdichterstillstand. Außer für die Solltemperatur muss das Soll bei 21,0 °C liegen. Bei gesperrtem Schalter die Intensivlüftung am BDE beenden.",
+        "description": "Für P2 mit LT-ZIM V1.6 und BDE Comfort. Wähle die Funktionen, die du auch für Automationen freigeben möchtest. Speichern sendet keine Befehle. Beende die Intensivlüftung vor anderen Änderungen. Die Bedienung am BDE hat Vorrang.",
         "data": {
-          "bde_control_mode": "Betriebsart (Wechsel nur am BDE)",
+          "bde_control_mode": "Betriebsart ändern",
           "bde_control_eco_level": "Feste Luftstufe ändern (Eco Winter und Sommer, 1 bis 4)",
-          "bde_control_target": "Zentrale Solltemperatur ändern (Komfort, 20,5 oder 21,0 °C)",
-          "bde_control_boost": "Intensivlüftung schalten (Komfort, Vorwahl 30 min)",
-          "bde_control_ptc": "Wärmeelemente freigeben (Komfort)"
+          "bde_control_target": "Zentrale Solltemperatur ändern (18 bis 30 °C)",
+          "bde_control_boost": "Intensivlüftung schalten und Dauer vorwählen (Komfort)",
+          "bde_control_ptc": "Freigabe der Wärmeelemente ändern",
+          "bde_control_cooling": "Freigabe der aktiven Kühlung ändern"
         },
         "data_description": {
-          "bde_control_mode": "Das Auswahlfeld zeigt Komfort oder Eco Winter an. Auch mit dieser Berechtigung sperrt Home Assistant den Wechsel, weil unklar ist, ob die Freigaben für Wärmeelemente und aktive Kühlung erhalten bleiben.",
+          "bde_control_mode": "Komfort, Eco Winter, Eco Sommer, Ofen oder Aus. Der Betriebsartwechsel allein sendet keine Änderung der Freigaben.",
           "bde_control_eco_level": "Die Auswahl zeigt die Anforderung. Die Reglerstufe und die direkt gelesene Stufe stehen separat in den Details. Auto und Wochenplan bleiben am BDE.",
-          "bde_control_boost": "Ein und Aus sind bei 30 Minuten möglich. Die Vorwahl von 30 bis 120 Minuten in Fünferschritten stellst du weiterhin am BDE ein.",
-          "bde_control_target": "Nur bei einer gemessenen Raumtemperatur von 20,5 bis 22 °C.",
-          "bde_control_ptc": "Erlaubt auch Automationen, die zentrale Wärmeelementfreigabe zu ändern. Nur bei Stufe 3, 21 °C, ausgeschalteter Intensivlüftung, stehendem Verdichter und freigegebener Kühlung. Keine Anzeige der Heizleistung."
+          "bde_control_boost": "Erlaubt auch Automationen, die Intensivlüftung zu schalten und 30 bis 120 Minuten in Fünferschritten vorzuwählen. Lies die Vorwahl vor der Änderung am BDE aus. Änderungen der Dauer sind bisher nur simuliert.",
+          "bde_control_target": "In allen Betriebsarten außer Aus in Schritten von 0,5 °C. Die Raumthermostate bleiben unverändert.",
+          "bde_control_ptc": "In Komfort, Eco Winter und Ofen. Die Freigabe zeigt an, ob die Wärmeelemente verwendet werden dürfen.",
+          "bde_control_cooling": "In Komfort und Eco Sommer. Die Freigabe erlaubt aktiven Kühlbetrieb bei Bedarf."
         }
       }
     },
@@ -999,6 +1010,7 @@
       "invalid_input": "Bitte einen gültigen Wert eingeben.",
       "t300_acquisition_active": "Der T300-Mitschnitt läuft. Nach dessen Abschluss erneut versuchen.",
       "t300_reference_reset_requires_disabled": "Zum Zurücksetzen der Lesesperre den Eintrag zuerst deaktivieren.",
+      "t300_clock_auto_requirements": "Wähle mindestens eine Uhrprüfung und eine freigegebene T300-Einstellung für das kombinierte Bedienprofil.",
       "t300_keep_profile": "Inaktive Freigaben bitte getrennt von anderen Änderungen entfernen.",
       "invalid_outdoor_temperature_sensor": "Wähle einen unabhängigen, aktivierten Temperatursensor in °C oder °F.",
       "confirmation_required": "Bitte die Auswahl ausdrücklich bestätigen.",
@@ -1290,8 +1302,8 @@
       }
     },
     "read_bde_permissions": {
-      "name": "BDE-Freigaben in Komfort abfragen",
-      "description": "Liest Betriebsart, Kühlung und Wärmeelemente einmalig. Erfordert die Bedienfreigabe für Wärmeelemente und aktive Kühlfreigabe. Klärt einen offenen Wärmeelementauftrag ohne erneutes Schalten.",
+      "name": "BDE-Freigaben auslesen",
+      "description": "Liest die gespeicherten Freigaben einmal aus und klärt offene Befehle ohne erneutes Schalten.",
       "fields": {
         "config_entry_id": {
           "name": "P2-Eintrag"
@@ -1300,22 +1312,22 @@
     },
     "set_bde_mode": {
       "name": "BDE-Betriebsart und Freigaben prüfen und anwenden",
-      "description": "Nur die Wärmeelemente in Komfort können geändert werden. Betriebsart und Kühlung werden abgeglichen. Nicht angegebene Einstellungen bleiben erhalten. Bei einem ungeklärten Wechsel entfällt der gesamte Auftrag.",
+      "description": "Ändert nur ausgewählte Einstellungen. Prüft den Zielmodus und liest die Freigaben vor und nach dem Wechsel aus. Bei Widersprüchen stoppen weitere Schritte.",
       "fields": {
         "config_entry_id": {
           "name": "P2-Eintrag"
         },
         "mode": {
           "name": "Betriebsart",
-          "description": "Ohne Auswahl gilt die aktuelle Betriebsart. Wechsel am BDE durchführen."
+          "description": "Leer lassen, um die Betriebsart beizubehalten."
         },
         "heat_elements": {
           "name": "Wärmeelemente",
-          "description": "Am BDE in Komfort, Eco Winter und Ofen. Änderung über HA nur in Komfort."
+          "description": "Für Komfort, Eco Winter und Ofen. Leer lassen, um die Freigabe beizubehalten."
         },
         "active_cooling": {
           "name": "Aktive Kühlung",
-          "description": "Am BDE in Komfort und Eco Sommer. In Komfort lässt sich Ja als Bedingung mitgeben. Änderungen nur am BDE."
+          "description": "Für Komfort und Eco Sommer. Leer lassen, um die Freigabe beizubehalten."
         }
       }
     },
@@ -1331,7 +1343,7 @@
     },
     "read_bde_boost_preset": {
       "name": "Vorwahl der Intensivlüftung am BDE lesen",
-      "description": "Liest in Komfort einmal die Vorwahl (0195). Liefert bestätigte Minuten oder einen unbestätigten Code. Erfordert die Freigabe und das Bedienrecht für den Schalter der Intensivlüftung. Ändert keine Einstellung.",
+      "description": "Liest in Komfort einmal die Vorwahl (0195) in Minuten. Ermöglicht die Eingabe für 30 Sekunden und klärt eine offene Vorwahländerung. Erfordert das Bedienrecht für den Schalter der Intensivlüftung. Ändert keine Einstellung.",
       "fields": {
         "config_entry_id": {
           "name": "P2",
@@ -1341,7 +1353,7 @@
     },
     "read_bde_eco_level": {
       "name": "Eco-Auswahl am BDE lesen",
-      "description": "Liest einmal die gespeicherte Wahl in Eco Winter oder Eco Sommer. Liefert den Rohwert von 0196, die zugeordnete Feststufe, die Anforderung und die Reglerstufe. Erfordert die Berechtigung für die Eco-Stufe. Ändert keine Einstellung.",
+      "description": "Liest die gespeicherte Eco-Auswahl einmal in Komfort, Eco Winter oder Eco Sommer. Liefert den Rohwert von 0196 und die zugeordnete Feststufe getrennt von der aktuellen Anforderung und der Reglerstufe. Erfordert die Berechtigung für die Eco-Stufe. Ändert keine Einstellung.",
       "fields": {
         "config_entry_id": {
           "name": "P2",
@@ -1536,12 +1548,37 @@
         "2": "Eco-Stufe 2",
         "3": "Eco-Stufe 3",
         "4": "Eco-Stufe 4",
-        "on": "Intensivlüftung ein",
-        "off": "Intensivlüftung aus",
+        "on": "Ein",
+        "off": "Aus",
         "comfort": "Komfort",
         "eco_winter": "Eco Winter",
         "target_20_5": "20,5 °C",
-        "target_21_0": "21,0 °C"
+        "target_21_0": "21,0 °C",
+        "eco_summer": "Eco Sommer",
+        "stove": "Ofen",
+        "target_18_0": "18,0 °C",
+        "target_18_5": "18,5 °C",
+        "target_19_0": "19,0 °C",
+        "target_19_5": "19,5 °C",
+        "target_20_0": "20,0 °C",
+        "target_21_5": "21,5 °C",
+        "target_22_0": "22,0 °C",
+        "target_22_5": "22,5 °C",
+        "target_23_0": "23,0 °C",
+        "target_23_5": "23,5 °C",
+        "target_24_0": "24,0 °C",
+        "target_24_5": "24,5 °C",
+        "target_25_0": "25,0 °C",
+        "target_25_5": "25,5 °C",
+        "target_26_0": "26,0 °C",
+        "target_26_5": "26,5 °C",
+        "target_27_0": "27,0 °C",
+        "target_27_5": "27,5 °C",
+        "target_28_0": "28,0 °C",
+        "target_28_5": "28,5 °C",
+        "target_29_0": "29,0 °C",
+        "target_29_5": "29,5 °C",
+        "target_30_0": "30,0 °C"
       }
     },
     "t300_d04_display": {
@@ -1622,17 +1659,25 @@
       "title": "P2-Bedienung für {name} gesperrt",
       "description": "Home Assistant wartet auf eine direkte Meldung der gespeicherten Eco-Stufe und drei passende Zyklen. Bleibt die Sperre bestehen, lies im aktiven Eco-Modus die gespeicherte Auswahl im Luftstufenmenü am BDE ab. Bei einer festen Stufe von 1 bis 4 und ausgeschalteter Intensivlüftung kann ein Administrator die Aktion proxon_hesp.reconcile_bde_eco_level mit der Auftrags-ID {operation_id} ausführen. Die Aktion sendet nichts."
     },
+    "bde_control_duration": {
+      "title": "Vorwahl der Intensivlüftung bei {name} unbestätigt",
+      "description": "Prüfe die Vorwahl am BDE. Führe in Komfort die Aktion proxon_hesp.read_bde_boost_preset aus, um den gespeicherten Wert erneut zu lesen und die Sperre aufzuheben. Home Assistant wiederholt die Änderung nicht."
+    },
     "bde_control_boost_stop_waiting": {
       "title": "Ausschalten der Intensivlüftung bei {name} unbestätigt",
       "description": "Prüfe am BDE, ob die Intensivlüftung noch läuft, und beende sie dort bei Bedarf. Home Assistant wiederholt den Auftrag nicht. Die P2-Bedienung bleibt gesperrt, bis drei übereinstimmende Meldezyklen in Komfort vorliegen. Prüfe bei anhaltender Sperre den Empfang und die Betriebsart."
     },
     "bde_control_waiting": {
       "title": "P2-Bedienung für {name} gesperrt",
-      "description": "Die letzte Änderung blieb unbestätigt. Der BDE-Auftragsstatus zeigt die betroffene Einstellung. Prüfe BDE und Empfang. Home Assistant wartet auf drei übereinstimmende P2-Zyklen. Für Solltemperatur und Intensivlüftung ist Komfort erforderlich. Der Befehl wird nicht wiederholt."
+      "description": "Die letzte Änderung blieb unbestätigt. Der BDE-Auftragsstatus zeigt die betroffene Einstellung. Prüfe BDE und Empfang. Home Assistant wartet auf drei übereinstimmende P2-Zyklen. Für die Intensivlüftung ist Komfort erforderlich. Der Befehl wird nicht wiederholt."
     },
     "bde_control_ptc": {
       "title": "{name} – Wärmeelementfreigabe ungeklärt",
-      "description": "Prüfe die Wahl am BDE. Wiederhole den Schaltauftrag nicht. Nutze unter den ursprünglichen Komfortbedingungen die Aktion „BDE-Freigaben in Komfort abfragen“. Der Abgleich klärt den jetzigen Zustand und lässt das ursprüngliche Ergebnis offen."
+      "description": "Prüfe die Freigabe am BDE. Frage den aktuellen Zustand mit proxon_hesp.read_bde_permissions ab. Wiederhole den Schaltauftrag nicht."
+    },
+    "bde_control_cooling": {
+      "title": "{name} – Kühlfreigabe ungeklärt",
+      "description": "Prüfe die Kühlfreigabe am BDE. Frage den aktuellen Zustand mit proxon_hesp.read_bde_permissions ab. Wiederhole den Schaltauftrag nicht."
     }
   }
 }

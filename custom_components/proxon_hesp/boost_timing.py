@@ -64,7 +64,11 @@ class _PresetComparison:
             and type(code) is int
             and 0 <= code <= 255
         ):
-            label = f"observed_{code}" if known_preset(code) else f"unconfirmed_{code}"
+            label = (
+                f"observed_{code}"
+                if known_preset(code) or minutes == code
+                else f"unconfirmed_{code}"
+            )
         if self.stamp is not None and (now is None or now < self.stamp):
             now, label = self.stamp, "ambiguous"
         elif self.stamp == now and self.latest != label:

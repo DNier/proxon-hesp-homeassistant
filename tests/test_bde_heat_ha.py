@@ -1,9 +1,10 @@
 """HA operations on the synthetic reference P2, without a gateway."""
 
 import asyncio
-from unittest.mock import call
+from unittest.mock import AsyncMock, call
 
 import pytest
+import voluptuous as vol
 from homeassistant.core import Context
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -196,6 +197,8 @@ async def test_target_menu_never_resets_hidden_choices(
         "sensor", DOMAIN, "panel_operating_mode"
     )
     for field, applies in (("heat_elements", heat), ("active_cooling", cooling)):
+        if applies:
+            continue
         with pytest.raises(HomeAssistantError) as err:
             await service(
                 hass,
@@ -203,12 +206,9 @@ async def test_target_menu_never_resets_hidden_choices(
                 "set_bde_mode",
                 Context(),
                 mode=mode,
-                **{field: False, "active_cooling": False}
-                if mode == "comfort"
-                else {field: False},
+                **{field: False},
             )
-        if not applies:
-            assert err.value.translation_key == "bde_mode_field"
+        assert err.value.translation_key == "bde_mode_field"
     await feed(102, frame("118000", 0x020A, bytes((code, 0))))
     state = hass.states.get(sensor)
     assert state.state == mode
@@ -223,13 +223,66 @@ async def test_target_menu_never_resets_hidden_choices(
 
 
 @pytest.mark.parametrize(
-    "choices",
+    ("fields", "changes"),
     [
-        {"heat_elements": False},
-        {"heat_elements": "no", "mode": "comfort", "active_cooling": "yes"},
-        {"heat_elements": False, "active_cooling": True},
+        ({"mode": "off"}, {"mode": "off"}),
+        ({"mode": "comfort"}, {"mode": "comfort"}),
+        (
+            {"mode": "eco_winter", "heat_elements": False},
+            {"mode": "eco_winter", "ptc": False},
+        ),
+        (
+            {"mode": "eco_summer", "active_cooling": "no"},
+            {"mode": "eco_summer", "cooling": False},
+        ),
+        ({"mode": "stove", "heat_elements": "yes"}, {"mode": "stove", "ptc": True}),
+        ({"active_cooling": False}, {"cooling": False}),
+        (
+            {"mode": "comfort", "heat_elements": "no", "active_cooling": "yes"},
+            {"mode": "comfort", "ptc": False, "cooling": True},
+        ),
     ],
 )
+async def test_set_bde_mode_forwards_only_explicit_choices(
+    hass, heating, monkeypatch, fields, changes
+):
+    session, writer, _, _ = heating
+    dispatch = AsyncMock(return_value={"status": "confirmed"})
+    monkeypatch.setattr(session, "set_panel", dispatch, raising=False)
+    ctx = Context()
+    result = await hass.services.async_call(
+        DOMAIN,
+        "set_bde_mode",
+        {"config_entry_id": session.entry.entry_id, **fields},
+        blocking=True,
+        context=ctx,
+        return_response=True,
+    )
+    dispatch.assert_awaited_once_with(changes, ctx)
+    assert result == dispatch.return_value
+    writer.write.assert_not_called()
+
+
+async def test_empty_or_invalid_panel_changes_cannot_dispatch(
+    hass, heating, monkeypatch
+):
+    session, _, _, _ = heating
+    dispatch = AsyncMock()
+    monkeypatch.setattr(session, "set_panel", dispatch, raising=False)
+    with pytest.raises(HomeAssistantError) as err:
+        await service(hass, heating, "set_bde_mode", Context())
+    assert err.value.translation_key == "bde_control_invalid"
+    for field, value in (
+        ("heat_elements", None),
+        ("active_cooling", 0),
+        ("mode", "auto"),
+    ):
+        with pytest.raises(vol.Invalid):
+            await service(hass, heating, "set_bde_mode", Context(), **{field: value})
+    dispatch.assert_not_awaited()
+
+
+@pytest.mark.parametrize("choices", [{"heat_elements": False}, {"heat_elements": "no"}])
 async def test_combined_action_changes_only_heat(hass, heating, choices):
     ctx = Context()
     await run(heating, service(hass, heating, "set_bde_mode", ctx, **choices), False)
@@ -242,25 +295,24 @@ async def test_combined_action_changes_only_heat(hass, heating, choices):
     assert state.attributes["active_cooling"] == "yes"
 
 
-async def test_explicit_cooling_needs_direct_comparison_even_on_repeat(hass, heating):
+async def test_explicit_cooling_requires_its_own_grant_even_on_repeat(hass, heating):
     session, writer, feed, trial = heating
     for exchange in trial[:2]:
         for stamp, raw in exchange.frames:
             await feed(101 + stamp / 1e9, raw)
     assert session.heat_readback() is True
     assert session.permission_attributes()["active_cooling"] == "unknown"
-    ctx = Context()
-    await run(
-        heating,
-        service(
-            hass, heating, "set_bde_mode", ctx, heat_elements=True, active_cooling=True
-        ),
-        False,
-        read=True,
-        start=111,
-    )
-    assert writer.write.call_count == 4
-    assert (await _check(hass, ctx, "ptc", "on"))["status"] == "unchanged"
+    with pytest.raises(HomeAssistantError):
+        await service(
+            hass,
+            heating,
+            "set_bde_mode",
+            Context(),
+            heat_elements=True,
+            active_cooling=True,
+        )
+    assert session.journal.record is None
+    writer.write.assert_not_called()
 
 
 @pytest.mark.parametrize(

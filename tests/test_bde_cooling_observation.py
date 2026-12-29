@@ -330,7 +330,7 @@ def test_undated_late_or_future_replies_cannot_refresh_an_observation(received):
     assert obs.snapshot(100) is None
 
 
-async def test_ha_passive_cooling_cannot_unlock_mode_or_refresh_reception(
+async def test_ha_passive_cooling_cannot_override_panel_or_refresh_reception(
     hass, monkeypatch, tmp_path
 ):
     hass.config.config_dir = str(tmp_path)
@@ -346,9 +346,14 @@ async def test_ha_passive_cooling_cannot_unlock_mode_or_refresh_reception(
             info = await async_get_config_entry_diagnostics(hass, entry)
             assert info["bde_cooling"]["comfort_selection_at_readback"] is expected
             assert not ({DIRECT, CYCLIC} & set(info["fresh_keys"]))
+            assert session.cooling_readback() is expected
+            # A matching permission pair cannot resolve a local boost change.
+            await receive(start + 6.5, reply(0x19A, 1))
             with pytest.raises(HomeAssistantError) as error:
                 await runtime.async_bde_control("mode", "eco_winter")
-            assert error.value.translation_key == "bde_control_mode_preservation"
+            assert error.value.translation_key == "bde_control_panel_conflict"
+            assert session.diagnostics()["panel_conflict"] == "intensive_ventilation"
+            assert session.journal.record is None
         last = runtime.last_valid_received
         values = runtime.values.copy()
         await receive(124, direct(0) + report(0))

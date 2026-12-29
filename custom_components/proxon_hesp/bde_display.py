@@ -331,7 +331,7 @@ class BdeDisplay:
         if source in SETTING_READBACKS:
             value = next((r.value for r in readings if r.key == source), None)
             if source == BDE_DURATION_KEY:
-                valid = known_preset(value)
+                valid = type(value) is int and value in BDE_PRESET_MENU
                 self._preset_candidate = (
                     (preset_code, now)
                     if self._p2_reference

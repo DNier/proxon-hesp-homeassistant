@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 
 from .const import (
+    CONF_T300_CLOCK_AUTO_SYNC,
     CONF_T300_CLOCK_MINUTE_QUALIFICATION,
     CONF_T300_CONTROL_GUARD_CREATED,
     CONF_T300_CONTROL_SETTINGS,
@@ -16,6 +17,7 @@ from .const import (
     CONF_T300_REFERENCE_RECOVERY,
     CONF_T300_REFERENCE_STOPPED,
     PROFILE_T300,
+    T300_CLOCK_CHECKS,
     T300_READ_ESPHOME_CLOCK,
     T300_READ_ESPHOME_COMBINED,
     T300_READ_ESPHOME_D04,
@@ -45,7 +47,7 @@ SETTING_KEYS = frozenset(
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class T300Permissions:
-    """Keep legacy H201 qualification and future clock sync out of menu grants."""
+    """Keep legacy H201 qualification and clock sync out of menu grants."""
 
     settings: frozenset[str] = frozenset()
     legacy_clock_minute: bool = False
@@ -133,7 +135,14 @@ def configured_permissions(options: Mapping[str, object]) -> T300Permissions:
     if not isinstance(options, Mapping) or CONF_T300_CONTROL_SETTINGS not in options:
         # D06 flags are historical metadata, never a current permission.
         legacy = legacy_permissions(PROFILE_T300, options)
-        return replace(legacy, legacy_clock_minute=False)
+        return replace(
+            legacy,
+            legacy_clock_minute=False,
+            clock_sync=(
+                read_strategy(options) == T300_READ_ESPHOME_COMBINED
+                and _automatic_sync_selected(options)
+            ),
+        )
     _validate_options(options)
     selected = options[CONF_T300_CONTROL_SETTINGS]
     if (
@@ -145,7 +154,16 @@ def configured_permissions(options: Mapping[str, object]) -> T300Permissions:
         or len(selected) != len(set(selected))
     ):
         raise ValueError("invalid_t300_control_settings")
-    return T300Permissions(settings=frozenset(selected))
+    return T300Permissions(
+        settings=frozenset(selected),
+        clock_sync=bool(selected) and _automatic_sync_selected(options),
+    )
+
+
+def _automatic_sync_selected(options: Mapping[str, object]) -> bool:
+    return options.get(CONF_T300_CLOCK_AUTO_SYNC) is True and any(
+        options.get(key) is True for key in T300_CLOCK_CHECKS
+    )
 
 
 def runtime_strategy(options: Mapping[str, object]) -> str:
@@ -251,6 +269,7 @@ def rollback_reader(options: Mapping[str, object]) -> dict[str, object]:
     )
     reader.pop(CONF_T300_LEGIONELLA_CONTROL, None)
     reader.pop(CONF_T300_CLOCK_MINUTE_QUALIFICATION, None)
+    reader.pop(CONF_T300_CLOCK_AUTO_SYNC, None)
     if read_strategy(options) != T300_READ_STANDARD:
         reader = with_reader_profile(reader)
         # Preserve the effective retry policy, never a dormant option.

@@ -170,6 +170,8 @@ Danach Home Assistant neu starten und die Integration wie oben hinzufügen.
 
 ## Bedienteil der P2
 
+> Ab **1.0.0rc3** gilt die [neue Bedienübersicht](P2_CONTROL.md). Die folgenden Beispiele beziehen sich auf frühere Versionen.
+
 **Experimentell und standardmäßig aus.** Die bisherigen Schaltversuche an
 einer P2 mit LT-ZIM V1.6 und BDE Comfort liefen mit einem separaten
 Testprogramm. Die Bedienung aus Home Assistant wurde bislang offline geprüft.

@@ -209,6 +209,7 @@ async def test_remove_inactive_flags_before_move_without_switching_profile(
             RECOVERY,
             *removals,
             *c.T300_CLOCK_CHECKS,
+            c.CONF_T300_CLOCK_AUTO_SYNC,
         }
         result = await flow.async_configure(
             form["flow_id"], dict.fromkeys(removals, True)

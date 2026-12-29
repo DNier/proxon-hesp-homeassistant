@@ -9,15 +9,12 @@ Das Projekt wird unabhängig von Zimmermann entwickelt. Der Hersteller
 unterstützt die [externe HESP-Auswertung](docs/MANUFACTURER_INFORMATION.md)
 nicht. [English overview](README.en.md)
 
-**1.0.0rc2 ist eine Vorabversion für die P2 mit BDE und die T300 mit
-Software 0038.** In HA kannst du jetzt die [Betriebsart am BDE
-abfragen](docs/GETTING_STARTED.md#betriebsart-am-bde-vergleichen) und die
-[Vorwahl der Intensivlüftung lesen](docs/GETTING_STARTED.md#zeit-der-intensivlüftung-anzeigen).
-Für den [bisherigen Wechsel zwischen 0.24.0 und RC1](docs/CONTROL_UPGRADE.md#wechsel-zwischen-0240-und-100rc1)
-behalte die vorhandenen Einträge. Exportiere P2-Aufnahmen vor dem Neustart.
-Die Bedienrechte bleiben einzeln wählbar. Die Vorwahl der Intensivlüftung
-änderst du am BDE. Für die T300 gibt es eine manuelle
-[Korrektur von Stunde und Minute nach HA-Zeit](docs/T300.md#t300-uhr-auf-ha-zeit-stellen).
+**1.0.0rc3 ist eine Vorabversion für die P2 mit BDE und die T300 mit
+Software 0038.** Die [P2-Bedienung](docs/P2_CONTROL.md) umfasst fünf
+Betriebsarten, getrennte Freigaben für Wärmeelemente und aktive Kühlung,
+den zentralen Sollwert, feste Eco-Stufen und die Intensivlüftung mit Dauer.
+An der T300 lässt sich die [automatische Uhrkorrektur](docs/T300.md#uhr-automatisch-stellen)
+separat aktivieren. Vor dem Update [Aufnahmen sichern](docs/CONTROL_UPGRADE.md#vor-dem-neuladen).
 
 Die [Versionshinweise](RELEASE_NOTES.md) zeigen, welche Funktionen
 deine installierte Version enthält.
@@ -87,32 +84,14 @@ Für das HESP-Profil:
   [Eco-Auswahl und zum Luftstufenvergleich](docs/GETTING_STARTED.md#luftstufen-vergleichen).
   Sie zeigen die bestätigte Feststufe und Abweichungen zwischen Anforderung
   und Regler. Der Vergleich löst keine Nachregelung aus.
-- Die experimentelle [P2-Bedienung](docs/GETTING_STARTED.md#bedienteil-der-p2)
-  hat fünf einzelne Berechtigungen. Den
-  [Wechsel der Betriebsart](docs/DIAGNOSTICS.md#betriebsart-und-freigaben)
-  sperrt HA auch für Automationen. Ob die Freigaben für Wärmeelemente und
-  aktive Kühlung erhalten bleiben, ist offen. Wechsle am BDE und prüfe sie dort.
-  Du kannst in Eco Winter und Eco Sommer die **festen Stufen 1 bis 4** wählen
-  und die gespeicherte Wahl mit `proxon_hesp.read_bde_eco_level` abfragen.
-  Auto und Wochenplan bleiben am BDE. In Komfort kannst du den
-  **Sollwert 20,5 oder 21,0 °C** wählen oder die
-  **Intensivlüftung** mit voreingestellten 30 Minuten schalten.
-  Änderungen erfordern einen stehenden Verdichter, die Meldung **Aus**
-  für Abtau- und Umschaltventil und ein geeignetes Empfangsfenster. Für
-  Luftstufe und Intensivlüftung muss der Sollwert **21,0 °C** betragen.
-  Den Sollwert kannst du bei angeforderter Stufe 3 und einer gemessenen
-  Raumtemperatur von 20,5 bis 22 °C ändern. Für Sollwert und Stufenwechsel
-  muss die Intensivlüftung aus sein. Die Bedienung aus Home Assistant
-  wurde bislang offline geprüft. Läuft der Verdichter während der
-  Intensivlüftung an, beende sie bei Bedarf am BDE.
+- [P2-Bedienung](docs/P2_CONTROL.md) mit sechs einzeln wählbaren Rechten,
+  [Eco-Stufen 1–4](docs/BDE_ECO.md) und [Intensivlüftung](docs/BDE_BOOST.md)
+  mit 30 bis 120 Minuten Vorwahl und geschätzter Restzeit. Auto und
+  Wochenprogramm bleiben am BDE.
 - [Frischluftabweichung](docs/GETTING_STARTED.md#frischluftabweichung)
   vergleicht T3 bei laufendem Zuluftlüfter mit einem wählbaren Außenfühler.
-- Mit **Wärmeelemente freigeben (Komfort)** kannst du bei 21 °C, Stufe 3,
-  ruhendem Verdichter, ausgeschalteter Intensivlüftung und Kühlfreigabe Ja
-  die zentrale Erlaubnis ändern. Die Attribute von **Betriebsart** unterscheiden
-  in allen fünf Modi Ja, Nein, Unbekannt und Entfällt. Sie zeigen keine Heizleistung an.
-  [Bedienung und Grenzen](docs/GETTING_STARTED.md#freigaben-in-komfort)
-  für `proxon_hesp.read_bde_permissions` und `proxon_hesp.set_bde_mode`.
+- Die Betriebsart lässt sich allein oder mit ausdrücklich gewählten
+  Freigaben ändern. Der zentrale Sollwert umfasst 18–30 °C in 0,5-°C-Schritten.
 - Optionale **Rückwärmzahl (Schätzung)** für das P2-Referenzgerät. Der Wert
   zeigt anhand dreier Lufttemperaturen, wie stark die Abluft im Wärmetauscher
   abkühlt. [Aktivierung und Verfügbarkeit](docs/GETTING_STARTED.md#optionale-rückwärmzahl)

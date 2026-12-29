@@ -34,7 +34,7 @@ async def select(hass, key, option, context):
     "key, option, error",
     [
         ("mode", "eco_winter", None),
-        ("mode", "comfort", "bde_control_mode_preservation"),
+        ("mode", "comfort", "bde_control_panel_conflict"),
         ("eco_level", "3", "bde_control_eco_unknown"),
     ],
 )
@@ -42,6 +42,9 @@ async def test_identical_commands_keep_their_own_context_only_at_dispatch(
     panel, hass, key, option, error
 ):
     sensor = status_id(hass)
+    if error == "bde_control_panel_conflict":
+        # The panel reports boost on while cyclic 01F8 still says off.
+        await panel.receive(101, reply(0x19A, 1))
     for _ in range(2):
         context = Context()
         if error:
@@ -88,15 +91,17 @@ async def test_eco_refusal_supersedes_mode_error_and_clears_on_fresh_request(
     panel, hass
 ):
     session = panel.session
+    await panel.receive(100.5, reply(0x19A, 1))
     with pytest.raises(HomeAssistantError) as exc:
         await select(hass, "mode", "comfort", Context())
-    assert exc.value.translation_key == "bde_control_mode_preservation"
-    assert session.diagnostics()["mode_refusal"]
+    assert exc.value.translation_key == "bde_control_panel_conflict"
+    assert session.diagnostics()["panel_conflict"] == "intensive_ventilation"
+    await panel.receive(100.8, b"".join(replay.cycle(ECO3)))
     with pytest.raises(HomeAssistantError) as exc:
         await panel.select(3)
     assert exc.value.translation_key == "bde_control_eco_unknown"
     assert command_state(hass) == ("refused", "eco_level")
-    assert session.diagnostics()["mode_refusal"] is None
+    assert session.diagnostics()["panel_conflict"] is None
     await panel.receive(101, reply(0x196, 3))
     assert command_state(hass) == ("refused", "eco_level")
     await panel.select(3)

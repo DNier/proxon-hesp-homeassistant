@@ -4,6 +4,7 @@ from homeassistant.components.select import SelectEntity
 
 from .bde_controls import BdeControl, setup_bde_controls
 from .const import CONF_PROFILE, PROFILE
+from .hesp.decoder import ECO_LEVELS, MODES
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -14,9 +15,9 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
 
 class BdeMode(BdeControl, SelectEntity):
-    """Only the two validated operating modes."""
+    """Change mode without implicitly changing either stored permission."""
 
-    _attr_options = ["comfort", "eco_winter"]
+    _attr_options = list(MODES.values())
     _attr_icon = "mdi:tune-variant"
 
     @property
@@ -32,7 +33,7 @@ class BdeMode(BdeControl, SelectEntity):
 class BdeEcoLevel(BdeControl, SelectEntity):
     """Operate on demand, with an independent indication of the saved choice."""
 
-    _attr_options = ["1", "2", "3", "4"]
+    _attr_options = [str(level) for level in ECO_LEVELS]
     _attr_icon = "mdi:fan"
 
     @property

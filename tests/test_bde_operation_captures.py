@@ -198,7 +198,7 @@ async def operate(change, outcome, markers):
         await change.rejected()
         change.writer.write.assert_not_called()
     elif outcome == "conflict":
-        await change.rotation(change.before, PRESET, reply(0x195, 60))
+        await change.rotation(change.before, PRESET, reply(0x195, 61))
         await change.rejected()
     elif outcome == "unconfirmed":
         await change.set_once()

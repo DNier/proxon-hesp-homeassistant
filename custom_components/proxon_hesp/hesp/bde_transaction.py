@@ -8,7 +8,6 @@ from dataclasses import dataclass, field
 from .bde_feedback import (
     CONTROL_MODES,
     CYCLIC_FIELDS,
-    NORMAL_VALVES,
     cyclic_sample,
     operating_context,
     room_sample,
@@ -26,10 +25,16 @@ from .bde_window import (
     handoff_timing,
 )
 from .checksum import checksum
-from .decoder import BDE_BOOST_MINUTES, ECO_LEVELS, ECO_MODES, MODES, known_preset
+from .decoder import (
+    BDE_PRESET_MENU,
+    DEFROST_VALVE_WORDS,
+    ECO_LEVELS,
+    ECO_MODES,
+    MODES,
+    known_preset,
+)
 
 TIMEOUT = 90
-_PRESET = bytes([BDE_BOOST_MINUTES])
 _PREREQUISITE = 30
 _BASELINE = 11
 # Only Eco has more than two choices. Pin its mode and previous level before
@@ -132,7 +137,7 @@ class BdeTransaction:
         if key == "mode":
             self._steps.append(_Step(0x0196, b"\x03\0"))
         if key == "boost":
-            self._steps.append(_Step(0x0195, _PRESET))
+            self._steps.append(_Step(0x0195, bytes(1)))
         self._steps.extend(
             [_Step(dp, previous), _Step(dp, desired, True), _Step(dp, desired)]
         )
@@ -150,6 +155,7 @@ class BdeTransaction:
         self._counts = dict.fromkeys(self._initial, 0)
         self._response = None
         self._preset_minutes = None
+        self.preset_reply: tuple[int, float] | None = None
         self._starting_boost = self.key == "boost" and self.requested is True
         self.waiting_for_baseline = False
         self._boost_replies: list[float] = []
@@ -308,12 +314,51 @@ class BdeTransaction:
             return "readback"
         return "cyclic_values"
 
+    def pin_boost_context(self, target: float, rpm: float) -> None:
+        """Hold the actual setpoint and compressor state throughout a fan command."""
+        if self.key not in ("boost", "duration") or self.requested is None:
+            raise ValueError("Invalid boost context")
+        self._pin_fan_context(target, rpm)
+
+    def pin_eco_context(self, target: float, rpm: float) -> None:
+        """Verify the saved level and demand even when the controller overrides it."""
+        if self.key != "eco_level" or self.requested is None:
+            raise ValueError("Invalid Eco context")
+        self._pin_fan_context(target, rpm)
+        for baseline in (self._initial, self._final):
+            # Neither 0208 nor the two fan drive signals encode the menu choice.
+            del baseline["stage"], baseline["drive"]
+        self._counts = dict.fromkeys(self._initial, 0)
+
+    def _pin_fan_context(self, target: float, rpm: float) -> None:
+        for baseline in (self._initial, self._final):
+            baseline["target"] = struct.pack("<f", target)
+            baseline["rpm"] = bytes([rpm > 0]) + bytes(3)
+
     def _sample(self, frame: bytes) -> tuple[str, bytes] | None:
         # The session checks the valve word in the previous HA cache. Check
         # every new word before a later frame can mask it or complete an echo.
         sample = cyclic_sample(frame)
+        if (
+            self.key == "eco_level"
+            and sample
+            and sample[0] in ("stage", "drive")
+            and sample[0] not in self._initial
+        ):
+            return None
+        if (
+            self.key in ("boost", "duration", "eco_level")
+            and sample
+            and sample[0] == "rpm"
+        ):
+            # Speed may modulate during a run. A start, stop or invalid
+            # reading still vetoes the request before it can use another slot.
+            rpm = struct.unpack("<f", sample[1])[0]
+            if not 0 <= rpm <= 10000:
+                raise FeedbackMismatch("rpm")
+            return "rpm", bytes([rpm > 0]) + bytes(3)
         if sample is not None and sample[0] == "valves":
-            if sample[1] != NORMAL_VALVES:
+            if sample[1].hex() not in DEFROST_VALVE_WORDS:
                 raise FeedbackMismatch(
                     "valves", "Unexpected valve state during BDE action"
                 )
@@ -439,6 +484,9 @@ class BdeTransaction:
             self._failed = True
             raise
 
+    def _matches_reply(self, point: int, frame: bytes) -> bool:
+        return frame[:-2] == self._response
+
     def _receive(
         self, data: bytes, now: float, delivered_at: float, queued_past_slot: bool
     ) -> bytes | None:
@@ -463,14 +511,16 @@ class BdeTransaction:
                 elif self.key == "boost" and point == 0x0195:
                     # Pin the exact direct reply to this run. Later changes
                     # affect only the next start, never its current countdown.
-                    if not known_preset(frames[0][8]):
+                    if frames[0][8] not in BDE_PRESET_MENU:
                         raise FeedbackMismatch("duration")
                     self._preset_minutes = frames[0][8]
-                elif frames[0][:-2] != self._response:
+                elif not self._matches_reply(point, frames[0]):
                     raise FeedbackMismatch(
                         {0x0195: "duration", 0x0196: "eco_level"}.get(point, self.key),
                         "BDE value or acknowledgement mismatch",
                     )
+                if point == 0x0195 and not self._steps[0].write:
+                    self.preset_reply = frames[0][8], delivered_at
                 if self.key == "boost" and self.requested is not None:
                     self._boost_replies.append(delivered_at)
                 return None
@@ -605,12 +655,16 @@ class EcoSelectionRead(SelectionRead):
 
     def __init__(self, mode: str, requested_level: int, started: float):
         if (
-            mode not in ECO_MODES
+            (mode not in ECO_MODES and not (mode == "comfort" and requested_level == 3))
             or type(requested_level) is not int
             or requested_level not in ECO_LEVELS
             or not math.isfinite(started)
         ):
             raise ValueError("Invalid Eco read context")
         self.key = "eco_level"
-        baseline = operating_context(self.key, requested_level, eco_mode=mode)
+        baseline = (
+            operating_context("mode", "comfort")
+            if mode == "comfort"
+            else operating_context(self.key, requested_level, eco_mode=mode)
+        )
         self._start_read(baseline, _Step(0x0196, bytes(2)), started)
