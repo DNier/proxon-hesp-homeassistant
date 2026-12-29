@@ -145,23 +145,36 @@ async def test_no_new_clock_grant_intent_or_ack(tmp_path):
     assert path.read_bytes() == pending
 
 
-@pytest.mark.parametrize("minute", [0, 32, 59])
-async def test_manual_sync_requires_ack_and_exact_calendar(tmp_path, minute):
+@pytest.mark.parametrize(
+    "hour,minute", [(12, 0), (12, 32), (12, 59), (0, 30), (23, 59)]
+)
+async def test_manual_sync_requires_ack_and_exact_calendar(tmp_path, hour, minute):
     _, guard, path = await setup(tmp_path)
     await seed_clock(guard, verified=True)
     old = path.read_bytes()
-    plan = clock.clock_sync_intent(WORDS, minute)
+    plan = clock.clock_time_intent(WORDS, hour, minute)
     assert plan.source_id != clock.SOURCE_ID
-    target = [12, minute, *WORDS[2:]]
+    target = [hour, minute, *WORDS[2:]]
     assert plan.target_words == tuple(target)
     token = await guard.arm(plan.guard_intent())
     pending = path.read_bytes()
     assert pending.startswith(old) and guard.pending["version"] == 2
+    intent = guard.pending["intent"]
+    if hour == WORDS[0]:
+        assert plan == clock.clock_sync_intent(WORDS, minute)
+        assert intent["address"] == 201 and "target_words" not in intent
+    else:
+        assert intent["address"] == 200 and intent["target_words"] == target
+        assert intent["before_raw"] == 12 and intent["requested_raw"] == hour
+        assert intent["source_id"] == (
+            clock.HOUR_SYNC_SOURCE_ID if minute == 30 else clock.TIME_SYNC_SOURCE_ID
+        )
     result = {"after_words": target, "acknowledged": True, "error_code": None}
     for fault in (
         {"acknowledged": False},
         {"error_code": "timeout"},
         {"after_words": WORDS},
+        {"after_words": [hour, (minute + 1) % 60, *target[2:]]},
         {"after_words": [13, *target[1:]]},
         {"after_words": target[:6]},
         {"after_words": [2, minute, 7, 25, 10, 26, 1]},
@@ -198,6 +211,29 @@ async def test_manual_sync_revalidates_before_image_and_target(tmp_path):
     ):
         with pytest.raises(WriteGuardError, match="invalid_guard_clock_intent"):
             await guard.arm(intent | change)
+    assert guard.pending is None and path.read_bytes() == header
+
+
+async def test_hour_sync_rejects_changed_calendar_and_inconsistent_plan(tmp_path):
+    _, guard, path = await setup(tmp_path)
+    header = path.read_bytes()
+    for hour, minute in ((12, 30), (12.0, 31), (True, 30), (24, 0), (23, 60)):
+        with pytest.raises(ValueError):
+            clock.clock_time_intent(WORDS, hour, minute)
+    with pytest.raises(ValueError, match="ambiguous_local_minute"):
+        clock.clock_time_intent([1, 30, 7, 25, 10, 26, 1], 2, 30)
+    plan = clock.clock_time_intent(WORDS, 11, 45).guard_intent()
+    for change in (
+        {"target_words": [11, 45, 1, 7, 12, 26, 1]},
+        {"target_words": [11, 45]},
+        {"target_words": [12, 45, *WORDS[2:]]},
+        {"source_id": clock.HOUR_SYNC_SOURCE_ID},
+        {"source_id": clock.SYNC_SOURCE_ID},
+        {"address": 201},
+        {"requested_raw": 11.0},
+    ):
+        with pytest.raises(WriteGuardError, match="invalid_guard_clock_intent"):
+            await guard.arm(plan | change)
     assert guard.pending is None and path.read_bytes() == header
 
 

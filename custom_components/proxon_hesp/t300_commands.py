@@ -23,7 +23,7 @@ from .t300_clock_qualification import (
     ClockMinuteResult,
     before_deadline,
     calendar_words,
-    clock_sync_intent,
+    clock_time_intent,
     read_block_calendar,
     read_calendar,
 )
@@ -977,11 +977,11 @@ class T300Commands:
             trace=trace,
         )
 
-    async def sync_clock_minute(self, now: Callable[[], datetime]) -> ClockMinuteResult:
-        """Correct just the minute on an already configured 0038 control connection."""
+    async def sync_clock(self, now: Callable[[], datetime]) -> ClockMinuteResult:
+        """Set HA local time to the minute, retaining the device date and format."""
         generation = self._generation
         guard = self.write_guard
-        write = getattr(self.port, "write_clock_minute_once", None)
+        write = getattr(self.port, "write_clock_once", None)
         if (
             self._reference_control != "combined"
             or not self.policy.enabled
@@ -1037,9 +1037,9 @@ class T300Commands:
                         after_observations=(before,),
                     )
                 )
-            if before.words[:1] + before.words[2:] != target[:1] + target[2:]:
+            if before.words[2:] != target[2:]:
                 raise CommandRejected("t300_clock_calendar_differs")
-            plan = clock_sync_intent(before.words, target[1])
+            plan = clock_time_intent(before.words, *target[:2])
             attempted = acknowledged = False
             after = None
 
@@ -1081,13 +1081,14 @@ class T300Commands:
             except Exception as exc:
                 result = ClockMinuteResult(
                     "unconfirmed",
-                    target[1],
+                    plan.requested_raw,
                     before.words,
                     after.words if after else None,
                     attempted,
                     acknowledged,
                     _error_code(exc),
                     operation_id,
+                    address=plan.address,
                     before_observation=before,
                     after_observations=(after,) if after else (),
                 )
@@ -1096,12 +1097,13 @@ class T300Commands:
             return self._confirmed(
                 ClockMinuteResult(
                     "verified",
-                    target[1],
+                    plan.requested_raw,
                     before.words,
                     after.words,
                     True,
                     True,
                     operation_id=operation_id,
+                    address=plan.address,
                     before_observation=before,
                     after_observations=(after,),
                 )
@@ -1221,6 +1223,7 @@ async def reconcile_clock_readback(
             False,
             "explicit_read_reconciliation",
             expected_operation_id,
+            address=intent["address"],
             after_observations=(observed,),
         )
         check_current()

@@ -17,7 +17,7 @@ Für den [bisherigen Wechsel zwischen 0.24.0 und RC1](docs/CONTROL_UPGRADE.md#we
 behalte die vorhandenen Einträge. Exportiere P2-Aufnahmen vor dem Neustart.
 Die Bedienrechte bleiben einzeln wählbar. Die Vorwahl der Intensivlüftung
 änderst du am BDE. Für die T300 gibt es eine manuelle
-[Minutenkorrektur nach HA-Zeit](docs/T300.md#minute-der-t300-auf-ha-zeit-stellen).
+[Korrektur von Stunde und Minute nach HA-Zeit](docs/T300.md#t300-uhr-auf-ha-zeit-stellen).
 
 Die [Versionshinweise](RELEASE_NOTES.md) zeigen, welche Funktionen
 deine installierte Version enthält.
@@ -172,7 +172,10 @@ lassen sich **Uhr nach Lesepause prüfen** und **Uhr bei Zeitumstellung prüfen*
 einzeln einschalten. Jede dieser [Prüfungen](docs/T300.md#uhr-automatisch-prüfen)
 aktiviert auch die zusätzlichen Messwerte. Zwei optionale Sensoren zeigen
 den [letzten eindeutigen Uhrvergleich](docs/T300.md#t300-uhr-mit-home-assistant-vergleichen)
-seit dem Laden des Eintrags. Die T300-Uhr lässt sich darüber nicht verstellen.
+seit dem Laden des Eintrags. Die automatischen Prüfungen bleiben rein lesend.
+Mit `proxon_hesp.sync_t300_clock` können Administratoren Stunde und Minute
+einmalig korrigieren, wenn Datum und Wochentag stimmen. Das Schreiben der
+Stunde und die gemeinsame Änderung beider Werte sind am Gerät noch ungeprüft.
 [Hinweise zum Versionswechsel](docs/GETTING_STARTED.md#updates-und-bestehende-installationen) ·
 [Technische Abnahmegrenzen (Englisch)](docs/T300_WRITE_ACCEPTANCE.md) ·
 [Umfang und Einrichtung](docs/T300.md)

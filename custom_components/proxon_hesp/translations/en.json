@@ -1255,8 +1255,8 @@
       }
     },
     "sync_t300_clock": {
-      "name": "T300 · Sync the minute with Home Assistant",
-      "description": "Administrators only. Requires the combined control profile and software 0038. Sets the T300 minute to the current local minute in Home Assistant. The date and hour stay unchanged.",
+      "name": "T300 · Sync the clock with Home Assistant",
+      "description": "Set the hour and minute to Home Assistant’s local time. Requires an administrator, the combined control profile, software 0038 and 24-hour format. The date and weekday must match. Changing the hour alone or together with the minute still needs verification on a physical tank.",
       "fields": {
         "config_entry_id": {
           "name": "Integration entry",
@@ -1264,12 +1264,12 @@
         },
         "confirm": {
           "name": "Confirm a one-time correction",
-          "description": "I allow Home Assistant to change the minute in D06 for this call."
+          "description": "I allow Home Assistant to correct the hour and minute in D06 for this call only. The date stays unchanged."
         }
       }
     },
     "reconcile_t300_clock_minute": {
-      "name": "Read-only reconciliation of pending T300 minute qualification",
+      "name": "Check a pending T300 clock correction without writing",
       "description": "Read the device clock twice and close the specified journal entry if both readings match the expected calendar. Also works with additional readings and no controls enabled. The clock stays unchanged and a missing write acknowledgement remains unconfirmed.",
       "fields": {
         "config_entry_id": {
@@ -1448,7 +1448,7 @@
       "message": "The starting value changed or became uncertain during the request. Home Assistant sent no change. Check the value on the device."
     },
     "t300_clock_calendar_differs": {
-      "message": "Minute correction requires the same date and hour, 24-hour format and the Europe/Berlin time zone in Home Assistant."
+      "message": "Clock correction requires a matching date and weekday, 24-hour format and the Europe/Berlin time zone in Home Assistant."
     },
     "t300_clock_minute_boundary": {
       "message": "The reading was too close to a minute change. Home Assistant sent no change. Check the time again."

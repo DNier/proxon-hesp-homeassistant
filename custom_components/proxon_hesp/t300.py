@@ -857,7 +857,7 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                 expected_before_raw=self._target_raw,
             )
 
-    async def async_sync_clock_minute(self) -> dict:
+    async def async_sync_clock(self) -> dict:
         """One user-initiated correction, separate from the automatic read checks."""
         if self.commands is None or self.strategy != T300_READ_ESPHOME_COMBINED:
             raise CommandRejected("t300_writes_disabled")
@@ -874,7 +874,7 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
         self._last_ha_minute_comparison = None
         self._clock_return.stop("manual_sync")
         with self._watch_command():
-            result = await self.commands.sync_clock_minute(ha_now)
+            result = await self.commands.sync_clock(ha_now)
         return {
             "status": result.status,
             "before": f"{result.before_words[0]:02d}:{result.before_words[1]:02d}",

@@ -1,4 +1,4 @@
-"""D06 readback and validation of minute-only H201 journal events.
+"""D06 readback and validation of H200/H201 time journal events.
 
 The original +2 minute qualification remains decodable for pending and
 completed operations. A manual HA sync has its own source identifier.
@@ -18,6 +18,8 @@ from .t300_clock_pair import HostTimeline
 CAPABILITY = "clock_minute_qualification"
 SOURCE_ID = "direct-H201-minute-qualification-v1;calendar-procedure-unverified"
 SYNC_SOURCE_ID = "manual-HA-time-H201-minute-sync-v1"
+HOUR_SYNC_SOURCE_ID = "manual-HA-time-H200-hour-sync-v1"
+TIME_SYNC_SOURCE_ID = "manual-HA-time-H200-H201-sync-v1"
 MAX_SECONDS = 30
 BERLIN = ZoneInfo("Europe/Berlin")
 
@@ -38,18 +40,26 @@ class MinuteIntent:
     source_id: str = SOURCE_ID
 
     @property
+    def address(self):
+        """First changed register. A second change shares the same intent."""
+        return 200 if self.before_words[0] != self.target_words[0] else 201
+
+    @property
     def requested_raw(self):
-        return self.target_words[1]
+        return self.target_words[self.address - 200]
 
     def guard_intent(self):
-        return {
+        intent = {
             "capability": CAPABILITY,
-            "address": 201,
+            "address": self.address,
             "requested_raw": self.requested_raw,
-            "before_raw": self.before_words[1],
+            "before_raw": self.before_words[self.address - 200],
             "source_id": self.source_id,
             "expected_words": list(self.before_words),
         }
+        if self.address == 200:
+            intent["target_words"] = list(self.target_words)
+        return intent
 
 
 def minute_intent(expected_words, target_minute) -> MinuteIntent:
@@ -77,6 +87,16 @@ def clock_sync_intent(expected_words, target_minute) -> MinuteIntent:
         raise ValueError("invalid_clock_sync_minute")
     target = (before[0], target_minute, *before[2:])
     return MinuteIntent(before, calendar_words(target), SYNC_SOURCE_ID)
+
+
+def clock_time_intent(before, hour, minute) -> MinuteIntent:
+    """Freeze a time correction with the date, weekday and format unchanged."""
+    before = calendar_words(before)
+    target = calendar_words((hour, minute, *before[2:]))
+    if hour == before[0]:
+        return clock_sync_intent(before, minute)
+    source = HOUR_SYNC_SOURCE_ID if minute == before[1] else TIME_SYNC_SOURCE_ID
+    return MinuteIntent(before, target, source)
 
 
 @dataclass(frozen=True, slots=True)

@@ -350,7 +350,7 @@ def async_register_t300_services(hass: HomeAssistant) -> None:
             raise Unauthorized(context=call.context)
         coordinator = runtime(call)
         try:
-            return await coordinator.async_sync_clock_minute()
+            return await coordinator.async_sync_clock()
         except CommandRejected as err:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,

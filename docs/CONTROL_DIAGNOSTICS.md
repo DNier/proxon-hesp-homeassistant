@@ -13,7 +13,7 @@ belegt weder eine Gerätefunktion noch eine Schreibfreigabe.
 | P2 Bedienung | [Fünf einzeln freigegebene Funktionen](P2_CONTROL_QUALIFICATION.md), Sperren und gesonderter Abgleich für Eco | Der Versuchsstatus bleibt bis zur Abnahme am Gerät sichtbar. Ein Wechsel ohne gesicherten Erhalt der Freigaben ist gesperrt. |
 | T300 I47 bis I56 | [Einmalige Rohwortabfrage](T300.md) ausschließlich im vorgesehenen Leseprofil | Keine Entität, Einheit oder Berechnung aus diesen unbestätigten Zählern. |
 | T300 I59 und I60 | [Beobachteter Übertrag](T300_REGISTER_MATRIX.md) im vollständigen Leseblock. Die Diagnose berechnet die Zeit aus beiden Wörtern. | Der Zweck bleibt offen. Daraus entsteht keine Anzeige für Energieverbrauch, Hygiene oder einen Wartungstermin. |
-| T300 D06 | [Uhrenvergleich und Abgleich offener Minutenaufträge](T300_CONTROL_QUALIFICATION.md#024--uhr-getrennt-freigeben) | Der frühere Minuten-Schreibtest ist stillgelegt. Ein Altauftrag erfordert den ausdrücklichen Leseabgleich. |
+| T300 D06 | [Uhrenvergleich und manuelle Korrektur](T300.md#t300-uhr-auf-ha-zeit-stellen) | Das Schreiben der Stunde und die gemeinsame Änderung beider Werte sind am Gerät noch ungeprüft. Offene Aufträge erfordern den ausdrücklichen Leseabgleich. |
 
 ## Welche Aktionen greifen auf das Gerät zu?
 
@@ -37,9 +37,9 @@ wie Schalter und Zahlenfelder gelten die separaten Freigaben der
 | `stop_t300_acquisition`, `read_t300_acquisition` | Beendet die Aufzeichnung oder liefert vorhandene Datensätze. Keine zusätzliche Geräteabfrage. |
 | `read_t300_counter_words` | Liest I47 bis I56 einmalig am Gerät. Das Ergebnis enthält Rohwörter ohne bestätigte Einheit. |
 | `read_t300_clock` | Liest den Gerätekalender. Auch ein Vergleich mit einer vorgegebenen Uhrzeit bleibt lesend. |
-| `sync_t300_clock` | Ein Administrator kann mit ausdrücklicher Bestätigung die Minute bei gleicher Stunde und gleichem Datum auf HA-Zeit stellen. [Voraussetzungen](T300.md#minute-der-t300-auf-ha-zeit-stellen) |
+| `sync_t300_clock` | Ein Administrator kann nach ausdrücklicher Bestätigung Stunde und Minute auf HA-Ortszeit stellen. Datum und Wochentag müssen stimmen. [Voraussetzungen und Rücklesung](T300.md#t300-uhr-auf-ha-zeit-stellen) |
 | `reconcile_t300_command` | Klärt einen offenen Auftrag mit der Vorgangs-ID und dem abgelesenen Wert. Im erweiterten Leseprofil wartet HA auf die reguläre Abfrage. Mit aktiver Bedienung können zusätzliche Leseabfragen erfolgen. |
-| `reconcile_t300_clock_minute` | Liest zur Klärung eines früheren Minutenauftrags den Kalender erneut. Es erfolgt keine Rückstellung. |
+| `reconcile_t300_clock_minute` | Liest zur Klärung eines offenen Uhrauftrags den vollständigen Kalender zweimal. Es erfolgt keine Rückstellung. |
 
 Beim Wechsel von 0.18.1 die frühere Aktion `qualify_t300_clock_minute` aus
 Automationen entfernen. Die beiden Aktionen zum Uhrenvergleich und zur

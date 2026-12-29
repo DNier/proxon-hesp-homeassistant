@@ -40,7 +40,7 @@ from tmodbus.exceptions import (
 from tmodbus.pdu import WriteSingleRegisterPDU
 
 from .const import T300_BLOCK_CONTROLS
-from .t300_clock_qualification import MinuteIntent, clock_sync_intent
+from .t300_clock_qualification import MinuteIntent, clock_time_intent
 from .t300_read_diagnostics import (
     BACKEND_INVOKED,
     LOCAL_REFUSAL,
@@ -718,20 +718,36 @@ class T300StrictPort:
 
         await self._write_echo(address, value, before_dispatch)
 
-    async def write_clock_minute_once(
+    async def write_clock_once(
         self, plan: MinuteIntent, *, before_dispatch: Callable[[], None]
     ) -> None:
-        """Only the explicit HA sync can reach FC06/H201. No calendar block writes."""
+        """Only the explicit HA sync can set H200, H201 or the pair in one frame."""
         if (
             self._reference_read_only
             or self.config.reference_control != "combined"
             or not self.single_frame_writes_verified
             or type(plan) is not MinuteIntent
             or not callable(before_dispatch)
-            or clock_sync_intent(plan.before_words, plan.requested_raw) != plan
+            or clock_time_intent(plan.before_words, *plan.target_words[:2]) != plan
         ):
             raise StrictPortError("calendar_write_not_allowed")
-        await self._write_echo(201, plan.requested_raw, before_dispatch)
+        if (
+            plan.before_words[0] == plan.target_words[0]
+            or plan.before_words[1] == plan.target_words[1]
+        ):
+            await self._write_echo(plan.address, plan.requested_raw, before_dispatch)
+            return
+
+        # No intermediate wrong time between two single-register writes.
+        # tmodbus validates the echoed starting address and quantity.
+        async def write_pair(client):
+            count = await client.write_multiple_registers(
+                200, list(plan.target_words[:2])
+            )
+            if type(count) is not int or count != 2:
+                raise StrictPortError("invalid_write_echo")
+
+        await self._execute(write_pair, before_dispatch=before_dispatch)
 
     async def _write_echo(self, address: int, value: int, before_dispatch):
         async def write(client):
