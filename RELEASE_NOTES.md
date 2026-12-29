@@ -3,6 +3,34 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.19.2 – Intensivlüftung bei lokaler Bedienung verfolgen
+
+Diese **Vorabversion** zeigt auf der P2 mit BDE Comfort die Rückmeldung
+der Lüftung auch dann, wenn der HA-Schalter gesperrt ist.
+
+- Öffne **Intensivlüftung aktiv → Attribute**. Dort siehst du die
+  angeforderte Stufe und die Reglerstufe, sobald beide frisch vorliegen.
+  Der Schalter zeigt ebenfalls, wenn der Regler noch nachläuft.
+- Die Anzeige unterscheidet die zuletzt gelesene Vorwahl, die Dauer beim
+  bestätigten HA-Start und die geschätzte Restzeit. Die optionalen
+  Zeitsensoren können deaktiviert bleiben. Ein Start am BDE übernimmt
+  keine Schätzung eines früheren HA-Laufs.
+- Nach einem unterbrochenen Auftrag kann HA die Intensivlüftung auch
+  nach dem Wechsel am BDE zu Eco Winter als ausgeschaltet erkennen.
+  Dazu müssen drei vollständige Umläufe Aus und übereinstimmend Stufe
+  2 oder 3 melden. Im **BDE-Auftragsstatus** bleiben das ursprüngliche
+  Ziel und der Zustand beim Abgleich getrennt sichtbar. HA wiederholt
+  den Auftrag nicht.
+
+Die Bedienung bleibt experimentell. Der Schaltweg über HA am Gerät steht
+noch aus. 21 °C Soll und ein stehender Verdichter gehören zum bisherigen
+Versuchsaufbau. Bei laufendem Verdichter bleibt das Schalten über HA
+gesperrt. Beende die Intensivlüftung bei Bedarf am BDE.
+
+Die bisherigen Kennungen, Freigaben und Auftragsdaten bleiben erhalten.
+Sichere vor dem Update die Aufnahmen und Home Assistant einschließlich
+Verlauf. Starte Home Assistant nach der Installation neu.
+
 ## 0.19.1 – Empfang der P2 prüfen und Bedienkonflikte erkennen
 
 Diese **Vorabversion** richtet sich an die P2 mit BDE Comfort und die

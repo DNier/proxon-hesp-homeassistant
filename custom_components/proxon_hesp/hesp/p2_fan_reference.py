@@ -3,6 +3,9 @@
 MAX_SOURCE_AGE = 6.0
 MAX_COMPLETE_FAN_SOURCE_AGE = 7.0
 
+# Exact P2 references requiring a fresh preceding Eco Winter mode receipt.
+P2_CONTROLLER_FAN_LEVELS = {"1a130092": 3, "1a930082": 3}
+
 # Complete references include the valve word and whether the compressor is running.
 P2_CONTEXT_CONTROLLER_FAN_LEVELS = {
     ("eco_winter", "12110092", "27000000", True): 2,

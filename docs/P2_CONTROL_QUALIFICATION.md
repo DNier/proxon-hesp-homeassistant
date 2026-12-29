@@ -2786,7 +2786,19 @@ genügt dafür nicht. HA übernimmt den beobachteten Zustand, auch wenn er
 dem Auftrag widerspricht. Dessen ursprüngliches Ergebnis bleibt erhalten.
 Das Senden und die übrigen Funktionen erhalten keine neue Freigabe.
 
-Die [zusätzlichen Fälle](../tests/test_bde_boost_recovery_context.py)
+Ab 0.19.2 gilt nach lokaler Übernahme in **Eco Winter** zusätzlich der
+[beobachtete Aus-Zustand](#eco-auswahl-und-luftstufenvergleich) auf Stufe
+2 oder 3. In allen drei Runden muss `01F8` Aus melden und `00E1` mit
+`0208` übereinstimmen. Bei den vier kontextabhängigen Eco-Winter-Zuordnungen
+für Stufe 2 müssen auch Reglerwort, Ventilwort und Verdichterlauf passen.
+Für die beiden [Eco-Winter-Wörter der Stufe 3 (Englisch)](DATA_POINTS.md)
+`1a130092` und `1a930082` prüft HA die vorangehende Betriebsart und
+verlangt beim Abgleich ebenfalls einen gleichbleibenden Kontext.
+Die [Simulation der lokalen Übernahme](../tests/test_bde_ha_boost_transitions.py)
+prüft auch die Rückkehr zu Komfort. Weder die gespeicherte Eco-Stufe noch
+die Ursache des Endes lassen sich aus diesem Abgleich ableiten.
+
+Die [zusätzlichen Komfort-Fälle](../tests/test_bde_boost_recovery_context.py)
 sind mit nachgestellten Telegrammfolgen geprüft. In 312 von 313 früheren
 HA-Exporten ergab sich bereits mit der allgemeinen Zuordnung ein stabiler
 Wert. Der zusätzliche Pfad änderte dort weder den ersten Treffer noch

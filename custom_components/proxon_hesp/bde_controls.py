@@ -32,8 +32,8 @@ _COMMON_INPUTS = frozenset(
 _EXTRA_INPUTS = {
     "target": "room_temperature",
     "eco_level": "bde_eco_selection",
-    "boost": "bde_boost_timer",
 }
+BOOST_INPUTS = _COMMON_INPUTS | {"bde_boost_timer", BDE_CONTROL_OPTIONS["boost"]}
 
 
 def _selected_controls(entry) -> frozenset[str]:
@@ -83,6 +83,72 @@ def bde_operating_conditions(runtime, key: str) -> bool:
     return room is not None and room_in_range(room.value)
 
 
+def _boost_baseline(runtime) -> tuple[bool | None, str | None]:
+    """Keep the qualified write envelope separate from passive P2 feedback.
+
+    The target and compressor state describe the recorded 019A exchange.
+    They cannot invalidate an observed run or identify its heating mode.
+    """
+
+    def value(name: str):
+        reading = runtime.control_input(name)
+        return reading.value if reading is not None else None
+
+    active = value("intensive_ventilation")
+    mode = value("operating_mode")
+    level = value("fan_level")
+    rpm = value("compressor_rpm")
+    target = value("target_temperature")
+    if (
+        type(active) is not bool
+        or type(mode) is not str
+        or type(level) is not int
+        or type(rpm) is not float
+        or type(target) is not float
+        or value("raw_006c") is None
+    ):
+        return None, "missing"
+    if mode != "comfort":
+        return None, "mode"
+    if not runtime._bde_session.comfort_target_ready:
+        return None, "missing"
+    if rpm != 0.0:
+        return None, "compressor"
+    if not bde_operating_conditions(runtime, "boost"):
+        return None, "valves"
+    if target != 21.0:
+        return None, "target"
+    if level != (4 if active else 3):
+        return None, "level"
+    return active, None
+
+
+def boost_feedback(runtime, active: bool | None, *, passive: bool = False) -> dict:
+    """Display independently observed levels and time, never an action receipt."""
+    if active is None or not runtime._bde_session.reference:
+        return {}
+    flag = runtime.control_input("intensive_ventilation")
+    if flag is None or flag.value is not active:
+        return {}
+    attrs = {}
+    if passive:
+        _, limit = _boost_baseline(runtime)
+        if limit:
+            attrs["operating_limit"] = limit
+    if comparison := runtime.fan_comparison():
+        attrs["requested_level"] = comparison["requested_level"]
+        attrs["controller_level"] = comparison["controller_level"]
+    timer = runtime.boost_status()
+    if timer and (timer["status"] == "off") == (not active):
+        attrs["time_status"] = timer["status"]
+        attrs.update(
+            (key, value)
+            for key, value in timer.items()
+            if key != "status" and value is not None
+        )
+    return attrs
+
+
 def bde_current_value(runtime, key: str) -> str | int | float | bool | None:
     """Return the passive baseline for preparing a guarded operation.
 
@@ -93,6 +159,8 @@ def bde_current_value(runtime, key: str) -> str | int | float | bool | None:
     """
     if type(key) is not str or key not in BDE_CONTROL_OPTIONS:
         return None
+    if key == "boost":
+        return _boost_baseline(runtime)[0]
 
     def value(name: str):
         reading = runtime.control_input(name)
@@ -117,11 +185,7 @@ def bde_current_value(runtime, key: str) -> str | int | float | bool | None:
         or (key != "target" and target != 21.0)
     ):
         return None
-    if key in ("boost", "target") and not runtime._bde_session.comfort_target_ready:
-        return None
-    if key == "boost":
-        if mode == "comfort" and level == (4 if boost else 3):
-            return boost
+    if key == "target" and not runtime._bde_session.comfort_target_ready:
         return None
     if boost:
         return None
@@ -173,7 +237,9 @@ class BdeControl(Entity):
         # HA can re-add the same instance after an entity ID change.
         self._retired = False
         inputs = _COMMON_INPUTS | {self._attr_translation_key}
-        if extra := _EXTRA_INPUTS.get(self._key):
+        if self._key == "boost":
+            inputs = BOOST_INPUTS
+        elif extra := _EXTRA_INPUTS.get(self._key):
             inputs = inputs | {extra}
         self.async_on_remove(
             self._runtime.listen(self.async_write_ha_state, source=inputs)

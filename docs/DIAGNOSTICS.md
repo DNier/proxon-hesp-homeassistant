@@ -1015,9 +1015,14 @@ teilweise vorliegt, bleibt die Sperre auch beim manuellen Abgleich bestehen. Ers
 prüfen, ob eine Gegenmeldung vorliegt.
 
 - Bei Betriebsart, Komfort-Sollwert oder Intensivlüftung wartet HA auf drei
-  vollständige, übereinstimmende Zyklen derselben P2. Für Sollwert und
-  Intensivlüftung muss die Anlage wieder in Komfort sein. Ein anderer
-  eindeutiger Wert als der angeforderte ist zulässig.
+  vollständige, übereinstimmende Zyklen derselben P2. Der Sollwert braucht
+  Komfort. Für die Intensivlüftung akzeptiert HA in Komfort Ein oder Aus.
+  Ab 0.19.2 kann die gebundene P2 nach einem Wechsel am BDE zu Eco Winter
+  auch **Aus** melden, wenn Anforderung und Regler übereinstimmend Stufe
+  2 oder 3 zeigen. Der BDE-Auftragsstatus zeigt bei `reconciled` das
+  ursprüngliche Ziel (`boost_request`) und den Zustand beim Abgleich
+  (`boost_observed`). Beide können voneinander abweichen. Den aktuellen
+  Zustand findest du unter **Intensivlüftung aktiv**.
 - Bei einer offenen Eco-Feststufe zeigt die Anforderung allein die
   gespeicherte Auswahl nicht sicher an. In Eco Winter kann der Abgleich
   automatisch gelingen, wenn HA direkt vom BDE die gespeicherte 2 oder 3

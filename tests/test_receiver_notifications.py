@@ -48,11 +48,16 @@ async def test_reports_only_direct_samples_and_keeps_each_receive(
         )
         assert hass.states.is_state(fan, "3") and hass.states.is_state(boost, "off")
         reports.clear()
-        # A duration reply changes a timer attribute only. In particular
-        # neither the boost flag nor the room target was reported again.
+        # Both entities display the preset. The duration reply must not
+        # refresh the underlying boost flag or report the room target.
+        flag = rt.values["intensive_ventilation"]
         await feed(100.05, reply(0x195, 30))
         assert reports["bde_boost_timer"] == 1
-        assert reports["intensive_ventilation"] == reports["target_temperature"] == 0
+        assert reports["intensive_ventilation"] == 1
+        assert hass.states.get(boost).attributes["preset_readback_minutes"] == 30
+        assert hass.states.is_state(boost, "off")
+        assert rt.values["intensive_ventilation"] == flag
+        assert reports["target_temperature"] == 0
         reports.clear()
         block = OFF
         await feed(100.1, block)

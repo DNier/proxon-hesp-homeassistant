@@ -13,6 +13,7 @@ from homeassistant.helpers.entity import DeviceInfo, EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import ProxonConfigEntry
+from .bde_controls import BOOST_INPUTS, boost_feedback
 from .const import (
     CONF_PROFILE,
     DEFROST_VALVE_BIT,
@@ -101,6 +102,7 @@ class ProxonBinarySensor(BinarySensorEntity):
     async def async_added_to_hass(self) -> None:
         key = self.entity_description.key
         source = {
+            "intensive_ventilation": BOOST_INPUTS,
             "compressor_running": "compressor_rpm",
             "defrost_valve": "raw_006c",
             "heat_cool_valve": "raw_006c",
@@ -117,6 +119,12 @@ class ProxonBinarySensor(BinarySensorEntity):
     def is_on(self) -> bool | None:
         reading = self.runtime.get(self.entity_description.key)
         return reading.value if reading is not None else None
+
+    @property
+    def extra_state_attributes(self):
+        if self.entity_description.key == "intensive_ventilation":
+            return boost_feedback(self.runtime, self.is_on, passive=True)
+        return None
 
 
 class ProxonCompressorSensor(ProxonBinarySensor):

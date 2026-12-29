@@ -11,6 +11,7 @@ from .p2_fan_reference import (
     MAX_COMPLETE_FAN_SOURCE_AGE,
     MAX_SOURCE_AGE,
     P2_CONTEXT_CONTROLLER_FAN_LEVELS,
+    P2_CONTROLLER_FAN_LEVELS,
 )
 
 # Observation uses the same complete, checksum-checked P2 rotations as the
@@ -35,7 +36,7 @@ def _running(payload: bytes) -> bool | None:
 
 
 @dataclass(frozen=True)
-class _ComfortContext:
+class _FanContext:
     status: bytes
     valves: bytes
     running: bool
@@ -63,16 +64,29 @@ class Snapshot:
     target: float
     boost: bool
     level: int
-    context: _ComfortContext | None = None
+    context: _FanContext | None = None
     stored_level: int | None = None
 
-    def setting(self, key: str) -> str | float | bool | None:
+    def setting(
+        self, key: str, *, reference_boost: bool = False
+    ) -> str | float | bool | None:
         if self.context is not None and key != "boost":
             return None
         if key == "mode":
             return self.mode
         if key == "eco_level":
             return self.stored_level
+        # A local change to Eco winter can end an interrupted Comfort run.
+        # 01F8 and matching 00E1/0208 establish OFF only, never a stored
+        # Eco selection, a successful HA command or permission to write.
+        if (
+            reference_boost
+            and key == "boost"
+            and self.mode == "eco_winter"
+            and not self.boost
+            and self.level in (2, 3)
+        ):
+            return False
         # A different programme may have its own setpoint or boost rules.
         if self.mode != "comfort":
             return None
@@ -90,7 +104,7 @@ def _snapshot(values: dict[bytes, bytes]) -> Snapshot | None:
     level = int.from_bytes(values[_REQUEST], "little")
     stage = CONTROLLER_FAN_LEVELS.get(int.from_bytes(values[_STATUS], "little"))
     context = None
-    if stage is None and mode == "comfort" and not boost and level == 3:
+    if stage is None and not boost and mode in ("comfort", "eco_winter"):
         # Only the bound P2 boost observer collects these two extra words.
         # Require the actual same-cycle context, never a derived stage or hold.
         if values.keys() != _REFERENCE_FIELDS:
@@ -99,10 +113,12 @@ def _snapshot(values: dict[bytes, bytes]) -> Snapshot | None:
         running = _running(values[_RPM])
         if running is None or order.index(_MODE) >= order.index(_STATUS):
             return None
-        context = _ComfortContext(values[_STATUS], values[_VALVES], running)
+        context = _FanContext(values[_STATUS], values[_VALVES], running)
         stage = P2_CONTEXT_CONTROLLER_FAN_LEVELS.get(
             (mode, context.status.hex(), context.valves.hex(), running)
         )
+        if stage is None and mode == "eco_winter":
+            stage = P2_CONTROLLER_FAN_LEVELS.get(context.status.hex())
     if (
         mode is None
         or not 18 <= target <= 30

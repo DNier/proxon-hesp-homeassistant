@@ -288,6 +288,7 @@ async def test_recovery_visible_without_grants_even_after_reload(
         assert not any(ids(hass).values())
         assert command_state(hass) == ("reconciled", "boost")
         assert not entry.runtime_data.bde_permissions
+        assert status(hass).attributes["boost_observed"] == "off"
 
 
 @pytest.mark.parametrize("change", ["device", "port", "binding", "reference"])
@@ -341,6 +342,8 @@ async def test_revoked_controls_need_three_new_cycles_after_identity_conflict(
         ("boost", True, False, COMFORT, False),
         ("boost", False, True, COMFORT, False),
         ("boost", False, True, BOOST, True),
+        ("boost", True, False, ECO2, False),
+        ("boost", False, True, ECO3, False),
         ("mode", "eco_winter", "comfort", ECO3, "eco_winter"),
         ("target", 20.5, 21.0, COOLER, 20.5),
         ("target", 20.5, 21.0, replace(COMFORT, target=22.0), 22.0),
@@ -363,6 +366,7 @@ async def test_passive_recovery_never_promotes_old_outcome(
         assert command_state(hass) == ("unconfirmed", key)
         direction = ("on" if desired else "off") if key == "boost" else None
         assert status(hass).attributes.get("boost_request") == direction
+        assert "boost_observed" not in status(hass).attributes
         assert status(hass).attributes["missing_confirmation"] == "unknown"
         frames = cycle(observed)
         feed(*(frames * 2))
@@ -378,6 +382,12 @@ async def test_passive_recovery_never_promotes_old_outcome(
         assert result["resolution"] == "passive"
         assert command_state(hass) == ("reconciled", key)
         assert status(hass).attributes.get("boost_request") == direction
+        if key == "boost":
+            assert status(hass).attributes["boost_observed"] == (
+                "on" if actual else "off"
+            )
+        else:
+            assert "boost_observed" not in status(hass).attributes
         assert result["observed"] == actual
         assert result["settings_attempted"] == result["settings_confirmed"] == 0
         assert result["previous"] == previous and result["requested"] == desired
@@ -386,6 +396,40 @@ async def test_passive_recovery_never_promotes_old_outcome(
         await reopened.open(hass, session.entry)
         assert not reopened.blocked
         assert reopened.record == session.journal.record
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        replace(ECO2, controller=3),
+        replace(ECO3, controller=2),
+        replace(BOOST, mode=2),
+        replace(ECO3, level=4),
+        replace(ECO3, mode=1),
+        replace(ECO3, mode=4),
+        replace(ECO3, mode=0),
+    ],
+)
+async def test_local_programme_must_establish_boost_off(
+    hass, monkeypatch, tmp_path, state
+):
+    async with restart(
+        hass, monkeypatch, tmp_path, "boost", True, False, revoked=True
+    ) as (session, feed, issue, _):
+        original = session.journal.record
+        feed(*(cycle(state) * 3), *cycle(ECO3), *cycle(ECO3))
+        await hass.async_block_till_done()
+        assert session.blocked and issue() is not None
+        assert session.journal.record == original
+        feed(*cycle(ECO3), TRIGGER)
+        await hass.async_block_till_done()
+        assert issue() is None and not session.permissions
+        assert session.journal.record == replace(
+            original, resolution="passive", observed=False
+        )
+        assert status(hass).attributes["boost_request"] == "on"
+        assert status(hass).attributes["boost_observed"] == "off"
+        assert session.runtime.eco_selection() is None
 
 
 @pytest.mark.parametrize(

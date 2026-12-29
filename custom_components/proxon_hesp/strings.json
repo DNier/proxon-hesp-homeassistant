@@ -167,6 +167,13 @@
               "panel": "Received panel reply and periodic readings",
               "manual": "Manual check at the panel and periodic readings"
             }
+          },
+          "boost_observed": {
+            "name": "Intensive ventilation at reconciliation",
+            "state": {
+              "on": "On",
+              "off": "Off"
+            }
           }
         }
       },
@@ -670,6 +677,12 @@
           },
           "duration_at_start_minutes": {
             "name": "Preset at start in minutes"
+          },
+          "requested_level": {
+            "name": "Requested level"
+          },
+          "controller_level": {
+            "name": "Controller level"
           }
         }
       }
@@ -679,7 +692,43 @@
         "name": "Compressor running"
       },
       "intensive_ventilation": {
-        "name": "Intensive ventilation active"
+        "name": "Intensive ventilation active",
+        "state_attributes": {
+          "time_status": {
+            "name": "Timer status",
+            "state": {
+              "off": "Off",
+              "active_unknown": "Active · Time remaining unknown",
+              "active_estimated": "Active · Time remaining estimated"
+            }
+          },
+          "remaining_minutes": {
+            "name": "Estimated minutes remaining"
+          },
+          "preset_readback_minutes": {
+            "name": "Last preset readback in minutes"
+          },
+          "duration_at_start_minutes": {
+            "name": "Preset at start in minutes"
+          },
+          "requested_level": {
+            "name": "Requested level"
+          },
+          "controller_level": {
+            "name": "Controller level"
+          },
+          "operating_limit": {
+            "name": "Control limit under current conditions",
+            "state": {
+              "missing": "Waiting for current readings",
+              "mode": "Switching only supported in Comfort",
+              "compressor": "Switching with the compressor running is unverified",
+              "valves": "Valve state outside the verified range",
+              "target": "Switching verified only at a target of 21 °C",
+              "level": "Requested level does not match the intensive ventilation flag"
+            }
+          }
+        }
       },
       "bypass_status": {
         "name": "Bypass switching state"

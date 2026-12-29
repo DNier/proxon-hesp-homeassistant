@@ -164,6 +164,15 @@ when changing the display unit.
 
 ## Intensive ventilation timer
 
+From 0.19.2 the reference P2's **Intensive ventilation active** binary
+sensor shows the timer attributes even without a control grant. Both this
+sensor and the switch show fresh `requested_level` and `controller_level`
+together. The controller can lag behind demand. The sensor's optional
+`operating_limit` explains a restriction such as a running compressor or
+an unverified target. Its absence grants no permission. The 21 °C target
+and stopped compressor describe the recorded switch trial. The actual
+write path remains limited to that operating point.
+
 The optional timer sensor shows the latest preset readback for up to
 30 seconds. A separate attribute retains the duration verified when HA
 started the current run. A manual start or an interrupted observation
@@ -313,9 +322,12 @@ the display value has already been cleared. A fresh matching reply can
 replace it. After 30 seconds or a change of mode or connection, the old
 reply is no longer considered. A new demand alone never resolves the lock.
 
-For mode, target and boost, reception alone can clear the interlock. Target
-and boost require Comfort. A new stable panel state may differ from the
-requested value. Diagnostics retain `unconfirmed` and the missing check,
+For mode, target and boost, reception alone can clear the interlock.
+Target recovery requires Comfort. A bound P2 can reconcile boost in
+Comfort and, from 0.19.2, also reconcile OFF in Eco winter at matching
+levels 2 or 3. This does not establish a stored Eco choice. The command
+sensor shows `boost_request` and the separate `boost_observed` at
+reconciliation. Diagnostics retain `unconfirmed` and the missing check,
 and record the new observation separately. No command is retried or reversed.
 The [qualification plan in German](P2_CONTROL_QUALIFICATION.md) covers
 backup, rollback and the outstanding physical HA check.

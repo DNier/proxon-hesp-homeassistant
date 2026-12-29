@@ -9,8 +9,9 @@ Das Projekt wird unabhängig von Zimmermann entwickelt. Der Hersteller
 unterstützt die [externe HESP-Auswertung](docs/MANUFACTURER_INFORMATION.md)
 nicht. [English overview](README.en.md)
 
-**Versionsstand.** Diese Übersicht beschreibt die Vorabversion **0.19.1**.
-Hier findest du [Änderungen an Luftstufen, Uhr und Gerätekarten](#weitere-änderungen-in-0191).
+**Versionsstand.** Diese Übersicht beschreibt die Vorabversion **0.19.2**.
+Neu ist die [Rückmeldung zur Intensivlüftung](docs/GETTING_STARTED.md#zeit-der-intensivlüftung-anzeigen)
+auch bei gesperrtem Schalter.
 Die [Versionshinweise](RELEASE_NOTES.md) zeigen, welche Funktionen
 deine installierte Version enthält.
 
@@ -70,10 +71,11 @@ Für das HESP-Profil:
   empfangene BDE-Antworten zu Betriebsart, zentralem Sollwert, Reglerstufe,
   Anforderung, gespeicherter Eco-Stufe, Intensivlüftung und ihrer Vorwahl.
   Die Diagnose selbst sendet keine Abfragen.
-- Der optionale [Zeitstatus der Intensivlüftung](docs/DIAGNOSTICS.md#zeitstatus-und-sollwert)
-  zeigt die zuletzt gelesene Vorwahl und die beim Start bestätigte Dauer
-  getrennt. Eine Schätzung erfordert einen bestätigten HA-Start und
-  durchgehenden Empfang.
+- Auf der Referenz-P2 zeigt **Intensivlüftung aktiv** auch ohne Bedienrecht
+  die angeforderte und die gemeldete Stufe, sobald beide vorliegen.
+  Der [Zeitstatus](docs/DIAGNOSTICS.md#zeitstatus-und-sollwert) unterscheidet
+  die zuletzt gelesene Vorwahl und die beim Start bestätigte Dauer.
+  Eine Restzeitschätzung erfordert einen bestätigten HA-Start und durchgehenden Empfang.
 - Ab 0.19.0 gibt es für die P2 zwei optionale Sensoren zur
   [Eco-Auswahl und zum Luftstufenvergleich](docs/GETTING_STARTED.md#luftstufen-vergleichen).
   Sie zeigen die bestätigte Feststufe und Abweichungen zwischen Anforderung

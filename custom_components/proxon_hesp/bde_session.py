@@ -580,6 +580,8 @@ class BdeSession:
                 and record.matches(self.entry)
             ):
                 details["boost_request"] = "on" if record.requested else "off"
+                if status == "reconciled" and type(record.observed) is bool:
+                    details["boost_observed"] = "on" if record.observed else "off"
         if status == "refused" and self._refusal:
             details["refusal_reason"] = self._refusal.reason
         elif status in ("aborted", "unconfirmed", "reconciled"):
@@ -1256,14 +1258,18 @@ class BdeSession:
             return
         record = self.journal.record
         pinned = CONF_P2_BINDING in self.entry.options and binding_matches(self.entry)
+        reference_boost = record.key == "boost" and pinned
         snapshot = self._recovery.feed(
             data,
             time.monotonic(),
             self._delivery,
-            reference_boost=record.key == "boost" and pinned,
+            reference_boost=reference_boost,
             reference_eco=record.key == "eco_level" and pinned,
         )
-        if snapshot is None or (value := snapshot.setting(record.key)) is None:
+        if snapshot is None:
+            return
+        value = snapshot.setting(record.key, reference_boost=reference_boost)
+        if value is None:
             return
         # A regular request is never an Eco selection. The independently
         # decoded 0196 must still be valid in this same Eco Winter interval.

@@ -9,7 +9,7 @@ from homeassistant.helpers.entity import DeviceInfo, EntityCategory
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.util import dt as dt_util
 
-from .bde_controls import BdeControl, setup_bde_controls
+from .bde_controls import BdeControl, boost_feedback, setup_bde_controls
 from .const import (
     CONF_AUTO_CLOCK_SYNC,
     CONF_PROFILE,
@@ -50,20 +50,7 @@ class BdeBoost(BdeControl, SwitchEntity):
     @property
     def extra_state_attributes(self):
         """Share the existing countdown, even when the timer sensors are disabled."""
-        active = self.is_on
-        if active is None:
-            return {}
-        timer = self._runtime.boost_status()
-        if not timer or (timer["status"] == "off") != (not active):
-            return {}
-        return {
-            "time_status": timer["status"],
-            **{
-                key: value
-                for key, value in timer.items()
-                if key != "status" and value is not None
-            },
-        }
+        return boost_feedback(self._runtime, self.is_on)
 
     async def async_turn_on(self, **kwargs):
         await self._async_command(True)
