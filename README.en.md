@@ -7,7 +7,7 @@ the system.
 
 This is an independent community project. [Deutsche Hauptdokumentation](README.md)
 
-**1.0.0rc3 is a pre-release for the P2 with BDE and T300 software 0038.**
+**1.0.0rc4 is a pre-release for the P2 with BDE and T300 software 0038.**
 It adds separate permissions for heating elements and active cooling,
 a boost duration control and optional [T300 clock correction](docs/T300.md#uhr-automatisch-stellen).
 Keep the existing entries and export recordings before restarting HA.

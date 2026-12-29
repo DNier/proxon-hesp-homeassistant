@@ -9,7 +9,7 @@ Das Projekt wird unabhängig von Zimmermann entwickelt. Der Hersteller
 unterstützt die [externe HESP-Auswertung](docs/MANUFACTURER_INFORMATION.md)
 nicht. [English overview](README.en.md)
 
-**1.0.0rc3 ist eine Vorabversion für die P2 mit BDE und die T300 mit
+**1.0.0rc4 ist eine Vorabversion für die P2 mit BDE und die T300 mit
 Software 0038.** Die [P2-Bedienung](docs/P2_CONTROL.md) umfasst fünf
 Betriebsarten, getrennte Freigaben für Wärmeelemente und aktive Kühlung,
 den zentralen Sollwert, feste Eco-Stufen und die Intensivlüftung mit Dauer.
