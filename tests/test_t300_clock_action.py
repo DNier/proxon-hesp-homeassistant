@@ -22,7 +22,7 @@ from tests.test_t300_clock_qualification import seed_clock
 
 
 @pytest.fixture
-async def calendar_entry(hass, monkeypatch, tmp_path, strategy):
+async def calendar_entry(hass, monkeypatch, tmp_path, strategy, request):
     hass.config.config_dir = str(tmp_path)
     await hass.config.async_set_time_zone("Europe/Berlin")
     monkeypatch.setattr(t300, "INTER_READ_DELAY", 0)
@@ -103,6 +103,7 @@ async def calendar_entry(hass, monkeypatch, tmp_path, strategy):
         },
         options={
             c.CONF_T300_READ_STRATEGY: strategy,
+            **getattr(request, "param", {}),
             c.CONF_T300_LEGIONELLA_CONTROL: True,
             c.CONF_T300_CLOCK_MINUTE_QUALIFICATION: True,
         },

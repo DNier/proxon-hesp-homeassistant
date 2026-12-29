@@ -120,7 +120,7 @@ async def test_t300_initial_choices_and_unchanged_profiles(
     form = await flow.async_init(entry.entry_id)
     schema = form["data_schema"].schema
     assert form["step_id"] == "t300"
-    fields = {EXTRA, SETTINGS, ALL, RECOVERY, REMOVE_CLOCK}
+    fields = {EXTRA, SETTINGS, ALL, RECOVERY, REMOVE_CLOCK, *c.T300_CLOCK_CHECKS}
     if old in (READ, c.T300_READ_ESPHOME_CLOCK, c.T300_READ_ESPHOME_TARGET):
         fields.add(REMOVE_INACTIVE_D04)
     assert set(schema) == fields
@@ -334,7 +334,14 @@ def test_t300_choices_and_diagnostics_are_localized(lang):
     assert set(labels) == SETTING_KEYS
     steps = strings["options"]["step"]
     assert MODE not in steps["t300"]["data"]
-    for key in (EXTRA, ALL, RECOVERY, REMOVE_CLOCK, REMOVE_INACTIVE_D04):
+    for key in (
+        EXTRA,
+        ALL,
+        RECOVERY,
+        REMOVE_CLOCK,
+        REMOVE_INACTIVE_D04,
+        *c.T300_CLOCK_CHECKS,
+    ):
         assert steps["t300"]["data"][key]
         assert steps["t300"]["data_description"][key]
     assert CONFIRM_CLOCK not in steps["t300_controls"]["data"]
@@ -439,3 +446,34 @@ async def test_stopped_entry_reset_preserves_sorted_selection_and_guard(hass):
     await flow.async_configure(fid, reset)
     assert entry.options == {**saved, stopped: False}
     assert entry.disabled_by == ConfigEntryDisabler.USER
+
+
+@pytest.mark.parametrize("check", c.T300_CLOCK_CHECKS)
+@pytest.mark.parametrize("old", [BASIC, c.T300_READ_ESPHOME_CLOCK, CONTROL])
+async def test_clock_checks_are_independent_of_grants(hass, check, old):
+    saved = {MODE: old, D06: True} if old != BASIC else {}
+    item = entry_for(hass, saved)
+    flow = hass.config_entries.options
+    form = await flow.async_init(item.entry_id)
+    assert all(suggestion(form, name) is False for name in c.T300_CLOCK_CHECKS)
+    result = await flow.async_configure(form["flow_id"], {check: True})
+    assert result["type"] == "create_entry"
+    if old == BASIC:
+        assert item.options[MODE] == READ
+        assert item.options[SETTINGS] == []
+    else:
+        assert item.options == {**saved, check: True}
+    assert [key for key in c.T300_CLOCK_CHECKS if item.options.get(key)] == [check]
+    form = await flow.async_init(item.entry_id)
+    await flow.async_configure(form["flow_id"], {check: False})
+    assert item.options[check] is False
+
+
+async def test_basic_reader_does_not_activate_dormant_checks_on_profile_change(hass):
+    item = entry_for(hass, dict.fromkeys(c.T300_CLOCK_CHECKS, True))
+    flow = hass.config_entries.options
+    form = await flow.async_init(item.entry_id)
+    assert all(suggestion(form, name) is False for name in c.T300_CLOCK_CHECKS)
+    await flow.async_configure(form["flow_id"], {EXTRA: True})
+    assert item.options[MODE] == READ
+    assert not item.options.keys() & set(c.T300_CLOCK_CHECKS)

@@ -261,6 +261,8 @@ OPTIONS = {
     "bde_controls": ALL.keys(),
     "t300": {
         "t300_extra_readings",
+        "t300_clock_after_gap",
+        "t300_clock_dst",
         "t300_reference_reset",
         *INACTIVE,
         "t300_control_settings",

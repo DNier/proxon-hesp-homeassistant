@@ -9,9 +9,12 @@ Das Projekt wird unabhängig von Zimmermann entwickelt. Der Hersteller
 unterstützt die [externe HESP-Auswertung](docs/MANUFACTURER_INFORMATION.md)
 nicht. [English overview](README.en.md)
 
-**Vorabversion 0.23.0.** Bei der Einrichtung wählst du das Gerät.
-Am T300-Eintrag kannst du die [sieben Funktionen](docs/T300.md#t300-bedienen-oder-prüfen)
-direkt einzeln oder gemeinsam freigeben. Deine bisherige Auswahl bleibt erhalten.
+**Vorabversion 0.24.0.** Bei der P2 zeigt **Letzte Uhrprüfung** an,
+wenn Kalender und separate Uhrzeit einander widersprechen. Dann bleibt
+die Korrektur gesperrt. Die T300 kann ihre Uhr nach einer Lesepause
+und bei der Zeitumstellung automatisch mit Home Assistant vergleichen.
+Beide Prüfungen sind zunächst aus. Die [sieben Bedienrechte](docs/T300.md#t300-bedienen-oder-prüfen)
+bleiben unverändert.
 Die [Versionshinweise](RELEASE_NOTES.md) zeigen, welche Funktionen
 deine installierte Version enthält.
 
@@ -120,6 +123,8 @@ Für das HESP-Profil:
   Rückkehr zuerst in der Entitätsverwaltung aktivieren. Die Sommerzeitoption
   kann schon beim Einschalten die Uhr korrigieren. Automatisierte Aufrufe der
   Schaltfläche sind auf den geprüften Zeitumstellungstermin beschränkt.
+  Eine Minute Unterschied kann durch den Ablesezeitpunkt entstehen.
+  Dann bleibt die P2-Uhr auch bei manueller Bedienung unverändert.
 
 Die T300 startet im Lesebetrieb mit **18 Entitäten**. Neun sind aktiviert.
 Acht Diagnosen und die [Warmwasserprognose](docs/T300_FORECAST.md) sind
@@ -156,8 +161,11 @@ sind bisher offline geprüft. Die Abnahme dieser Auswahl am Gerät steht aus.
 
 Beim Update bleiben bisherige Freigaben der sieben Einstellungen erhalten.
 Die frühere T300-Minutenaktion entfällt. Bei **Zusätzliche Messwerte** liest
-`proxon_hesp.read_t300_clock` die Uhr auf Anforderung. Ob das Gerät alle
-sieben Zeitwerte zusammen liefert, ist noch offen. Zwei optionale Sensoren zeigen
+`proxon_hesp.read_t300_clock` Datum und Uhrzeit auf Anforderung. Der
+Blockabruf aller sieben Werte ist auf 0038 belegt. Unter **Konfigurieren**
+lassen sich **Uhr nach Lesepause prüfen** und **Uhr bei Zeitumstellung prüfen**
+einzeln einschalten. Jede dieser [Prüfungen](docs/T300.md#uhr-automatisch-prüfen)
+aktiviert auch die zusätzlichen Messwerte. Zwei optionale Sensoren zeigen
 den [letzten eindeutigen Uhrvergleich](docs/T300.md#t300-uhr-mit-home-assistant-vergleichen)
 seit dem Laden des Eintrags. Die T300-Uhr lässt sich darüber nicht verstellen.
 [Hinweise zum Versionswechsel](docs/GETTING_STARTED.md#updates-und-bestehende-installationen) ·

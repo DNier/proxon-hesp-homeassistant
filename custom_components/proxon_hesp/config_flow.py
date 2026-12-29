@@ -32,6 +32,7 @@ from .const import (
     PROBE_TIMEOUT,
     PROFILE,
     PROFILE_T300,
+    T300_CLOCK_CHECKS,
 )
 from .endpoint import Endpoint, endpoint_in_use, endpoint_key, unambiguous
 from .endpoint_history import async_foreign_history
@@ -271,6 +272,12 @@ class ProxonConfigFlow(ConfigFlow, domain=DOMAIN):
                         options = entry.options
                         if profile == PROFILE and not same_endpoint:
                             options = without_p2_selection(options)
+                        elif profile == PROFILE_T300 and change is not None:
+                            options = {
+                                k: v
+                                for k, v in options.items()
+                                if k not in T300_CLOCK_CHECKS
+                            }
                         result = self.async_update_and_abort(
                             entry, data_updates=data, title=title, options=options
                         )

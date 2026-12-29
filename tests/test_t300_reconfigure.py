@@ -186,7 +186,12 @@ async def test_remove_inactive_flags_before_move_without_switching_profile(
     context, legacy, removals
 ):
     hass, item, ledger, marker = context
-    before = {**legacy, RECOVERY: True, "other": 42}
+    before = {
+        **legacy,
+        RECOVERY: True,
+        "other": 42,
+        **dict.fromkeys(c.T300_CLOCK_CHECKS, True),
+    }
     hass.config_entries.async_update_entry(item, options=before)
     new = {**item.data, "port": 4197, "name": "New"}
     flow = hass.config_entries.options
@@ -203,6 +208,7 @@ async def test_remove_inactive_flags_before_move_without_switching_profile(
             ALL,
             RECOVERY,
             *removals,
+            *c.T300_CLOCK_CHECKS,
         }
         result = await flow.async_configure(
             form["flow_id"], dict.fromkeys(removals, True)
@@ -216,8 +222,10 @@ async def test_remove_inactive_flags_before_move_without_switching_profile(
             before
         )
         probe.assert_not_called()
+        assert all(item.options.get(key) is True for key in c.T300_CLOCK_CHECKS)
         moved = await configure(hass, new, item)
         assert moved["reason"] == "reconfigure_successful"
+        assert not item.options.keys() & set(c.T300_CLOCK_CHECKS)
         probe.assert_awaited_once()
     assert item.data["port"] == 4197
     assert not ledger.exists() and not marker.exists()

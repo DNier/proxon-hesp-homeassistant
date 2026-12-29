@@ -151,24 +151,27 @@ async def runtime(hass, calendar=OLD):
     return r
 
 
-async def test_unchanged_ahead_value_cannot_confirm_even_after_minute_rollover(
-    hass, freezer
-):
+@pytest.mark.parametrize("delta", [-1, 1])
+async def test_manual_correction_skips_an_uncertain_minute(hass, freezer, delta):
     freezer.move_to("2026-09-23T12:25:55+00:00")
     await hass.config.async_set_time_zone("Europe/Berlin")
-    ahead = int.from_bytes(TARGET[8:12], "little") + 1
-    r = await runtime(hass, response(ahead.to_bytes(4, "little")))
-    written = asyncio.Event()
-    r.writer.write.side_effect = lambda _: written.set()
-    task = asyncio.create_task(r.sync_clock())
-    await asyncio.wait_for(written.wait(), 2)
-    assert not r.clock.confirmable(ahead)
-    freezer.move_to("2026-09-23T12:26:01+00:00")
-    assert not r.clock.confirmable(ahead)
-    r._set_writer(None)
-    with pytest.raises(HomeAssistantError):
-        await task
-    assert r.clock_bytes_confirmed == 0
+    raw = int.from_bytes(TARGET[8:12], "little") + delta
+    r = await runtime(hass, response(raw.to_bytes(4, "little")))
+    with pytest.raises(HomeAssistantError, match="minute_boundary"):
+        await r.sync_clock()
+    assert r.clock.journal.record is None
+    r.writer.write.assert_not_called()
+
+
+async def test_manual_correction_skips_offset_transition(hass, freezer):
+    freezer.move_to("2027-03-28T01:00:10+00:00")
+    zone = ZoneInfo("Europe/Berlin")
+    await hass.config.async_set_time_zone(zone.key)
+    earlier = datetime(2027, 3, 28, 1, 59, tzinfo=zone)
+    r = await runtime(hass, response(calendar_frame(earlier)[8:12]))
+    with pytest.raises(HomeAssistantError, match="offset_transition"):
+        await r.sync_clock()
+    r.writer.write.assert_not_called()
 
 
 async def test_invalid_calendar_does_not_authorize_manual_correction(hass):

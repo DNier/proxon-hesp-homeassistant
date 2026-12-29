@@ -13,6 +13,7 @@ from .const import (
     CONF_T300_REFERENCE_RECOVERY,
     CONF_T300_REFERENCE_RESET,
     CONF_T300_REFERENCE_STOPPED,
+    T300_CLOCK_CHECKS,
     T300_READ_STANDARD,
 )
 from .options_revision import OptionsRevision
@@ -70,6 +71,12 @@ class T300OptionsFlow(OptionsFlow):
             self._original.get(CONF_T300_READ_STRATEGY, T300_READ_STANDARD)
             == T300_READ_STANDARD
         )
+        # A basic reader cannot use D06. A dormant value from an older
+        # configuration must not start extra reads when the profile changes.
+        self._checks = {
+            key: not self._basic and self._original.get(key) is True
+            for key in T300_CLOCK_CHECKS
+        }
         # Validate what an explicit reset would restore, never clear the actual
         # marker while opening the dialog or allow other edits during a stop.
         previous = dict(self._original)
@@ -162,6 +169,7 @@ class T300OptionsFlow(OptionsFlow):
             vol.Optional(CONF_T300_CONTROL_SETTINGS): _settings_selector(),
             vol.Optional(_ALL): bool,
             vol.Optional(CONF_T300_REFERENCE_RECOVERY): bool,
+            **{vol.Optional(key): bool for key in T300_CLOCK_CHECKS},
         }
         for flag, name in _INACTIVE.items():
             if flag in self._inactive:
@@ -173,6 +181,7 @@ class T300OptionsFlow(OptionsFlow):
                 _EXTRA: not self._basic,
                 CONF_T300_CONTROL_SETTINGS: sorted(self._grants.settings),
                 CONF_T300_REFERENCE_RECOVERY: self._recovery,
+                **self._checks,
             },
             error,
         )
@@ -196,6 +205,14 @@ class T300OptionsFlow(OptionsFlow):
         grants = SETTING_KEYS if user_input.get(_ALL) is True else frozenset(selected)
         retry = user_input.get(recovery, self._recovery)
         extra = user_input.get(_EXTRA, not self._basic)
+        # Read-only checks are independent of "select all" and old D06 flags.
+        checks = {
+            name: user_input[name]
+            for name in T300_CLOCK_CHECKS
+            if name in user_input and user_input[name] != self._checks[name]
+        }
+        if any((self._checks | checks).values()):
+            extra = True
         # Clearing the readings checkbox alone cannot change a reader still
         # required by enabled features. Preserve its exact legacy options.
         if not self._basic and (grants or retry):
@@ -205,12 +222,12 @@ class T300OptionsFlow(OptionsFlow):
             flag for flag in self._inactive if user_input.get(_INACTIVE[flag]) is True
         }
         if removed:
-            if not unchanged:
+            if not unchanged or checks:
                 return self._main("t300_keep_profile")
             return self._save(remove_inactive_flags(self._original, removed))
         if unchanged:
             # Saving unchanged options preserves legacy entries.
-            return self._save(self._original)
+            return self._save({**self._original, **checks})
 
         if not (extra or grants or retry):
             if self._basic:
@@ -226,7 +243,10 @@ class T300OptionsFlow(OptionsFlow):
             options[key] = sorted(grants)
         if retry or recovery in options:
             options[recovery] = retry
-        return await self._review(options)
+        if self._basic:
+            for name in T300_CLOCK_CHECKS:
+                options.pop(name, None)
+        return await self._review({**options, **checks})
 
     def _without_legacy_flags(self):
         options = dict(self._original)

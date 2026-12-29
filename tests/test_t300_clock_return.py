@@ -11,6 +11,7 @@ from custom_components.proxon_hesp.t300_clock_return import ClockReturn, GapTime
 from custom_components.proxon_hesp.t300_reference import REFERENCE_RANGES
 from tests.test_auto_clock_sync import BERLIN_FALL, BERLIN_SPRING
 from tests.test_t300_clock_action import calendar_entry as calendar_entry
+from tests.test_t300_clock_action import restore_pending_clock
 from tests.test_t300_clock_pair import BASE, READ, sample, words
 
 
@@ -430,3 +431,137 @@ async def test_manual_pair_after_connection_loss(
         assert report()["failed_polls"] == 1
         assert calls == [READ, READ]
     assert all(call[0] != 6 for call in calls)
+
+
+@pytest.mark.parametrize("strategy", [c.T300_READ_ESPHOME_COMBINED])
+@pytest.mark.parametrize(
+    ("calendar_entry", "due", "offset", "fault", "expected", "reads"),
+    [
+        ({c.CONF_T300_CLOCK_AFTER_GAP: True}, BASE, -3, None, "device_behind", 2),
+        ({c.CONF_T300_CLOCK_AFTER_GAP: True}, BASE, -1, None, "minute_boundary", 2),
+        (
+            {c.CONF_T300_CLOCK_DST: True},
+            BERLIN_FALL,
+            60,
+            None,
+            "matches_expected_shift",
+            2,
+        ),
+        (
+            dict.fromkeys(c.T300_CLOCK_CHECKS, True),
+            BERLIN_SPRING,
+            -60,
+            None,
+            "matches_expected_shift",
+            2,
+        ),
+        (
+            {c.CONF_T300_CLOCK_DST: True},
+            BERLIN_SPRING,
+            60,
+            None,
+            "unexpected_dst_offset",
+            2,
+        ),
+        (
+            {c.CONF_T300_CLOCK_AFTER_GAP: True},
+            BASE,
+            -3,
+            "clock_timeout",
+            "read_failed",
+            1,
+        ),
+        (
+            {c.CONF_T300_CLOCK_AFTER_GAP: True},
+            BASE,
+            -3,
+            "conflict",
+            "inconsistent_samples",
+            2,
+        ),
+        ({c.CONF_T300_CLOCK_AFTER_GAP: True}, BASE, -3, "firmware", "read_failed", 1),
+        ({c.CONF_T300_CLOCK_DST: True}, BASE, -3, None, None, 0),
+    ],
+    indirect=["calendar_entry"],
+)
+async def test_opt_in_comparison_never_writes_or_retries(
+    hass, monkeypatch, calendar_entry, due, offset, fault, expected, reads
+):
+    entry, calls, _, clock, mode = calendar_entry
+    runtime = entry.runtime_data
+    stamp = 0
+    start = due - timedelta(seconds=322)
+    _gap_clock(monkeypatch, runtime, lambda: stamp, start=start)
+
+    async def delay(seconds):
+        nonlocal stamp
+        stamp += seconds
+        if fault == "conflict":
+            clock[:] = words(t300._utcnow(), 3)
+        if fault == "firmware":
+            runtime.unit._clock_firmware_epoch = object()
+
+    monkeypatch.setattr(t300, "_guard_sleep", delay)
+    clock[:] = words(t300._utcnow(), 0)
+    await runtime.async_read_clock()
+    manual = runtime.read_diagnostics["reference"]["last_manual_clock_reply"]
+    saved = runtime.last_clock_comparison
+    calls.clear()
+    gap = entry.options.get(c.CONF_T300_CLOCK_AFTER_GAP)
+    polls = [(0, None), (30, "partial"), (300, None)] if gap else [(300, None)]
+    for when, mode[0] in polls:
+        stamp = when
+        await runtime.async_refresh()
+        await hass.async_block_till_done()
+        assert READ not in calls
+    stamp = 330
+    mode[0] = fault
+    clock[:] = words(t300._utcnow(), offset)
+    await runtime.async_refresh()
+    await hass.async_block_till_done()
+    ref = runtime.read_diagnostics["reference"]
+    assert calls.count(READ) == reads
+    assert ref["last_manual_clock_reply"] == manual
+    assert ref["last_manual_clock_status"] == "same_minute"
+    if expected is not None:
+        assert runtime.last_clock_status == expected
+        assert ref["last_automatic_clock_check"]["status"] == expected
+    if fault or not reads:
+        assert runtime.last_clock_comparison == saved
+    else:
+        assert runtime.last_clock_comparison["clock_difference_at_check"] == offset
+    stamp = 360
+    mode[0] = None
+    await runtime.async_refresh()
+    await hass.async_block_till_done()
+    assert calls.count(READ) == reads
+    assert all(fn in (3, 4) for fn, _, _ in calls)
+
+
+@pytest.mark.parametrize(
+    "calendar_entry", [{c.CONF_T300_CLOCK_DST: True}], indirect=True
+)
+@pytest.mark.parametrize("strategy", [c.T300_READ_ESPHOME_REFERENCE])
+async def test_pending_clock_survives_automatic_dst_check(
+    hass, monkeypatch, calendar_entry
+):
+    pending = await restore_pending_clock(hass, calendar_entry)
+    entry, calls, _, _, _ = calendar_entry
+    runtime = entry.runtime_data
+    guard = runtime.reference_guard
+    before = guard._path.read_bytes()
+    calls.clear()
+    stamp = 0
+    _gap_clock(
+        monkeypatch, runtime, lambda: stamp, start=BERLIN_SPRING - timedelta(seconds=22)
+    )
+    await runtime.async_refresh()
+    stamp = 30
+    await runtime.async_refresh()
+    await hass.async_block_till_done()
+    assert (
+        runtime.read_diagnostics["reference"]["last_automatic_clock_check"]["status"]
+        == "read_failed"
+    )
+    assert calls == list(REFERENCE_RANGES) * 2
+    assert guard.pending == pending and guard._path.read_bytes() == before

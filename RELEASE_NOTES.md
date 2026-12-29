@@ -3,6 +3,31 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.24.0 – Geräteuhren mit Home Assistant vergleichen
+
+Diese **Vorabversion** unterscheidet eine klare Zeitabweichung von einer
+unsicheren Ablesung. Bisherige Einstellungen und Bedienrechte bleiben erhalten.
+
+- **P2** – Widersprechen sich Kalender und separate Uhrzeit, zeigt
+  **Letzte Uhrprüfung** den Konflikt. Die Integration stellt die Uhr dann
+  nicht und bestätigt auch keinen laufenden Abgleich. Bei einer Minute
+  Differenz bleibt die Uhr auch bei manueller Bedienung unverändert.
+  Die beiden optionalen Automatiken für Empfangspausen und Zeitumstellung
+  bleiben getrennt einstellbar.
+- **T300 mit Software 0038** – Unter **Konfigurieren** kannst du
+  **Uhr nach Lesepause prüfen** und **Uhr bei Zeitumstellung prüfen** einzeln
+  einschalten. Beide Optionen sind zunächst aus. Jede aktiviert die
+  zusätzlichen Messwerte. Nach mindestens fünf Minuten Ausfall und zwei
+  stabilen Lesezyklen oder am Tag der Zeitumstellung um 04:15 Uhr vergleicht
+  HA zwei Ablesungen. Unter **Letzte Uhrprüfung** steht das Ergebnis.
+- Der manuelle Blockabruf der T300 ist belegt. Die automatische Abfolge
+  ist simuliert. Der genaue Minutenwechsel am Display und die sichere
+  Übernahme eines vollständigen Kalenders sind offen. HA stellt die T300-Uhr
+  nicht. Offene Aufträge bleiben gesperrt.
+- Reagiert das T300-Bedienteil während der Abfragen nicht mehr, deaktiviere
+  den Eintrag in Home Assistant. Das Stoppen einer Aufnahme allein beendet
+  die Abfragen nicht.
+
 ## 0.23.0 – T300 direkt einrichten und bedienen
 
 In dieser **Vorabversion** wählst du bei der Einrichtung die Wärmepumpe

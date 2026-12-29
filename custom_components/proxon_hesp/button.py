@@ -71,6 +71,7 @@ class ClockSyncButton(CaptureButton):
             and self.runtime._bde_session.pending is None
             and self.runtime._clock_pending is None
             and self.runtime.clock.current_difference is not None
+            and self.runtime.clock.last_observation["status"] != "minute_boundary"
             and not self.runtime.clock.journal.blocked
             and self.runtime.get("device_datetime") is not None
             and self.runtime.capture.reason != "recording"

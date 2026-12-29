@@ -413,7 +413,18 @@ fehlt der separate Gerätetest im Blockprofil mit nur diesem Schalter.
 Die Uhr fehlt in beiden regulären Leseplänen. In den Blockprofilen bietet
 `proxon_hesp.read_t300_clock` auf Abruf einen Vergleich mit HA und eine
 Vorschau. Der [Blockabruf H200–H206](T300.md#t300-uhr-mit-home-assistant-vergleichen)
-ist auf 0038 noch zu bestätigen.
+ist auf 0038 mit der HA-Aktion in 0.17.2b15 belegt. Bei einem Vergleich
+mit dem Display stimmten Datum, Wochentag und Stunde überein. Die Stunde
+stützt das 24-Stunden-Format. Die Minute in H201 wich um eine Minute ab.
+Die Sichtprüfung war zeitlich nicht genau genug, um daraus einen festen
+Versatz abzuleiten.
+
+Zehn weitere manuelle Abrufe mit FC03 ab H200, Länge 7, erfassten vier
+Minutenwechsel in H201 jeweils gegen Sekunde 55 der HA-Minute. Für diese
+Wechsel fehlt ein zeitgleicher Blick auf das Display. Die Messreihe
+belegt weder einen dauerhaften Versatz noch ein Verfahren zum Stellen
+der Uhr. Die [optionalen Uhrprüfungen](T300.md#uhr-automatisch-prüfen)
+nach Lesepause und bei Zeitumstellung sind am Gerät noch offen.
 
 Der [Vergleich zweier manueller Ablesungen](T300.md#zwei-manuelle-zeitvergleiche)
 ist [im HA-Teststand geprüft](../tests/test_t300_clock_pair.py). Abgedeckt
@@ -524,8 +535,8 @@ und erhält keinen Stellbefehl. Im umgekehrten Fall wird nur die simulierte
 P2 korrigiert. Treffen bei ihr Wiederverbindung und Sommerzeitprüfung
 zusammen, erhält sie höchstens eine Korrektur. Ein erneuter Lesefehler
 der T300 bricht ihre Beobachtung ab. Die beiden D06-Lesungen erfolgen
-bei stabiler Rückkehr ausdrücklich über die HA-Aktion. Die Automatik
-der T300 und ihre Rücklesung nach einem echten Stellversuch sind offen.
+in diesem Test bei stabiler Rückkehr ausdrücklich über die HA-Aktion.
+Die Rücklesung nach einem echten Stellversuch bleibt offen.
 
 Die [Zeitprüfung](../tests/test_t300_clock_continuity.py) vergleicht den
 Fortschritt der HA-Uhr mit der verstrichenen Zeit über alle gemessenen

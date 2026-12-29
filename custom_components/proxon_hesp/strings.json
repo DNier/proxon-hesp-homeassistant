@@ -520,6 +520,8 @@
           "device_ahead": "Device clock ahead",
           "device_behind": "Device clock behind",
           "offset_transition": "UTC offset changed between displays",
+          "minute_boundary": "One minute apart near a possible rollover",
+          "clock_conflict": "Calendar and separate time disagree",
           "invalid_calendar": "Invalid calendar reading",
           "invalid_host_time": "Invalid Home Assistant time",
           "ambiguous_local_time": "Ambiguous or skipped local time",
@@ -640,7 +642,7 @@
           "not_checked": "Not checked yet",
           "same_minute": "Same minute",
           "stalled_calendar": "Device time advanced too little",
-          "inconsistent_samples": "Device time advanced too far",
+          "inconsistent_samples": "Inconsistent clock readings",
           "device_behind": "Device display is behind",
           "device_ahead": "Device display is ahead",
           "offset_transition": "Displays span a clock change",
@@ -656,7 +658,10 @@
           "ha_time_discontinuity": "Home Assistant clock jumped",
           "slow_clock_read": "Reply too late for comparison",
           "read_failed": "Clock check failed",
-          "cancelled": "Clock check cancelled"
+          "cancelled": "Clock check cancelled",
+          "minute_boundary": "One minute apart near a possible rollover",
+          "matches_expected_shift": "Difference matches the clock change",
+          "unexpected_dst_offset": "Difference does not match the clock change"
         }
       },
       "t300_software": {
@@ -941,7 +946,9 @@
           "t300_reference_recovery": "Reconnect after connection errors",
           "t300_reference_reset": "Reset saved read lock",
           "remove_clock_minute": "Remove inactive minute permission (D06)",
-          "remove_inactive_legionella": "Remove inactive legionella permission (D04)"
+          "remove_inactive_legionella": "Remove inactive legionella permission (D04)",
+          "t300_clock_after_gap": "Check clock after a reading gap",
+          "t300_clock_dst": "Check clock at daylight saving changes"
         },
         "data_description": {
           "t300_reference_reset": "Reset only after resolving the cause. The entry stays disabled.",
@@ -949,7 +956,9 @@
           "remove_inactive_legionella": "Save separately from other changes. Device values stay unchanged.",
           "t300_reference_recovery": "While running, Home Assistant waits between 30 seconds and 5 minutes. Without this option, reading stops after three consecutive failed cycles. Saved locks remain in effect.",
           "t300_select_all": "Selects all seven settings for review. Clock permissions are unaffected.",
-          "t300_extra_readings": "Shows the heater setpoint, display standby delay, Legionella setting and PV priority. Selecting controls or automatic reconnection also enables these readings."
+          "t300_extra_readings": "Shows the heater setpoint, display standby delay, Legionella setting and PV priority. Selecting controls or automatic reconnection also enables these readings.",
+          "t300_clock_after_gap": "Read the clock twice after a gap of at least five minutes and two stable polls. Enables additional readings. Leaves the clock unchanged.",
+          "t300_clock_dst": "Compare the clock twice at 04:15 local time on the day the clocks change. Enables additional readings. Leaves the clock unchanged."
         }
       },
       "t300_restore_readonly": {

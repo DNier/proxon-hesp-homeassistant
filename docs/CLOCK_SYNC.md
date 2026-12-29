@@ -49,7 +49,7 @@ Bei einer ungültigen Kalendermeldung verschwindet die aktuelle Abweichung.
 
 ### Letzte Uhrprüfung
 
-In 0.19.1 lässt sich auf der Geräteseite zusätzlich
+Auf der Geräteseite lässt sich zusätzlich
 die Diagnose **Letzte Uhrprüfung** aktivieren. Sie wertet die ohnehin
 empfangenen Kalenderdaten aus. Dazu braucht HA keine Erlaubnis zum
 Stellen der Uhr. Beide Diagnosesensoren sind anfangs deaktiviert.
@@ -77,7 +77,25 @@ haben bei der P2 und der T300 dieselbe Bedeutung.
    aktivieren. Die Schaltfläche ist zunächst deaktiviert und benötigt frische Kalenderdaten.
 3. Einmal drücken und Datum/Uhrzeit am BDE kontrollieren.
 
-Bei übereinstimmender Minute bleibt die Uhr unverändert. Für eine Korrektur
+Bei übereinstimmender Minute bleibt die Uhr unverändert. Ab 0.24.0
+unterbleibt der manuelle Abgleich auch bei nur einer Minute Unterschied
+(`minute_boundary`). Ein Ablesezeitpunkt nahe am Minutenwechsel kann
+diese Differenz erklären. Bei einem Sprung von 01:59 auf 03:00 im Frühjahr
+liegen tatsächlich nur 60 Sekunden zwischen beiden Minuten. Auch hier
+bleibt die Uhr unverändert. Ein deutlich zurückliegendes Datum nach einem
+Stromausfall lässt sich weiterhin manuell korrigieren, wenn die Abweichung
+in Ortszeit und UTC eindeutig ist.
+
+Liefert die P2 zusätzlich eine frische Sekundenanzeige über `0330`,
+prüft HA, ob sie zur Kalenderminute `032E` passt. Die Prüfung berücksichtigt
+den Abstand der Meldungen und einen Wechsel über Mitternacht. Bei
+`clock_conflict` bleibt der letzte gültige Vergleich erhalten. Die aktuelle
+Differenz entfällt. Erst eine neue stimmige Kalendermeldung ermöglicht
+wieder einen Abgleich. Eine widersprüchliche Zeitangabe während der
+Rücklesung verhindert die Bestätigung. Die Sekundenanzeige allein kann
+einen Auftrag weder auslösen noch bestätigen.
+
+Für eine Korrektur
 sendet die Aktion ein Kalendertelegramm über die bestehende Verbindung
 und wartet bis zu 20 Sekunden auf eine passende Kalenderantwort der Steuerung.
 Ein ACK allein reicht nicht. Das Attribut `status` wird bei passender Antwort
