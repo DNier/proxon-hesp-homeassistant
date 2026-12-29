@@ -34,20 +34,21 @@ Geräte.
 
 ## Anzeige und Bedienung am P2-Referenzgerät
 
-Bei der Einrichtung sind alle vier Bedienrechte ausgeschaltet.
+Bei der Einrichtung sind alle fünf Bedienrechte ausgeschaltet.
 Für die Anzeigen brauchst du kein Bedienrecht. Auch die Auswahl
-**BDE-Anzeige für P2-Referenzgerät** allein erteilt keines der vier
+**BDE-Anzeige für P2-Referenzgerät** allein erteilt keines der fünf
 BDE-Rechte. Sie kann jedoch einen bereits aktivierten manuellen
 [Uhrabgleich](CLOCK_SYNC.md) wieder nutzbar machen.
-Unter **BDE-Bedienung konfigurieren** kannst du die vier Rechte einzeln
+Unter **BDE-Bedienung konfigurieren** kannst du die fünf Rechte einzeln
 vergeben. Erst dann legt Home Assistant das jeweilige Bedienelement an.
 
-| Anzeige ohne Bedienrecht | Zusätzliches Bedienelement | Umfang ab 0.19.0 |
+| Anzeige ohne Bedienrecht | Zusätzliches Bedienelement | Umfang in 1.0.0rc1 |
 |---|---|---|
 | Betriebsart | BDE-Betriebsart | Komfort oder Eco Winter anzeigen. Der Wechsel bleibt [am BDE](DIAGNOSTICS.md#betriebsart-und-freigaben), bis der Erhalt der Freigaben geklärt ist. |
-| Angeforderte Luftstufe | Angeforderte BDE-Stufe in Eco Winter | In Eco Winter zwischen den festen Stufen 2 und 3 wechseln. |
+| Angeforderte Luftstufe | Angeforderte BDE-Stufe in Eco | In Eco Winter und Eco Sommer die festen Stufen 1 bis 4 wählen. Auto und Wochenplan bleiben am BDE. |
 | Solltemperatur | BDE-Solltemperatur in Komfort | Zentralen Sollwert bei angeforderter Stufe 3 zwischen 20,5 und 21,0 °C ändern. |
-| Intensivlüftung aktiv | BDE-Intensivlüftung | In Komfort ein- und ausschalten. Am BDE müssen bereits 30 Minuten eingestellt sein. |
+| Intensivlüftung aktiv | BDE-Intensivlüftung | In Komfort ein- und ausschalten. Am BDE müssen bereits 30 Minuten eingestellt sein. Die Vorwahl änderst du am BDE. |
+| Wärmeelementfreigabe an der Betriebsart | BDE-Wärmeelemente freigeben | In Komfort bei Stufe 3, 21 °C, ausgeschalteter Intensivlüftung und erlaubter Kühlung die zentrale Freigabe ändern. Die tatsächliche Heizleistung bleibt offen. |
 
 Die [Bedienung aus Home Assistant](GETTING_STARTED.md#bedienteil-der-p2)
 ist experimentell und bislang offline geprüft. Die Bedienelemente können
@@ -74,11 +75,11 @@ gelten gesonderte Voraussetzungen.
 
 ## Anzeigen und Rechte am T300-Speicher
 
-Für die T300 mit Software 0038 reicht zum Anzeigen das passende Leseprofil.
-Der Wechsel von **Basis** zu **Erweitert** ändert den Leseplan. Auch wenn
+Die T300 mit Software 0038 startet mit Standardwerten.
+**Zusätzliche Messwerte** aktiviert den erweiterten Leseplan. Auch wenn
 HA einen eingestellten Wert lesen kann, erfordert die Bedienung eine
 eigene Freigabe und am Speicher die Schreibfreigabe F17.
-In **Erweitert** fehlt eine laufende F17-Anzeige. Die Integration prüft
+Im erweiterten Leseplan fehlt eine laufende F17-Anzeige. Die Integration prüft
 die Freigabe vor einer Änderung direkt am Gerät.
 
 | Anzeige | Was du daraus ablesen kannst |
@@ -86,7 +87,7 @@ die Freigabe vor einer Änderung direkt am Gerät.
 | Speicher unten und Mitte, vier interne Temperaturen, Lüfterwert, Software | [Messwerte und Geräteinformationen](T300.md#bedeutung-und-grenzen) aus den gelesenen Registern |
 | Verdichter, Heizstab, Lüfter, Abtauung und Zusatzpumpe | Gemeldete Relaiszustände. Der Einschaltzustand allein belegt keine tatsächlich abgegebene Wärmemenge. |
 | Warmwasser-Soll, Betrieb und BOOST | Eingestellte Werte. Ein gesetztes BOOST-Kennzeichen belegt keinen abgeschlossenen Heizlauf. |
-| Zusätzlich in **Erweitert** | Heizstab-Soll, Display-Standby, Legionellenfunktion und PV-Vorrang |
+| Mit **Zusätzliche Messwerte** | Heizstab-Soll, Display-Standby, Legionellenfunktion und PV-Vorrang |
 | Ende der Aufheizung | Optionale Schätzung aus den Messwerten |
 | Einstellungen nach Lesepause | Optionaler [Vergleich](T300.md#einstellungen-nach-lesepause) im erweiterten Profil. Eine Abweichung löst keine Rückstellung aus. |
 | Geräteuhr und Abweichung beim Vergleich | Optionale Ergebnisse der [letzten Uhrenprüfung](T300.md#t300-uhr-mit-home-assistant-vergleichen) im erweiterten Profil. Die Werte laufen zwischen zwei Prüfungen nicht mit. |
@@ -102,8 +103,8 @@ noch zu prüfen. Die Geräteuhr gehört zu keiner Sammelauswahl.
 
 | Bisherige Einstellung | Verhalten nach dem Update |
 |---|---|
-| Basis mit bestehendem D04-Recht | Die alte Freigabe für die Legionellenfunktion lässt sich behalten oder entfernen. Neu vergeben lässt sie sich nur in **Erweitert**. |
-| Erweitertes Profil für Menü B, D04 oder gemeinsame Bedienung | Die bisher wirksamen Rechte gelten weiter. Bei der Bearbeitung erscheint die entsprechende Einzelauswahl. Ein Wechsel zu **Basis** hebt die erweiterten Rechte auf. |
+| Basis mit bestehendem D04-Recht | Die alte Freigabe für die Legionellenfunktion lässt sich behalten oder entfernen. Neu vergeben lässt sie sich nur mit zusätzlichen Messwerten. |
+| Erweitertes Profil für Menü B, D04 oder gemeinsame Bedienung | Die bisher wirksamen Rechte gelten weiter. Bei der Bearbeitung erscheint die entsprechende Einzelauswahl. Die Rückkehr zu den Standardwerten hebt die erweiterten Rechte auf. |
 | Früherer Minutenversuch D06 | Die Schreibaktion entfällt auch bei gespeicherter Zustimmung. [Offene Altaufträge](CONTROL_DIAGNOSTICS.md) lassen sich lesend klären. |
 | Alte Profilauswahl zusammen mit einer dazu unpassenden neueren Rechteauswahl | Nur bei eindeutig reparierbarer Kombination bietet HA die [Rückkehr zum reinen Lesen](CONTROL_UPGRADE.md) zur Bestätigung an. |
 

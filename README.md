@@ -9,12 +9,12 @@ Das Projekt wird unabhängig von Zimmermann entwickelt. Der Hersteller
 unterstützt die [externe HESP-Auswertung](docs/MANUFACTURER_INFORMATION.md)
 nicht. [English overview](README.en.md)
 
-**Vorabversion 0.24.0.** Bei der P2 zeigt **Letzte Uhrprüfung** an,
-wenn Kalender und separate Uhrzeit einander widersprechen. Dann bleibt
-die Korrektur gesperrt. Die T300 kann ihre Uhr nach einer Lesepause
-und bei der Zeitumstellung automatisch mit Home Assistant vergleichen.
-Beide Prüfungen sind zunächst aus. Die [sieben Bedienrechte](docs/T300.md#t300-bedienen-oder-prüfen)
-bleiben unverändert.
+**1.0.0rc1 ist eine Vorabversion für die P2 mit BDE und die T300 mit
+Software 0038.** Für den [Wechsel von 0.24.0 und zurück](docs/CONTROL_UPGRADE.md#wechsel-zwischen-0240-und-100rc1)
+behalte die vorhandenen Einträge. Exportiere P2-Aufnahmen vor dem Neustart.
+Die Bedienrechte bleiben einzeln wählbar. Die Vorwahl der Intensivlüftung
+änderst du am BDE. Die T300-Uhr lässt sich in HA nur vergleichen.
+
 Die [Versionshinweise](RELEASE_NOTES.md) zeigen, welche Funktionen
 deine installierte Version enthält.
 
@@ -149,9 +149,10 @@ wurden am Gerät noch nicht geprüft.
 Prüfe die Auswahl vor dem Bestätigen. Sie gilt auch für Automationen.
 Für die Warmwasserkarte reicht Lesezugriff. Lass dafür die Auswahl leer
 und **Alle freigeben** aus. Die Uhr ist von der Auswahl ausgenommen.
-Die Bedienung und die automatische Wiederverbindung benötigen zusätzliche
-Messwerte. Für die Standardwerte allein leere die Auswahl und schalte auch
-**Alle freigeben**, die Wiederverbindung und **Zusätzliche Messwerte** aus.
+Bedienung, automatische Wiederverbindung und beide Uhrprüfungen benötigen
+zusätzliche Messwerte. Für die Standardwerte allein leere die Auswahl und
+schalte **Alle freigeben**, die Wiederverbindung, beide Uhrprüfungen und
+**Zusätzliche Messwerte** aus.
 Beim Speichern kann HA den Eintrag neu laden und
 reguläre Messwerte abrufen. Für Änderungen am Speicher muss **F17**
 am Gerät freigegeben sein. Die Integration aktiviert F17 nie selbst.

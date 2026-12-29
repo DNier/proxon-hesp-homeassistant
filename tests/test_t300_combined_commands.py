@@ -1,6 +1,7 @@
 """V0038 combined controls with synthetic blocks and a real private journal."""
 
 import asyncio
+from itertools import count
 from types import SimpleNamespace
 
 import pytest
@@ -70,7 +71,11 @@ class BlockPort:
 
 
 @pytest.fixture
-async def setup(tmp_path):
+async def setup(tmp_path, monkeypatch):
+    # Exercise dispatch and journal recovery independently of host I/O latency.
+    # The expiry case supplies its own timestamps.
+    ticks = count(0, 1_000_000)
+    monkeypatch.setattr(commands, "time", SimpleNamespace(monotonic_ns=ticks.__next__))
     path = tmp_path / "proxon_hesp" / "guard.jsonl"
     guard = make_guard(path)
     await guard.initialize()

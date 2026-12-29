@@ -18,7 +18,7 @@ belegt weder eine Gerätefunktion noch eine Schreibfreigabe.
 ## Welche Aktionen greifen auf das Gerät zu?
 
 Alle Namen in der Tabelle gehören zur Kategorie `proxon_hesp`. Die Tabelle
-beschreibt die 14 eigenen Aktionen der Integration. Für die Bedienelemente
+beschreibt die 15 eigenen Aktionen der Integration. Für die Bedienelemente
 wie Schalter und Zahlenfelder gelten die separaten Freigaben der
 [P2](BDE_CONTROLS_UI.md) und der [T300](T300.md#t300-bedienen-oder-prüfen).
 
@@ -62,6 +62,7 @@ freigeben** umfasst ausschließlich die sieben dokumentierten T300-Einstellungen
 - [Versionswechsel in einer Kopie](CONTROL_UPGRADE.md) mit Prüfung auf
   getrennte Verläufe und verlorene oder zusätzliche Bedienrechte.
 
-Für den endgültigen Freigabestand jede tatsächlich angebotene Aktion,
-Option und Entität erneut mit dem Funktionsnachweis abgleichen. Eine
-Namensänderung allein ist keine Abnahme.
+Der [Abgleich mit Home Assistant](../tests/test_control_inventory.py) vergleicht
+die registrierten Aktionen mit dieser Tabelle und prüft Optionen, Entitäten
+und Übersetzungen. Die [Gerätenachweise](CONTROL_ACCEPTANCE.md) gelten
+jeweils für den dort beschriebenen Bedienweg.

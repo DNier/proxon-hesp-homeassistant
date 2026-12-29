@@ -91,9 +91,10 @@ def test_missing_statistics_at_baseline_fail(tmp_path, stats_db, table):
         upgrade._statistics_history(tmp_path, {"sensor.room": 21.0}, {})
 
 
-def test_paired_0190_round_trip_alone_and_at_the_end_of_all_runs():
+def test_paired_control_round_trips_alone_and_at_the_end_of_all_runs():
     assert upgrade._cases(["--forward"]) == [{"device": "rooms", "forward_only": True}]
-    assert upgrade._cases(["--from-0190"]) == [{"from_0190": True}]
+    assert upgrade._cases(["--from-0190"]) == [{"control_case": "from_0190"}]
+    assert upgrade._cases(["--from-0240"]) == [{"control_case": "from_0240"}]
     assert upgrade._cases([]) == [{"basic": True}, {"basic": False}]
     assert upgrade._cases(["--all"]) == [
         {"basic": True},
@@ -104,7 +105,8 @@ def test_paired_0190_round_trip_alone_and_at_the_end_of_all_runs():
         {"device": "p2", "fresh": False},
         {"device": "t300", "fresh": True},
         {"device": "t300", "fresh": False},
-        {"from_0190": True},
+        {"control_case": "from_0190"},
+        {"control_case": "from_0240"},
     ]
 
 
@@ -174,13 +176,13 @@ def test_0190_must_already_have_the_original_panel_binding():
     data = {"profile": "p2", "host": "127.0.0.1", "port": 2345}
     previous = {"config": [["entry", "panel", 2, 1, data, None]], "panel_options": {}}
     with pytest.raises(KeyError):
-        upgrade._check_binding(previous, from_0190=True)
-    upgrade._check_binding(previous, from_0190=False)
+        upgrade._check_binding(previous, already_bound=True)
+    upgrade._check_binding(previous, already_bound=False)
     pin = previous["panel_options"]["p2_reference_binding"]
-    upgrade._check_binding(previous, from_0190=True)
+    upgrade._check_binding(previous, already_bound=True)
     data["port"] += 1
     with pytest.raises(AssertionError):
-        upgrade._check_binding(previous, from_0190=True)
+        upgrade._check_binding(previous, already_bound=True)
     assert previous["panel_options"]["p2_reference_binding"] == pin
 
 

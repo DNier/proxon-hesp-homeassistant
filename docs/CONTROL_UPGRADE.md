@@ -1,7 +1,7 @@
 # Aufnahmen sichern und einen Versionswechsel prüfen
 
-Diese Anleitung gilt für den Entwicklungsstand nach **0.18.1**. Die beiden
-Prüfprogramme arbeiten ausschließlich mit bereits kopierten Dateien.
+Diese Anleitung beschreibt den Wechsel zwischen **0.24.0 und 1.0.0rc1**
+und die Besonderheiten älterer Versionen. Die Archivprüfer arbeiten mit Kopien.
 Sie starten keine Aufnahme und verbinden sich weder mit Home Assistant
 noch mit einem Gerät.
 
@@ -18,8 +18,8 @@ noch mit einem Gerät.
    früheren Ereignisfenstern und verfügbarem Empfangspuffer privat aufbewahren.
    Bei einem neuen Ereignis vor dem Wechsel erneut exportieren. Bereits
    gesicherte Dateien behalten. Vor dem ersten Update von 0.18.1 ist der
-   Export auch vor einem Neuladen nötig. Ein HA-Neustart leert bei beiden
-   Versionen den Arbeitsspeicher.
+   Export auch vor einem Neuladen nötig. Ein HA-Neustart leert den
+   Arbeitsspeicher in allen Versionen.
 3. **T300 sichern.** Eine laufende Aufzeichnung mit
    `proxon_hesp.stop_t300_acquisition` beenden. Die [Aufnahmedateien](T300.md#begrenzte-registerdiagnose)
    `proxon_hesp/t300-<Erfassungskennung>.jsonl` mit Kopf- und Endzeile
@@ -37,6 +37,33 @@ noch mit einem Gerät.
    zuordnen. Bei einem fehlenden Beleg, einer aktiven Aufnahme oder einem
    unklaren Auftrag den Wechsel zurückstellen. Einen Probelauf in einer
    getrennten Kopie ohne Verbindung zu echten Geräten ausführen.
+
+## Wechsel zwischen 0.24.0 und 1.0.0rc1
+
+1. **Vor beiden Richtungen** die [Sicherung oben](#vor-dem-neuladen)
+   abschließen. Notiere für die P2 die fünf einzelnen Rechte und die
+   beiden Uhrenautomatiken. Notiere für die T300 die gewählten Einstellungen,
+   Wiederverbindung, Lesesperre und beide Uhrprüfungen. Auch inaktive
+   Altoptionen bleiben Teil der Sicherung.
+2. **Nur die Integration wechseln.** Wähle die gewünschte Vorabversion
+   [1.0.0rc1](https://github.com/DNier/proxon-hesp-homeassistant/releases/tag/v1.0.0rc1)
+   oder [0.24.0](https://github.com/DNier/proxon-hesp-homeassistant/releases/tag/v0.24.0).
+   Bei manueller Installation ersetze nur `custom_components/proxon_hesp`.
+   Behalte die HA-Einträge und starte HA neu. Lade die Dashboards neu.
+   Die Gerätekarten für Luftstrom und Warmwasser verwenden weiter dieselben
+   Entitäten. Die P2-Aufnahmen aus dem Arbeitsspeicher bleiben als Export
+   verfügbar und erscheinen nach dem Neustart nicht wieder in HA.
+3. **Beim Rückweg den aktuellen Datenstand behalten.** Eine alte Kopie von
+   `proxon_hesp/` kann neuere Aufträge, Aufnahmen oder Sperren verdecken.
+   Behalte die aktuelle Datenbank, Journale und Markierungen. Kläre Konflikte
+   vor dem Wechsel mit dem [P2-Vergleich](#p2-aufträge-vor-dem-rückweg-vergleichen)
+   und dem [T300-Vergleich](#t300-auftragsjournal-vor-dem-rückweg-vergleichen).
+   Eine Bedienung am BDE hat Vorrang. Wiederhole keinen unklaren Auftrag.
+4. **Nach dem Start** [Kennungen und Verlauf vergleichen](#nach-jedem-wechsel).
+   Prüfe auch deaktivierte Entitäten und die beiden Uhrprüfungen der T300
+   getrennt. Weder die sieben Rechte noch eine frühere Minutenfreigabe
+   erlauben das Stellen der T300-Uhr. Eine bestehende Lesesperre bleibt
+   bestehen. Schalte Automationen erst nach dem Abgleich wieder ein.
 
 ## Eco-Stufen ab 0.22.0
 
@@ -63,7 +90,7 @@ Stellbefehl aus, um den Eintrag zu ersetzen.
 
 ## P2-Aufnahmen beim Neuladen
 
-Im Entwicklungsstand bleiben manuelle Mitschnitte, Markierungen und die
+In 0.24.0 und 1.0.0rc1 bleiben manuelle Mitschnitte, Markierungen und die
 gespeicherten Ereignisfenster beim Neuladen desselben Eintrags im laufenden
 Home Assistant erhalten. Das gilt auch, wenn HA nach dem Aktivieren einer
 Entität neu lädt. Eine unterbrochene Aufnahme mit Daten endet mit
@@ -408,8 +435,13 @@ eine leere, temporäre HA-Konfiguration. Jeder Start lädt den jeweiligen
 Integrationscode in einem eigenen Prozess mit Home Assistant 2026.12.0.
 Nur die lokalen Simulatoren sind als Ziele zugelassen. Die
 [Projektprüfung](../.github/workflows/tests.yml) enthält den genauen Aufruf.
-Für `--all` müssen 0.17.6, 0.18.1 und 0.19.0 in der lokalen Git-Historie
-vorhanden sein. Mit `--from-0190` läuft nur der Vergleich ab 0.19.0.
+Für `--all` müssen 0.17.6, 0.18.1, 0.19.0 und 0.24.0 in der lokalen
+Git-Historie vorhanden sein. Mit `--from-0240` läuft nur der direkte Wechsel
+von 0.24.0 auf den Kandidaten, zurück auf 0.24.0 und erneut auf den Kandidaten
+mit anschließendem Neustart. Die gespeicherten Optionen werden bei jedem
+Start verglichen, ohne den Einstellungsdialog erneut zu speichern.
+
+Mit `--from-0190` läuft nur der Vergleich ab 0.19.0.
 Dieser prüft die in HA registrierte Aktion `get_p2_receive_timing`
 anhand von Beispieldaten, ohne die Aktion auszuführen. Die Eintragskennung
 allein muss bei allen fünf Starts gültig sein. Die beiden neuen Optionen
@@ -419,6 +451,7 @@ werden. Im neuen Stand müssen beide Optionen jeweils mit `true` und
 
 | Ausgangspunkt | Geprüfter Verlauf |
 |---|---|
+| 0.24.0 mit beiden Geräten | P2 mit Eco-Stufe, Intensivlüftung und Wärmeelementen. T300 mit BOOST und Legionellenfunktion. Nur die Uhrprüfung nach Lesepause ist aktiv. Der offene T300-Auftrag sperrt weitere Änderungen. Ein später vorgemerkter P2-Auftrag bleibt beim Neustart offen. |
 | 0.19.0 mit beiden Geräten | Der Wechsel auf den neuen Stand, zurück auf 0.19.0 und erneut auf den neuen Stand behält die P2-Gerätebindung und die abgeschlossenen Aufträge. Von sieben T300-Rechten bleibt nach der Einschränkung nur BOOST aktiv, auch beim Rückweg. Der offene T300-Auftrag bleibt gesperrt. Der abschließende Neustart prüft zusätzlich einen offenen P2-Auftrag. |
 | 0.17.6 mit Basisprofil | Ein deaktiviertes Raumgerät und der Lesebetrieb bleiben beim Upgrade, Rückweg und erneuten Upgrade erhalten. Ein anschließend vorgemerkter Uhrenauftrag bleibt beim Neustart gesperrt. |
 | 0.18.1 mit erweitertem Profil | Die P2 gibt nur Eco-Stufe und Intensivlüftung frei. Sieben T300-Rechte werden auf BOOST eingeschränkt. Beim Rückweg gilt nur Lesen, beim erneuten Upgrade wieder die Einzelauswahl. Ein offener T300-Auftrag bleibt über alle Schritte gesperrt. Ein später vorgemerkter Eco-Auftrag bleibt beim Neustart offen. |
@@ -451,7 +484,7 @@ Der Vergleich der [HA-Aktionen](CONTROL_DIAGNOSTICS.md#welche-aktionen-greifen-a
 umfasst Eingabefelder, Auswahllisten und die Pflicht zur Rückgabe einer
 Antwort. Von zehn bisherigen Aktionen bleiben neun erhalten. Die früheren
 Schlüssel der T300-Zusatzgruppen bekommen übersetzte Bezeichnungen.
-Der Minutenversuch entfällt, drei P2-Aktionen kommen hinzu. Beim Rückweg
+Der Minutenversuch entfällt, sechs P2-Aktionen kommen hinzu. Beim Rückweg
 müssen wieder exakt die ursprünglichen Formulare vorliegen. Der Test ruft
 keine dieser Geräteaktionen auf.
 
@@ -511,7 +544,7 @@ Version und einer isolierten Installationssicherung steht aus.
 
 ### Neuinstallation und Einzelgeräte
 
-Die Projektprüfung führt mit `--all` alle vier gemeinsamen Wechseltests, eine
+Die Projektprüfung führt mit `--all` alle fünf gemeinsamen Wechseltests, eine
 gemeinsame Neuinstallation und vier Einzelfälle aus. Ohne Zusatz laufen nur
 das Basisprofil und das erweiterte Profil.
 

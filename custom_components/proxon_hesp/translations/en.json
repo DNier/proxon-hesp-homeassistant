@@ -933,7 +933,7 @@
           "event_capture_enabled": "Buffers up to 180 seconds before and after a compressor start, stop or change of bit 28 (0x0208). Keeps the four latest recordings in memory across reloads of the same connection. Download them before restarting Home Assistant.",
           "p2_reference_display": "Only for a P2 with LT-ZIM V1.6 and BDE Comfort. Sets the model to PROXON P2 (HESP) and extends interpretation of the upper green LED, panel display and controller fan level. If enabled, the clock sync button may become available to existing automations again.",
           "outdoor_temperature_sensor": "Choose an independent outdoor sensor in °C or °F, preferably in shade. Enable the “Fresh air deviation” diagnostic on the device. Clear this field to stop comparing.",
-          "configure_bde_controls": "Review the four BDE permissions in the next step. Otherwise they stay unchanged. Deselecting the P2 display revokes all four permissions and turns off automatic clock sync for both daylight saving changes and reconnections."
+          "configure_bde_controls": "Review the five BDE permissions in the next step. Otherwise they stay unchanged. Deselecting the P2 display revokes all five permissions and turns off automatic clock sync for both daylight saving changes and reconnections."
         }
       },
       "t300": {
@@ -956,7 +956,7 @@
           "remove_inactive_legionella": "Save separately from other changes. Device values stay unchanged.",
           "t300_reference_recovery": "While running, Home Assistant waits between 30 seconds and 5 minutes. Without this option, reading stops after three consecutive failed cycles. Saved locks remain in effect.",
           "t300_select_all": "Selects all seven settings for review. Clock permissions are unaffected.",
-          "t300_extra_readings": "Shows the heater setpoint, display standby delay, Legionella setting and PV priority. Selecting controls or automatic reconnection also enables these readings.",
+          "t300_extra_readings": "Shows the heater setpoint, display standby delay, Legionella setting and PV priority. Controls, automatic reconnection and either clock check also enable these readings.",
           "t300_clock_after_gap": "Read the clock twice after a gap of at least five minutes and two stable polls. Enables additional readings. Leaves the clock unchanged.",
           "t300_clock_dst": "Compare the clock twice at 04:15 local time on the day the clocks change. Enables additional readings. Leaves the clock unchanged."
         }
@@ -977,12 +977,12 @@
       },
       "bde_controls": {
         "title": "P2 · BDE controls (experimental)",
-        "description": "Only for a P2 with LT-ZIM V1.6 and BDE Comfort. Automations can also change the fan level, target temperature and intensive ventilation when permitted. Mode changes remain blocked. Saving sends nothing. Clear a checkbox to revoke that permission. Controls require the compressor to be stopped. Except for target adjustments, the target must be 21.0 °C. End intensive ventilation on the BDE if the switch is unavailable.",
+        "description": "Only for a P2 with LT-ZIM V1.6 and BDE Comfort. Your choices also apply to automations, including permission to enable heating elements. Mode changes remain blocked. Saving sends nothing. Clear a checkbox to revoke that permission. Controls require the compressor to be stopped. Except for target adjustments, the target must be 21.0 °C. End intensive ventilation on the BDE if the switch is unavailable.",
         "data": {
           "bde_control_mode": "Operating mode (change on the BDE only)",
           "bde_control_eco_level": "Change fixed fan level (Eco winter and summer, 1 to 4)",
           "bde_control_target": "Change central target temperature (Comfort, 20.5 or 21.0 °C)",
-          "bde_control_boost": "Intensive ventilation and preset (Comfort)",
+          "bde_control_boost": "Switch intensive ventilation (Comfort, 30 min preset)",
           "bde_control_ptc": "Allow heating elements (Comfort)"
         },
         "data_description": {

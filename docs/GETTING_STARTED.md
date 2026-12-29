@@ -86,7 +86,7 @@ Die folgende Übersicht beschreibt das HESP-Profil. Der
 | Bypass, Intensivlüftung, Filterrestlaufzeit und Betriebsstunden | Lesende Zustände und Zähler |
 | Verdichter-Stellgröße, Lüfteransteuerung, Leistungsgrenzen und Wärmepumpen-Schwellen | Optionale Diagnose. Die Schwellen zeigen die von der Steuerung gemeldeten Einstellungen. |
 | BDE-Betriebsanzeige sowie MV-Heizen/Kühlen und MV-Abtau | Optionale Anzeige ausgewählter, belegter BDE-Zustände |
-| [Bedienteil der P2](#bedienteil-der-p2) | Vier experimentelle Einzelfreigaben für die Bedienung, standardmäßig alle aus |
+| [Bedienteil der P2](#bedienteil-der-p2) | Fünf experimentelle Einzelfreigaben für die Bedienung, standardmäßig alle aus |
 | Rückwärmzahl (Schätzung) | Optionaler Prozentwert aus drei Lufttemperaturen am P2-Referenzgerät |
 | Manuelle und automatische Mitschnitte | Passive, zeitlich und im Speicher begrenzte [Aufnahmen](DIAGNOSTICS.md) |
 | Gerätezeit | Optionale Anzeige und [manueller oder automatischer Abgleich](CLOCK_SYNC.md) |
@@ -443,6 +443,11 @@ damit Namen und Aktivierungseinstellungen erhalten bleiben. Adresse, Port und
 Name kannst du über **Neu konfigurieren** ändern. Vor dem Anschlusswechsel
 [P2-Aufnahmen exportieren](CONTROL_UPGRADE.md#p2-aufnahmen-beim-neuladen).
 Die Bestätigung im Dialog ersetzt keine Sicherung.
+
+**Wechsel von 0.24.0 auf 1.0.0rc1.** Behalte die vorhandenen
+Geräteeinträge und prüfe die bisherige Auswahl der Bedienrechte und
+Uhrprüfungen. Auch beim [Rückweg auf 0.24.0](CONTROL_UPGRADE.md#wechsel-zwischen-0240-und-100rc1)
+bleiben die neuesten Auftragsdaten maßgeblich.
 
 **Beim Wechsel von 0.19.0 auf 0.19.1** bleiben die bisherigen Aufrufe der
 [passiven Empfangsdiagnose](DIAGNOSTICS.md#empfangszeiten-der-p2) gültig.
