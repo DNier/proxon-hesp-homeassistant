@@ -1,9 +1,21 @@
 # Stand der Bedienfunktionen bis 1.0
 
 Ausgangspunkt ist **v0.18.1**. Diese Übersicht beschreibt die Stände
-der Reihe **0.19.x**. Eine simulierte Antwort prüft die Software. Die Anzeige
+der Reihen **0.19.x und 0.20.x**. Eine simulierte Antwort prüft die Software. Die Anzeige
 am Gerät, die tatsächliche Wirkung und der Betrieb nach einer Installation
 brauchen jeweils eigene Belege.
+
+### Vorwahl und zentraler Sollwert in 0.20.0
+
+- **Intensivlüftung.** Das Menü bietet 19 Werte. Die
+  [HA-Simulation](../tests/test_bde_preset.py) nutzt die Schaltfreigabe
+  auch für die Dauer und trennt die neue Vorwahl von der Startdauer.
+  Die direkte Rückmeldung ist nur für 30 Minuten belegt. Das Schreiben
+  der Vorwahl und vollständige Läufe mit mehreren Vorwahlen bleiben offen.
+- **Zentraler Sollwert.** [Direkte und regelmäßige Meldung](GETTING_STARTED.md#zentralen-sollwert-vergleichen)
+  sind getrennt sichtbar. Der Wechsel 21,0 → 20,5 → 21,0 °C ist am
+  BDE mit separatem Testzugang und in HA mit simuliertem Gegenstück
+  belegt. Der Wechsel über das installierte HA steht noch aus.
 
 ### Abnahme von 0.19.0
 

@@ -162,7 +162,27 @@ and 294.15 K. Values between those settings and rounded alternatives such
 as 69.9 °F are rejected. Check numeric literals in scenes and automations
 when changing the display unit.
 
+## Central target comparison
+
+On the reference P2, **Target temperature** and the available Comfort
+number show the last direct `0194` readback as `panel_target_c` in °C
+and its agreement with the regular `0227` report as `target_comparison`
+(`matching` or `different`). The passive sensor requires no control grant.
+A single direct reply triggers an immediate comparison and expires after
+30 seconds. Only the regular report supplies the entity value. Use the
+command status for the outcome of an operation. Room thermostats and
+schedules remain independent.
+
 ## Intensive ventilation timer
+
+**Intensive ventilation and preset (Comfort)** uses the existing switch
+permission. The BDE offers 30 to 120 minutes in five-minute steps. Set
+the duration on the panel. Only 30 minutes has a verified direct reply
+on the reference P2. The duration number is restricted to the isolated HA
+simulation until the write encoding and readback are established.
+The active sensor, switch and optional timer can show an
+`unconfirmed_preset_code` matching another menu value. This code has no
+assigned unit and cannot authorize a command or establish a countdown.
 
 From 0.19.2 the reference P2's **Intensive ventilation active** binary
 sensor shows the timer attributes even without a control grant. Both this

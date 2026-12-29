@@ -164,6 +164,7 @@ async def receive(
         rejected_before = decoder.stats.value_rejected
         boost_before = decoder.stats.bde_boost_replies
         duration_before = decoder.stats.bde_duration_replies
+        target_before = decoder.stats.bde_target_replies
         fan_before = decoder.stats.bde_fan_replies
         mode_before = decoder.stats.bde_mode_replies
         readings = decoder.feed(data)
@@ -175,10 +176,11 @@ async def receive(
             or decoder.stats.value_rejected > rejected_before
             or decoder.stats.bde_boost_replies > boost_before
             or decoder.stats.bde_duration_replies > duration_before
+            or decoder.stats.bde_target_replies > target_before
             or decoder.stats.bde_fan_replies > fan_before
             or decoder.stats.bde_mode_replies > mode_before
         ):
-            # A direct reply or a rejection may withdraw a stored Eco choice.
+            # A direct reply or rejection may change the panel comparison.
             # It cannot refresh telemetry or defer a reconnect.
             yield readings
         if on_processed is not None:

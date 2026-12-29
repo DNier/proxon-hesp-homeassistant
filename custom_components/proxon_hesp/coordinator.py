@@ -37,6 +37,7 @@ from .hesp.decoder import (
     BDE_COOLING_REPORT,
     BDE_DURATION_KEY,
     BDE_FAN_LEVELS,
+    BDE_TARGET_KEY,
     CONTROLLER_FAN_LEVELS,
     Decoder,
     Reading,
@@ -391,6 +392,10 @@ class ProxonRuntime:
         # A rejected field can withdraw a derived state without producing a
         # Reading. Keep the sources of all frames in this read, in particular
         # when a later, unrelated frame would otherwise hide the rejection.
+        duplicate_setting = (
+            source in (BDE_TARGET_KEY, BDE_DURATION_KEY)
+            and source in self._observed_sources
+        )
         self._observed_sources.add(source)
         # The decoder notifies before consuming this frame. If it holds
         # more bytes than this read supplied, the frame began earlier.
@@ -440,7 +445,7 @@ class ProxonRuntime:
             )
             # An unmapped preset can cancel the estimate while leaving
             # both the flag deadline and the confirmed start duration intact.
-            self._observation_changed |= source == BDE_DURATION_KEY
+            self._observation_changed |= source in (BDE_DURATION_KEY, BDE_TARGET_KEY)
             self._observation_changed |= self.fan_observation.observe(
                 source,
                 readings,
@@ -452,13 +457,16 @@ class ProxonRuntime:
             # A rejected value can already have removed the older sample.
             # Compare with the delivery order, even when the cache is empty.
             if (
-                received is None
+                duplicate_setting
+                or received is None
                 or received != self._latest_delivery
                 or not 0 <= now - received < STALE_SECONDS
             ):
                 self.bde_display.observe(source, [], now)
             else:
-                self.bde_display.observe(source, readings, received)
+                self.bde_display.observe(
+                    source, readings, received, preset_code=self.decoder.duration_code
+                )
         else:
             # Derived states and the regular sensor cache must age from the
             # same first bytes. Only the direct observers above need an exact,
@@ -482,6 +490,7 @@ class ProxonRuntime:
             self.fan_observation.expires_at,
             self.boost_timing.expires_at,
             self.bde_display.preset_expires_at,
+            self.bde_display.target_expires_at,
             self.bde_display.expires_at,
             self.bde_display.green_led_expires_at,
             self.bde_display.fan_level_expires_at,
@@ -522,7 +531,23 @@ class ProxonRuntime:
         status = self.boost_timing.snapshot(active.value, now)
         if preset := self.bde_display.setting_readback(BDE_DURATION_KEY, now):
             status["preset_readback_minutes"] = preset["minutes"]
+        elif (code := self.bde_display.preset_candidate(now)) is not None:
+            status["unconfirmed_preset_code"] = code
         return status
+
+    def target_feedback(self) -> dict:
+        """Compare two fresh readings without promoting either to a receipt."""
+        if not self._bde_session.reference:
+            return {}
+        target = self.control_input("target_temperature")
+        panel = self.bde_display.setting_readback(BDE_TARGET_KEY, time.monotonic())
+        if target is None or panel is None:
+            return {}
+        direct = panel["temperature_c"]
+        return {
+            "panel_target_c": direct,
+            "target_comparison": "matching" if direct == target.value else "different",
+        }
 
     def get_bde_operating_display(self) -> str | None:
         if not self.connected:
@@ -712,6 +737,16 @@ class ProxonRuntime:
                 for k, (_, stamp) in self.values.items()
                 if stamp <= cutoff or stamp > now
             )
+            # Changing attributes never refreshes the 0227 telemetry cache.
+            if (
+                BDE_TARGET_KEY in self._observed_sources
+                or "target_temperature" in self._observed_sources
+                or (
+                    (deadline := self.bde_display.target_expires_at) is not None
+                    and now >= deadline
+                )
+            ):
+                sources.add(BDE_TARGET_KEY)
             if "uptime" in self._observed_sources:
                 sources.add("device_datetime")
             # A timer can run after a pending read. In that case even an

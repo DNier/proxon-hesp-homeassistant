@@ -7,11 +7,11 @@ from math import isfinite
 from .const import STALE_SECONDS
 from .hesp.decoder import (
     BDE_BOOST_KEY,
-    BDE_BOOST_MINUTES,
     BDE_DURATION_KEY,
     BDE_FAN_POINTS,
     BDE_MODE_KEY,
     Reading,
+    known_preset,
 )
 
 # One regular P2 rotation takes about five seconds. Never join two ON
@@ -64,9 +64,7 @@ class _PresetComparison:
             and type(code) is int
             and 0 <= code <= 255
         ):
-            label = (
-                "observed_30" if code == BDE_BOOST_MINUTES else f"unconfirmed_{code}"
-            )
+            label = f"observed_{code}" if known_preset(code) else f"unconfirmed_{code}"
         if self.stamp is not None and (now is None or now < self.stamp):
             now, label = self.stamp, "ambiguous"
         elif self.stamp == now and self.latest != label:

@@ -15,6 +15,7 @@ from .const import (
 )
 from .endpoint import owns_endpoint
 from .hesp.bde_feedback import NORMAL_VALVES, room_in_range
+from .hesp.decoder import BDE_TARGET_KEY
 from .p2_binding import binding_matches
 
 # Shared prerequisites of bde_current_value. Access can also change without
@@ -30,10 +31,19 @@ _COMMON_INPUTS = frozenset(
     }
 )
 _EXTRA_INPUTS = {
-    "target": "room_temperature",
-    "eco_level": "bde_eco_selection",
+    "target": {"room_temperature", BDE_TARGET_KEY},
+    "eco_level": {"bde_eco_selection"},
 }
 BOOST_INPUTS = _COMMON_INPUTS | {"bde_boost_timer", BDE_CONTROL_OPTIONS["boost"]}
+
+
+def control_group(key: str) -> str:
+    """The switch and its duration share one integration setting."""
+    return "boost" if key == "duration" else key
+
+
+def control_entity_key(key: str) -> str:
+    return "bde_control_duration" if key == "duration" else BDE_CONTROL_OPTIONS[key]
 
 
 def _selected_controls(entry) -> frozenset[str]:
@@ -157,10 +167,14 @@ def bde_current_value(runtime, key: str) -> str | int | float | bool | None:
     For Eco, demand only identifies a candidate transition. Displaying a
     stored choice or completing the transaction always requires 0196.
     """
-    if type(key) is not str or key not in BDE_CONTROL_OPTIONS:
+    if type(key) is not str or control_group(key) not in BDE_CONTROL_OPTIONS:
         return None
-    if key == "boost":
-        return _boost_baseline(runtime)[0]
+    if key in ("boost", "duration"):
+        active, _ = _boost_baseline(runtime)
+        if key == "boost" or active is None:
+            return active
+        # A run's starting duration cannot substitute for a fresh preset.
+        return (runtime.boost_status() or {}).get("preset_readback_minutes")
 
     def value(name: str):
         reading = runtime.control_input(name)
@@ -208,7 +222,11 @@ def setup_bde_controls(entry, add_entities, factories) -> None:
 
     @callback
     def add_granted() -> None:
-        pending = (factories.keys() & runtime.bde_permissions) - added
+        pending = {
+            key
+            for key in factories.keys() - added
+            if control_group(key) in runtime.bde_permissions
+        }
         if pending:
             added.update(pending)
             add_entities([factories[key](entry, key) for key in sorted(pending)])
@@ -228,7 +246,7 @@ class BdeControl(Entity):
         self._runtime = entry.runtime_data
         self._key = key
         self._retired = False
-        self._attr_translation_key = BDE_CONTROL_OPTIONS[key]
+        self._attr_translation_key = control_entity_key(key)
         self._attr_unique_id = f"{entry.unique_id}_{self._attr_translation_key}"
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, entry.unique_id)})
 
@@ -237,10 +255,10 @@ class BdeControl(Entity):
         # HA can re-add the same instance after an entity ID change.
         self._retired = False
         inputs = _COMMON_INPUTS | {self._attr_translation_key}
-        if self._key == "boost":
+        if control_group(self._key) == "boost":
             inputs = BOOST_INPUTS
         elif extra := _EXTRA_INPUTS.get(self._key):
-            inputs = inputs | {extra}
+            inputs = inputs | extra
         self.async_on_remove(
             self._runtime.listen(self.async_write_ha_state, source=inputs)
         )
@@ -261,7 +279,7 @@ class BdeControl(Entity):
         if (
             self._retired
             or not self.enabled
-            or self._key not in visible_controls(runtime, self._entry)
+            or control_group(self._key) not in visible_controls(runtime, self._entry)
         ):
             return None
         return bde_current_value(runtime, self._key)

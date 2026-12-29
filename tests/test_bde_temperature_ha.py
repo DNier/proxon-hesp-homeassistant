@@ -8,7 +8,9 @@ from unittest.mock import call
 
 import pytest
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 
+from custom_components.proxon_hesp.const import DOMAIN
 from tests import test_bde_ha_replay as replay
 from tests.test_bde_control_entities import GRANTS, edit, ids
 from tests.test_bde_ha_replay import cycle as base_cycle
@@ -116,6 +118,9 @@ async def test_central_target_round_trip_uses_one_set_per_change(panel):
             await task
         assert session.attempted == session.confirmed == count
         assert session.status == session.journal.record.status == "confirmed"
+        attrs = panel.hass.states.get(panel.entity).attributes
+        assert attrs["panel_target_c"] == after.target
+        assert attrs["target_comparison"] == "matching"
         assert panel.state() == str(after.target)
         # A second click for the displayed value must not even perform a read.
         await panel.set_value(after.target)
@@ -266,3 +271,46 @@ async def test_return_to_21_requires_timely_ack_even_with_matching_echo(
     assert panel.session.runtime.get("target_temperature").value == 21.0
     assert panel.session.attempted == 1
     assert panel.writer.write.call_args_list == panel.expected
+
+
+async def test_direct_and_regular_target_have_independent_freshness(panel):
+    sensor = er.async_get(panel.hass).async_get_entity_id(
+        "sensor", DOMAIN, "panel_target_temperature"
+    )
+    rt = panel.session.runtime
+
+    def check(value, direct=None):
+        for entity in (sensor, panel.entity):
+            state = panel.hass.states.get(entity)
+            assert float(state.state) == value
+            assert state.attributes.get("panel_target_c") == direct
+            if direct is None:
+                assert "target_comparison" not in state.attributes
+            else:
+                assert state.attributes["target_comparison"] == (
+                    "matching" if value == direct else "different"
+                )
+
+    sample = rt.values["target_temperature"]
+    await panel.receive(101, reply(0x194, 20.5))
+    check(21.0, 20.5)
+    assert rt.values["target_temperature"] == sample
+    with pytest.raises(HomeAssistantError):
+        await panel.set_value(20.5)
+    await panel.receive(102, _cycle(COOLER)[53])
+    check(20.5, 20.5)
+    await panel.receive(103, reply(0x194, 20.5) + reply(0x194, 21.0))
+    check(20.5)
+    await panel.receive(104, reply(0x194, 20.5))
+    check(20.5, 20.5)
+    await panel.receive(105, reply(0x194, 0.0))
+    check(20.5)
+    await panel.receive(106, reply(0x194, 20.5))
+    # Keep Comfort current so only the direct readback expires.
+    await panel.receive(120, b"".join(_cycle(COOLER)))
+    await panel.receive(130, b"".join(_cycle(COOLER)))
+    check(20.5, 20.5)
+    await panel.receive(136, _cycle(COOLER)[51])
+    check(20.5)
+    assert not panel.session.reservations_started
+    panel.writer.write.assert_not_called()

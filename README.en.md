@@ -7,9 +7,10 @@ the system.
 
 This is an independent community project. [Deutsche Hauptdokumentation](README.md)
 
-**Version scope.** This guide covers the **0.19.2 pre-release**.
-See [intensive ventilation feedback](docs/BDE_CONTROLS_UI.md#intensive-ventilation-timer)
-for the new read-only display.
+**Version scope.** This guide covers the **0.20.0 pre-release**.
+The [central target comparison](docs/BDE_CONTROLS_UI.md#central-target-comparison)
+and [intensive ventilation timer](docs/BDE_CONTROLS_UI.md#intensive-ventilation-timer)
+show recent panel feedback. Use the panel to set the duration.
 Check the [release notes](RELEASE_NOTES.md) for your installed version.
 
 Since 0.17.0, you can add a separately connected **PROXON T300** with software

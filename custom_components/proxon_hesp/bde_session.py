@@ -16,7 +16,12 @@ from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 
-from .bde_controls import bde_current_value, bde_operating_conditions
+from .bde_controls import (
+    bde_current_value,
+    bde_operating_conditions,
+    control_entity_key,
+    control_group,
+)
 from .bde_journal import BdeJournal, Intent
 from .const import (
     BDE_CONTROL_OPTIONS,
@@ -28,6 +33,7 @@ from .const import (
     STALE_SECONDS,
 )
 from .endpoint import owns_endpoint
+from .hesp import bde_preset
 from .hesp.bde_feedback import operating_context
 from .hesp.bde_mode import ModeRejected, PanelSettings, plan_change
 from .hesp.bde_recovery import DeliveryRecovery
@@ -43,12 +49,12 @@ from .hesp.bde_window import (
 )
 from .hesp.decoder import (
     BDE_BOOST_KEY,
-    BDE_BOOST_MINUTES,
     BDE_DURATION_KEY,
     BDE_FAN_POINTS,
     BDE_MODE_KEY,
     BDE_TARGET_KEY,
     Reading,
+    known_preset,
 )
 from .hesp.readiness import BOOST_OBSERVE_SECONDS, OBSERVE_SECONDS, ReadinessProbe
 from .hesp.transport import ReadBatch, ReceiptReader, socket_input_pending
@@ -128,13 +134,14 @@ class _ControlRevision(P2EntryRevision):
         super().__init__(entry)
         domain = {
             "boost": "switch",
+            "duration": "number",
             "target": "number",
             "mode": "select",
             "eco_level": "select",
         }[key]
         self._registry = er.async_get(hass)
         entity_id = self._registry.async_get_entity_id(
-            domain, DOMAIN, f"{entry.unique_id}_{BDE_CONTROL_OPTIONS[key]}"
+            domain, DOMAIN, f"{entry.unique_id}_{control_entity_key(key)}"
         )
         self._row = self._registry.async_get(entity_id) if entity_id else None
         self._user = None
@@ -666,10 +673,10 @@ class BdeSession:
         return (
             self._bound()
             and (self._revision is None or self._revision.matches(self.entry))
-            and key in self.permissions
+            and control_group(key) in self.permissions
             # _bound checks the P2 profile, reference display and the current
             # binding via owns_endpoint. Re-read just this grant on every frame.
-            and self.entry.options.get(BDE_CONTROL_OPTIONS[key]) is True
+            and self.entry.options.get(BDE_CONTROL_OPTIONS[control_group(key)]) is True
             and self.runtime._clock_pending is None
             and not self.runtime.clock.journal.blocked
         )
@@ -786,7 +793,7 @@ class BdeSession:
             if (
                 not self.comfort_target_ready
                 and self._result is not None
-                and self._result.action.key in ("target", "boost")
+                and self._result.action.key in ("target", "boost", "duration")
             ):
                 self._result = None
             if source == "operating_mode":
@@ -802,6 +809,7 @@ class BdeSession:
                 if self._result is not None and self._result.action.key in (
                     "boost",
                     "target",
+                    "duration",
                 ):
                     self._result = None
             else:
@@ -812,9 +820,7 @@ class BdeSession:
             if (
                 received is None
                 or received != self.runtime._latest_delivery
-                or not any(
-                    r.key == source and r.value == BDE_BOOST_MINUTES for r in readings
-                )
+                or not any(r.key == source and known_preset(r.value) for r in readings)
             ):
                 self._preset_conflict_at = now
                 self._invalidate_ambiguous_reply(source)
@@ -866,7 +872,7 @@ class BdeSession:
         action = self._result.action if self._result else self._reserving
         if action is None:
             return
-        if source == BDE_DURATION_KEY and action.key != "boost":
+        if source == BDE_DURATION_KEY and action.key not in ("boost", "duration"):
             return
         if source == "room_temperature" and action.key != "target":
             return
@@ -878,9 +884,15 @@ class BdeSession:
 
     def _fan_conflict(self, key: str, value) -> str | None:
         """A Comfort result needs the same 0208 and 00D7 as the transaction."""
-        if key not in ("boost", "target"):
+        if key not in ("boost", "target", "duration"):
             return None
-        expected = operating_context(key, value)
+        if key == "duration":
+            boost = self.runtime.control_input("intensive_ventilation")
+            if boost is None or type(boost.value) is not bool:
+                return "intensive_ventilation"
+            expected = operating_context("boost", boost.value)
+        else:
+            expected = operating_context(key, value)
         status = self.runtime.control_input("raw_0208")
         if (
             "controller_fan_level" not in self._complete_fan_reports
@@ -911,8 +923,7 @@ class BdeSession:
         if self._unprocessed_input():
             return "pending_input"
         if (
-            key == "boost"
-            and unchanged
+            (key == "duration" or (key == "boost" and unchanged))
             and self._preset_conflict_at is not None
             and time.monotonic() - self._preset_conflict_at < STALE_SECONDS
         ):
@@ -1030,7 +1041,12 @@ class BdeSession:
 
     async def _execute(self, key: str, value, context: Context | None) -> None:
         try:
-            action = BdeTransaction(key, value, time.monotonic())
+            if key == "duration":
+                if not bde_preset.P2_PRESET_VERIFIED or not known_preset(value):
+                    raise ValueError("Duration not verified on this panel")
+                action = None
+            else:
+                action = BdeTransaction(key, value, time.monotonic())
         except ValueError as exc:
             raise _error("invalid") from exc
         if self.pending is not None or not self._allowed(key):
@@ -1090,10 +1106,22 @@ class BdeSession:
             raise _error("panel_conflict")
         if current == value:
             self.already_current = key
-            self._remember_result(action, context, revision)
+            if action is not None:
+                self._remember_result(action, context, revision)
             self._notify_outcome(context)
             return
 
+        if key == "duration":
+            boost = self.runtime.control_input("intensive_ventilation")
+            if (
+                boost is None
+                or not known_preset(current)
+                or self._fan_conflict(key, current)
+            ):
+                raise _error("unavailable")
+            action = bde_preset.PresetChange(current, value).prepare(
+                time.monotonic(), active=boost.value
+            )
         self.already_current = None
         self.interrupt_timing()
         self._idle.clear()

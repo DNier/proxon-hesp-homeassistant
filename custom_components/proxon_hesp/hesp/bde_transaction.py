@@ -26,7 +26,7 @@ from .bde_window import (
     handoff_timing,
 )
 from .checksum import checksum
-from .decoder import BDE_BOOST_MINUTES
+from .decoder import BDE_BOOST_MINUTES, known_preset
 
 TIMEOUT = 90
 _PRESET = bytes([BDE_BOOST_MINUTES])
@@ -117,7 +117,13 @@ class BdeTransaction:
         self._steps.extend(
             [_Step(dp, previous), _Step(dp, desired, True), _Step(dp, desired)]
         )
-        self._gate = DeliveryWindow()
+        self._start_window(started)
+
+    _delivery_window = DeliveryWindow
+
+    def _start_window(self, started: float) -> None:
+        """Start the single-use delivery window after fixing the entire plan."""
+        self._gate = self._delivery_window()
         self._first = self._last = self._pre_read = self._sent_at = None
         self._previous = started
         self._observed = {}
@@ -125,7 +131,7 @@ class BdeTransaction:
         self._counts = dict.fromkeys(self._initial, 0)
         self._response = None
         self._preset_minutes = None
-        self._starting_boost = key == "boost" and value is True
+        self._starting_boost = self.key == "boost" and self.requested is True
         self.waiting_for_baseline = False
         self._boost_replies: list[float] = []
         self._first_boost_flag: float | None = None
@@ -327,8 +333,15 @@ class BdeTransaction:
                 0x019A: ("boost", bytes([bool(baseline["boost"][0])])),
                 0x019D: ("level", baseline["level"]),
             }
-            if self.key == "boost":
-                expected[0x0195] = ("duration", _PRESET)
+            if self.key == "boost" and point == 0x0195:
+                preset = frame[8:-2]
+                if len(preset) != 1 or not known_preset(preset[0]):
+                    raise FeedbackMismatch("duration")
+                if (
+                    self._preset_minutes is not None
+                    and preset[0] != self._preset_minutes
+                ):
+                    raise FeedbackMismatch("duration")
             # A mode change requires stored 3 in both directions. An already
             # satisfied Eco winter step also guards the following Eco choice.
             if self.guards_eco_selection(final=final):
@@ -420,8 +433,14 @@ class BdeTransaction:
             if self._gate.pending:
                 if len(frames) != 1 or frames[0][:8] != self._response[:8]:
                     raise ValueError("BDE value or acknowledgement mismatch")
-                if frames[0][:-2] != self._response:
-                    point = self._steps[0].address
+                point = self._steps[0].address
+                if self.key == "boost" and point == 0x0195:
+                    # Pin the exact direct reply to this run. Later changes
+                    # affect only the next start, never its current countdown.
+                    if not known_preset(frames[0][8]):
+                        raise FeedbackMismatch("duration")
+                    self._preset_minutes = frames[0][8]
+                elif frames[0][:-2] != self._response:
                     raise FeedbackMismatch(
                         {0x0195: "duration", 0x0196: "eco_level"}.get(point, self.key),
                         "BDE value or acknowledgement mismatch",
@@ -431,7 +450,7 @@ class BdeTransaction:
                 return None
             # BdeWindow has also verified the following regular request.
             self._response = None
-            completed = self._steps.pop(0)
+            self._steps.pop(0)
             if self._steps and self._steps[0].write:
                 # A valid reply can still reset the clean gaps on either
                 # clock. Even starting at the very next trigger, rebuilding
@@ -443,9 +462,6 @@ class BdeTransaction:
                     raise ValueError("No SET window before BDE pre-read expires")
                 # Preserve the baseline timestamp when SET takes over _last.
                 self._pre_read = self._last
-            if completed.address == 0x0195:
-                # The exact reply, including its payload, matched above.
-                self._preset_minutes = completed.payload[0]
             if not self._steps:
                 self.confirmed = self._converged(now)
             return None

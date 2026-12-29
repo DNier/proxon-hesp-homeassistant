@@ -10,8 +10,9 @@ from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.util.file import WriteError
 
 from .const import CONF_PROFILE, DOMAIN, PROFILE
+from .hesp.bde_preset import PresetChange
 from .hesp.bde_transaction import FEEDBACK_FIELDS, BdeTransaction
-from .hesp.decoder import MODES
+from .hesp.decoder import MODES, known_preset
 from .p2_journal import load_record, save_record
 
 
@@ -48,8 +49,16 @@ class Intent:
 
     def validate(self) -> None:
         # Reuse the exact type and value checks for both ends of a transition.
-        BdeTransaction(self.key, self.previous, 0)
-        BdeTransaction(self.key, self.requested, 0)
+        if self.key == "duration":
+            PresetChange(self.previous, self.requested)
+            if not (known_preset(self.previous) and known_preset(self.requested)):
+                raise ValueError("Unverified duration")
+            # Regular traffic alone cannot prove a saved duration.
+            if self.resolution is not None:
+                raise ValueError("No qualified duration recovery")
+        else:
+            BdeTransaction(self.key, self.previous, 0)
+            BdeTransaction(self.key, self.requested, 0)
         if (
             self.previous == self.requested
             or not isinstance(self.unique_id, str)
