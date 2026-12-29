@@ -8,6 +8,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
 from custom_components.proxon_hesp.const import DOMAIN
+from custom_components.proxon_hesp.hesp.checksum import checksum
 from tests.test_reconnect_clock import (
     enable_reconnect_entity as enable_reconnect_entity,
 )
@@ -220,4 +221,97 @@ async def test_calendar_received_before_dispatch_is_not_an_echo(
     await gateway.receive(7, 0)
     assert hass.states.is_state(difference, "0")
     assert hass.states.is_state(status, "same_minute")
+    gateway.assert_silent()
+
+
+def seconds_frame(hour, minute, second):
+    value = hour | (minute << 5) | (second << 11)
+    body = bytes.fromhex("2240003003000008") + value.to_bytes(4, "little")
+    return body + checksum(body).to_bytes(2, "little")
+
+
+@pytest.mark.parametrize("order", ["before", "after", "batch", "invalid"])
+async def test_separate_seconds_veto_a_contradictory_calendar(
+    hass, gateway, display, order
+):
+    difference, status = display
+    rt = gateway.entry.runtime_data
+    before = rt.clock.last_comparison.copy()
+    gateway.move(2)
+    wrong = (
+        seconds_frame(14, 27, 62) if order == "invalid" else seconds_frame(15, 27, 2)
+    )
+    frames = wrong
+    if order == "batch":
+        frames += gateway.calendar() + seconds_frame(14, 27, 2)
+    gateway.reader.feed_data(frames)
+    await hass.async_block_till_done()
+    if order == "before":
+        await gateway.receive(4)
+    assert hass.states.is_state(status, "clock_conflict")
+    assert hass.states.is_state(difference, "unavailable")
+    assert rt.clock.last_comparison == before
+    with pytest.raises(HomeAssistantError, match="clock_conflict"):
+        await rt.sync_clock()
+    gateway.assert_silent()
+    gateway.move(7)
+    gateway.reader.feed_data(seconds_frame(14, 27, 7))
+    await hass.async_block_till_done()
+    await gateway.receive(9)
+    assert hass.states.is_state(difference, "-3")
+    await rt.sync_clock()
+    assert rt.clock_sync_status == "confirmed"
+
+
+async def test_seconds_can_cross_a_minute_between_receipts(hass, gateway, display):
+    await gateway.receive(25)
+    await gateway.receive(48)
+    await gateway.receive(59)
+    gateway.move(61)
+    gateway.reader.feed_data(seconds_frame(14, 28, 1))
+    await hass.async_block_till_done()
+    assert hass.states.is_state(display[0], "-3")
+    gateway.assert_silent()
+
+
+async def test_seconds_contradict_confirmation_during_drain(hass, gateway, display):
+    rt = gateway.entry.runtime_data
+
+    async def conflict():
+        await asyncio.sleep(0)
+        assert rt._clock_pending.result()
+        gateway.move(1)
+        gateway.reader.feed_data(seconds_frame(14, 27, 1))
+        await asyncio.sleep(0)
+
+    rt.writer.drain.side_effect = conflict
+    with pytest.raises(HomeAssistantError, match="unconfirmed"):
+        await rt.sync_clock()
+    assert rt.clock.journal.blocked
+    assert rt.clock_bytes_confirmed == 0
+    rt.writer.write.assert_called_once()
+
+
+@pytest.mark.parametrize("display", [True], indirect=True)
+async def test_boundary_and_partial_seconds_never_authorize_manual_correction(
+    hass, gateway, display
+):
+    gateway.move(2)
+    gateway.reader.feed_data(seconds_frame(14, 27, 2)[:10])
+    await hass.async_block_till_done()
+    with pytest.raises(HomeAssistantError, match="pending_input"):
+        await gateway.entry.runtime_data.sync_clock()
+    gateway.reader.feed_data(seconds_frame(14, 27, 2)[10:])
+    await hass.async_block_till_done()
+    await gateway.receive(28)
+    await gateway.receive(53)
+    await gateway.receive(60, -2)
+    await gateway.receive(65, -1)
+    await gateway.receive(70, -1)
+    assert hass.states.is_state(display[1], "minute_boundary")
+    assert hass.states.is_state(display[0], "-1")
+    button = er.async_get(hass).async_get_entity_id(
+        "button", DOMAIN, f"{gateway.entry.unique_id}_clock_sync"
+    )
+    assert hass.states.is_state(button, "unavailable")
     gateway.assert_silent()

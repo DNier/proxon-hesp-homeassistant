@@ -52,7 +52,8 @@ oder eine bestätigte manuelle Korrektur lösen die Sperre. Bei
 
 Die optionale Diagnose **Letzte Uhrprüfung** nennt das Ergebnis der
 letzten Prüfung. Bei der P2 stammt es aus dem laufenden Empfang, bei
-der T300 aus dem letzten manuellen Abruf von D06. Bei einer Störung
+der T300 aus dem letzten manuellen Abruf oder einer aktivierten
+[automatischen Uhrprüfung](T300.md#uhr-automatisch-prüfen). Bei einer Störung
 bleiben die Daten des letzten gültigen Vergleichs getrennt lesbar.
 
 | Attribut | Bedeutung |
@@ -69,6 +70,14 @@ Nach dem Neuladen beginnt die Beobachtung neu. Im P2-Export enthält
 Kalenderprüfung. `clock.last_comparison` enthält den letzten verwendbaren
 Vergleich. `clock.last_check` beschreibt die Prüfung einer möglichen
 Uhrkorrektur. Eine abweichende Anzeige löst allein keinen Auftrag aus.
+
+Bei der T300 enthält `read_diagnostics.reference.last_automatic_clock_check`
+den Anlass (`reconnect` oder `dst`), das Ergebnis und den Zeitpunkt in UTC.
+Bei einem vollständigen Paar stehen unter `pair` die beiden Ablesezeitpunkte
+und gegebenenfalls die erwartete Zeitumstellung. Ein Unterschied von
+einer Minute kann am Ablesezeitpunkt liegen. Ein zur Umstellung passender
+Versatz allein belegt keine falsche Displayzeit. Die Felder mit
+`last_manual_clock_` bleiben manuellen Ablesungen vorbehalten.
 
 ## Gespeicherte Uhrenoptionen
 

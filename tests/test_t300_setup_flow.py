@@ -194,6 +194,8 @@ async def test_t300_has_no_rooms_or_hesp_capture_options(hass):
         assert form["data_schema"]({}) == {}
         assert set(form["data_schema"].schema) == {
             "t300_extra_readings",
+            "t300_clock_after_gap",
+            "t300_clock_dst",
             CONF_T300_CONTROL_SETTINGS,
             "t300_select_all",
             CONF_T300_REFERENCE_RECOVERY,

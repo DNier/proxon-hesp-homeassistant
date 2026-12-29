@@ -32,6 +32,7 @@ from .const import (
 )
 from .endpoint import owns_endpoint
 from .hesp.calendar import calendar_frame, calendar_payload
+from .hesp.decoder import decode_clock
 from .hesp.transport import socket_input_pending
 
 _LOGGER = logging.getLogger(__name__)
@@ -47,11 +48,18 @@ _TRIGGER_ENTITIES = {
     "scheduled_button": ("button", "clock_sync"),
 }
 _CONFIRMATION_SECONDS = 20
-COMPARISONS = ("same_minute", "device_ahead", "device_behind", "offset_transition")
+COMPARISONS = (
+    "same_minute",
+    "device_ahead",
+    "device_behind",
+    "offset_transition",
+    "minute_boundary",
+)
 CLOCK_OBSERVATIONS = (
     "not_checked",
     *COMPARISONS,
     "invalid_calendar",
+    "clock_conflict",
     "invalid_host_time",
     "ambiguous_local_time",
     "uncertain_delivery",
@@ -61,8 +69,10 @@ CLOCK_OBSERVATIONS = (
     "pending_confirmation",
     "unconfirmed",
 )
-_CALENDAR_HEADER = bytes.fromhex("2240002e03000008")
-_HEADER_PREFIXES = tuple(_CALENDAR_HEADER[:n] for n in range(1, len(_CALENDAR_HEADER)))
+_CLOCK_HEADERS = (bytes.fromhex("2240002e03000008"), bytes.fromhex("2240003003000008"))
+_HEADER_PREFIXES = tuple(
+    header[:n] for header in _CLOCK_HEADERS for n in range(1, len(header))
+)
 
 
 def _continuous(start, stamp, local, max_age):
@@ -109,6 +119,7 @@ class P2Clock:
         self._recovery: tuple[float, _ReconnectRevision] | None = None
         self._first = self.latest = None
         self._batch_rollover = False
+        self._seconds = None
         self._minute: MinuteBounds | None = None
         self._armed = False
         self._worker = None
@@ -144,6 +155,7 @@ class P2Clock:
         self._last_rx = None
 
     def disconnect(self):
+        self._seconds = None
         self._first = self.latest = None
         self._recovery = None
         # The previous receipt survives a socket reconnect, never an HA restart.
@@ -217,6 +229,8 @@ class P2Clock:
             status = "offset_transition"
         elif sample.difference == 0:
             status = "same_minute"
+        elif abs(sample.difference) == 1:
+            status = "minute_boundary"
         else:
             status = "device_ahead" if sample.difference > 0 else "device_behind"
         self._observation(status, sample)
@@ -243,10 +257,63 @@ class P2Clock:
             current.stamp, current.stamp, rollover=rollover
         )
 
-    def received(self, now, supported, calendar_seen):
+    def _clock_conflict(self, readings, now, calendar_seen):
+        """0330 can contradict 032E, never supply a date or confirm a write."""
+        seconds = []
+        for index, reading in enumerate(readings):
+            if reading.key == "raw_0330":
+                value = decode_clock(bytes.fromhex(reading.value))
+                seconds.append((value, self.rt._sample_time(index, now)))
+        if not seconds and not calendar_seen:
+            return False
+        previous = self._seconds
+        if seconds:
+            self._seconds = seconds[-1]
+        if calendar_seen and previous is not None:
+            seconds.append(previous)
+        if not seconds:
+            return False
+        if calendar_seen:
+            calendar = self.rt.get("device_datetime")
+            if calendar is None:
+                return False
+            minute = datetime.fromisoformat(calendar.value)
+            stamp = now
+        elif self.latest is not None and (
+            self._dispatched is None or self._echo_observed
+        ):
+            minute, stamp = self.latest.device, self.latest.stamp
+        else:
+            return False
+        for value, at in seconds:
+            if abs(at - stamp) >= STALE_SECONDS:
+                continue
+            if value is None:
+                return True
+            hour, mins, sec = map(int, value.split(":"))
+            # Project the seconds back to the calendar receipt. Wrap midnight
+            # and allow one second for rounding at either minute boundary.
+            delta = ((hour - minute.hour) * 60 + mins - minute.minute) * 60
+            phase = (delta + sec - (at - stamp) + 43200) % 86400 - 43200
+            if not -1 <= phase <= 60:
+                return True
+        return False
+
+    def received(self, now, supported, calendar_seen, readings=()):
         """Date samples at delivery, never when the decoder caught up."""
         rollover, self._batch_rollover = self._batch_rollover, False
         processed = time.monotonic()
+        if self._clock_conflict(
+            readings, processed if now is None else now, calendar_seen
+        ):
+            self.reject_batch("clock_conflict")
+            if self._dispatched is not None:
+                self._echo_lost = True
+                if not self.rt._clock_pending.done():
+                    self.rt._clock_pending.set_result(False)
+            if supported and self._armed:
+                self._last_rx = processed
+            return
         if now is None or not 0 <= processed - now < STALE_SECONDS:
             # Untimed telemetry can shorten a gap, never open one. A merged,
             # split or stale calendar remains display data only.
@@ -469,11 +536,13 @@ class P2Clock:
         tail = self.rt.decoder.buffer
         return (
             self.rt.pending_input
-            or tail.startswith(_CALENDAR_HEADER)
+            or tail.startswith(_CLOCK_HEADERS)
             or tail.endswith(_HEADER_PREFIXES)
         )
 
     def _calendar_error(self, local):
+        if self.last_observation["status"] == "clock_conflict":
+            return "clock_conflict"
         if self._in_flight() or socket_input_pending(self.rt.writer):
             return "pending_input"
         reading = self.rt.get("device_datetime")
@@ -511,6 +580,22 @@ class P2Clock:
             return reason
         current = self.latest
         if source == "manual":
+            # Never turn a display jump across a DST boundary into an hour
+            # correction. A one-minute difference can be reading resolution.
+            minutes_now = local.replace(tzinfo=None, second=0, microsecond=0)
+            if self.last_observation["status"] == "offset_transition":
+                # A calendar reset months ago can still be unequivocal.
+                device_utc = current.device.replace(tzinfo=local.tzinfo).astimezone(UTC)
+                for host in (current.host_time, local):
+                    utc = host.astimezone(UTC).replace(second=0, microsecond=0)
+                    elapsed = (device_utc - utc) // timedelta(minutes=1)
+                    if abs(elapsed) <= 1 or elapsed * current.difference <= 0:
+                        return "offset_transition"
+            if minutes_now != current.device and (
+                abs(current.difference) <= 1
+                or abs(current.device - minutes_now) <= timedelta(minutes=1)
+            ):
+                return "minute_boundary"
             return None
         if source == "scheduled_button":
             if self.entry.options.get(CONF_AUTO_CLOCK_SYNC) is True:
@@ -747,6 +832,8 @@ class P2Clock:
             rt._clock_last_attempt = time.monotonic()
             rt.clock_sync_target = local.isoformat(timespec="minutes")
             rt.clock_bytes_attempted += len(frame)
+            # The next calendar must agree with new seconds, not the old clock.
+            self._seconds = None
             self._dispatched = check, before
             writer.write(frame)
             rt.application_bytes_sent += len(frame)

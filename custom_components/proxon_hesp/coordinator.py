@@ -79,6 +79,7 @@ _INPUTS_BY_SOURCE = {
     "fan_speeds": ("fan_supply_rpm", "fan_extract_rpm"),
     "fan_controls": ("fan_supply_control", "fan_extract_control"),
     "raw_051c": ("compressor_rpm",),
+    "raw_0330": ("device_clock",),
     "target_temperature": ("target_temperature",),
     "room_temperature": ("room_temperature",),
     "operating_mode": ("operating_mode",),
@@ -330,6 +331,7 @@ class ProxonRuntime:
                             None if self._split_calendar else self._received_at,
                             True,
                             self._calendar_seen and not self._bad_calendar_batch,
+                            readings,
                         )
                         if self._bad_calendar_batch:
                             self.clock.reject_batch()
@@ -765,8 +767,13 @@ class ProxonRuntime:
                 )
             ):
                 sources.add(BDE_TARGET_KEY)
-            if "uptime" in self._observed_sources:
+            if (
+                "uptime" in self._observed_sources
+                or "raw_0330" in self._observed_sources
+            ):
                 sources.add("device_datetime")
+            if "raw_0330" in self._observed_sources:
+                sources.add("device_clock")
             # A timer can run after a pending read. In that case even an
             # unrelated receive must refresh an expiring indication.
             expired = any(
@@ -861,6 +868,8 @@ class ProxonRuntime:
 
     def get(self, key: str) -> Reading | None:
         if not self.connected:
+            return None
+        if key == "device_clock" and key in self._rejected_inputs:
             return None
         if key == "device_datetime" and not self.decoder.last_calendar_valid:
             return None

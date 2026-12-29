@@ -520,6 +520,8 @@
           "device_ahead": "Geräteanzeige liegt voraus",
           "device_behind": "Geräteanzeige liegt zurück",
           "offset_transition": "Zeitumstellung zwischen beiden Anzeigen",
+          "minute_boundary": "Eine Minute Unterschied kann vom Ablesezeitpunkt abhängen",
+          "clock_conflict": "Kalender und separate Uhrzeit widersprechen sich",
           "invalid_calendar": "Ungültige Kalenderangabe",
           "invalid_host_time": "Uhrzeit von Home Assistant unplausibel",
           "ambiguous_local_time": "Ortszeit nicht eindeutig",
@@ -640,7 +642,7 @@
           "not_checked": "Noch nicht geprüft",
           "same_minute": "Gleiche Minute",
           "stalled_calendar": "Gerätezeit ist zu wenig vorgerückt",
-          "inconsistent_samples": "Gerätezeit ist zu weit vorgerückt",
+          "inconsistent_samples": "Zeitangaben widersprechen sich",
           "device_behind": "Geräteanzeige liegt zurück",
           "device_ahead": "Geräteanzeige liegt voraus",
           "offset_transition": "Zeitumstellung zwischen beiden Anzeigen",
@@ -656,7 +658,10 @@
           "ha_time_discontinuity": "Zeitsprung in Home Assistant",
           "slow_clock_read": "Antwort zu spät für einen Vergleich",
           "read_failed": "Uhrprüfung fehlgeschlagen",
-          "cancelled": "Uhrprüfung abgebrochen"
+          "cancelled": "Uhrprüfung abgebrochen",
+          "minute_boundary": "Eine Minute Unterschied kann vom Ablesezeitpunkt abhängen",
+          "matches_expected_shift": "Abweichung passt zur Zeitumstellung",
+          "unexpected_dst_offset": "Abweichung passt nicht zur Zeitumstellung"
         }
       },
       "t300_software": {
@@ -941,7 +946,9 @@
           "t300_reference_recovery": "Bei Verbindungsfehlern erneut verbinden",
           "t300_reference_reset": "Gespeicherte Lesesperre zurücksetzen",
           "remove_clock_minute": "Inaktive Minutenfreigabe (D06) entfernen",
-          "remove_inactive_legionella": "Inaktive Freigabe der Legionellenfunktion (D04) entfernen"
+          "remove_inactive_legionella": "Inaktive Freigabe der Legionellenfunktion (D04) entfernen",
+          "t300_clock_after_gap": "Uhr nach Lesepause prüfen",
+          "t300_clock_dst": "Uhr bei Zeitumstellung prüfen"
         },
         "data_description": {
           "t300_reference_reset": "Erst nach Klärung der Ursache zurücksetzen. Der Eintrag bleibt deaktiviert.",
@@ -949,7 +956,9 @@
           "remove_inactive_legionella": "Bitte getrennt von anderen Änderungen speichern. Die Gerätewerte bleiben unverändert.",
           "t300_reference_recovery": "Im laufenden Betrieb wartet Home Assistant zwischen 30 Sekunden und 5 Minuten. Ohne diese Option endet das Lesen nach drei aufeinanderfolgenden Fehlzyklen. Eine gespeicherte Sperre bleibt bestehen.",
           "t300_select_all": "Wählt beim Fortfahren alle sieben Einstellungen aus. Die Uhr bleibt davon unberührt.",
-          "t300_extra_readings": "Zeigt Heizstab-Soll, Display-Standby, Legionellenfunktion und PV-Vorrang. Bedienung und automatische Wiederverbindung aktivieren diese Messwerte mit."
+          "t300_extra_readings": "Zeigt Heizstab-Soll, Display-Standby, Legionellenfunktion und PV-Vorrang. Bedienung und automatische Wiederverbindung aktivieren diese Messwerte mit.",
+          "t300_clock_after_gap": "Liest nach mindestens fünf Minuten Ausfall und zwei stabilen Lesezyklen zweimal die Uhr. Aktiviert zusätzliche Messwerte. Die Uhr bleibt unverändert.",
+          "t300_clock_dst": "Vergleicht am Tag der Zeitumstellung um 04:15 Uhr zweimal die Gerätezeit mit Home Assistant. Aktiviert zusätzliche Messwerte. Die Uhr bleibt unverändert."
         }
       },
       "t300_restore_readonly": {

@@ -20,20 +20,31 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from modbus_connection import ModbusError, ModbusUnit
 
+from .clock_observation import dst_shift_minutes
 from .const import (
+    CONF_T300_CLOCK_AFTER_GAP,
+    CONF_T300_CLOCK_DST,
     CONF_T300_LEGIONELLA_CONTROL,
     CONF_T300_REFERENCE_STOPPED,
     CONF_UNIT_ID,
     DEFAULT_T300_UNIT_ID,
     T300_BLOCK_CONTROLS,
     T300_BLOCK_STRATEGIES,
+    T300_CLOCK_CHECKS,
     T300_READ_ESPHOME_COMBINED,
     T300_READ_ESPHOME_REFERENCE,
 )
 from .endpoint import owns_endpoint
 from .t300_acquisition import INDEPENDENT_GROUPS, T300Acquisition
 from .t300_clock import ClockDisplayError, decode_clock, describe_observation
-from .t300_clock_pair import ClockReading, PairMinute, SnapshotInterval
+from .t300_clock_pair import (
+    MAX_SPAN,
+    MIN_SEPARATION,
+    ClockReading,
+    HostTimeline,
+    PairMinute,
+    SnapshotInterval,
+)
 from .t300_clock_qualification import (
     ClockCheck,
     ClockMinuteResult,
@@ -243,6 +254,11 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
         self._reference_last_gap = None
         self._clock_return = ClockReturn(POLL_INTERVAL)
         self._last_manual_clock_reply = None
+        self._manual_clock_status = self._manual_clock_utc = None
+        self._manual_clock_revision = 0
+        self._automatic_clock = None
+        self._dst_day = None
+        self._stable_poll = None
         self._clock_firmware_epoch: object | None = None
         self._previous_clock_reading: ClockReading | None = None
         self._last_clock_pair = None
@@ -508,8 +524,9 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                 "clock_after_read_gap": self._clock_return.snapshot(),
                 "last_manual_clock_reply": copy.deepcopy(self._last_manual_clock_reply),
                 "last_clock_comparison": copy.deepcopy(self.last_clock_comparison),
-                "last_manual_clock_status": self.last_clock_status,
-                "last_manual_clock_attempt_utc": self.last_clock_attempt_utc,
+                "last_manual_clock_status": self._manual_clock_status,
+                "last_manual_clock_attempt_utc": self._manual_clock_utc,
+                "last_automatic_clock_check": copy.deepcopy(self._automatic_clock),
                 "last_manual_clock_pair": copy.deepcopy(self._last_clock_pair),
                 "last_ha_minute_comparison": copy.deepcopy(
                     self._last_ha_minute_comparison
@@ -865,7 +882,7 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             self._stop_reference_reading(exc)
             await self._close_read_recovery_link()
 
-    async def _manual_snapshot(self, *, counters: bool):
+    async def _manual_snapshot(self, *, counters: bool, authorize=None):
         """Serialize a single explicit snapshot with the existing reference polls."""
         async with self.operation_lock:
             unit = self.unit
@@ -874,6 +891,8 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
 
             def check_owner():
                 self._check_reference_reader()
+                if authorize:
+                    authorize()
                 if (
                     self.unit is not unit
                     or generation is None
@@ -920,8 +939,155 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                 self._track_clock_firmware(firmware)
             return words, SnapshotInterval(start, end, sent, received, generation)
 
+    def _schedule_clock_check(self):
+        """Use completed polls, never a timer, setup or the connection event."""
+        options = self._control_options
+        if not any(options.get(key) is True for key in T300_CLOCK_CHECKS):
+            return
+        poll = self._poll_id
+        unit = self.unit
+        firmware = self._clock_firmware_epoch
+        generation = getattr(unit, "generation", None)
+        if firmware is None or generation is None or not self._reference_complete_reads:
+            self._stable_poll = None
+            return
+        receipt = self._reference_complete_reads[-1]
+        stamp = receipt["request_end_monotonic_ns"] / 1e9
+        utc = datetime.fromisoformat(receipt["request_end_utc"])
+        previous = self._stable_poll
+        self._stable_poll = (poll, generation, firmware, stamp, utc)
+        if not previous or previous[:3] != (poll - 1, generation, firmware):
+            return
+        zone = ZoneInfo(self.hass.config.time_zone)
+        local = utc.astimezone(zone)
+        gap = self._clock_return.snapshot()
+        returned = (
+            options.get(CONF_T300_CLOCK_AFTER_GAP) is True
+            and gap
+            and gap["status"] == "awaiting_clock_pair"
+            and gap["second_poll_id"] == poll
+        )
+        dst = (
+            options.get(CONF_T300_CLOCK_DST) is True
+            and self._dst_day != local.date()
+            and dst_shift_minutes(local) is not None
+            and POLL_INTERVAL.total_seconds()
+            <= stamp - previous[3]
+            < 2 * POLL_INTERVAL.total_seconds()
+        )
+        if not returned and not dst:
+            return
+        timeline = HostTimeline(previous[3], previous[4])
+        if not timeline.observe(stamp, utc):
+            return
+        if dst:
+            self._dst_day = local.date()
+        revision = self._manual_clock_revision
+        source = "reconnect" if returned else "dst"
+
+        def authorize():
+            guard = self.reference_guard
+            now = _snapshot_time()
+            wall = _utcnow()
+            if (
+                self._poll_id != poll
+                or self.unit is not unit
+                or unit.generation != generation
+                or unit.clock_firmware_epoch is not firmware
+                or revision != self._manual_clock_revision
+                or self.hass.config.time_zone != zone.key
+                or self._entry.pref_disable_polling
+                or (
+                    guard is not None and (not guard.ready or guard.pending is not None)
+                )
+                or not 0 <= now - stamp < MAX_SPAN
+                or not timeline.observe(now, wall)
+                or (dst and dst_shift_minutes(wall.astimezone(zone)) is None)
+            ):
+                raise _ReadingNotAllowed("clock_check_interrupted")
+
+        self._entry.async_create_task(
+            self.hass,
+            self._automatic_clock_pair(source, zone, revision, authorize),
+            "proxon_hesp_t300_clock_check",
+            eager_start=False,
+        )
+
+    async def _automatic_clock_pair(self, source, zone, revision, authorize):
+        """Two independent reads. Never consume a manual pair or settle a command."""
+        report = {"source": source, "status": "read_failed"}
+        first = None
+        try:
+            for index in range(2):
+                if index:
+                    await _guard_sleep(MIN_SEPARATION)
+                words, interval = await self._manual_snapshot(
+                    counters=False, authorize=authorize
+                )
+                clock = decode_clock(words, timezone=zone, observed_at=interval.end)
+                result = describe_observation(clock, interval.start)
+                if interval.reason or result["device_minus_ha_minutes"] is None:
+                    report["status"] = (
+                        interval.reason or result["display_comparison"]["status"]
+                    )
+                    return
+                current = ClockReading(clock, interval).preceded_by(
+                    first or self._previous_clock_reading
+                )
+                if current.progress_error:
+                    report["status"] = current.progress_error
+                    return
+                if first is None:
+                    first = current
+            # A manual read during the wait supersedes this attempt. Only
+            # deliver the pair to the gap history when both reads completed.
+            self._clock_return.observe(first)
+            self._clock_return.observe(current)
+            pair = current.describe_pair(first)
+            report["pair"] = pair
+            status = pair["status"]
+            if status not in (
+                "already_current",
+                "device_ahead",
+                "device_behind",
+                "minute_boundary",
+                "offset_transition",
+            ):
+                report["status"] = "inconsistent_samples"
+                return
+            report["status"] = pair.get("time_change", {}).get("status", status)
+            if status == "already_current":
+                report["status"] = "same_minute"
+            self.last_clock_comparison = self._clock_comparison(result)
+        except ClockDisplayError as exc:
+            report["status"] = exc.reason
+        except asyncio.CancelledError:
+            report["status"] = "cancelled"
+            raise
+        except ModbusError, OSError, ValueError, UpdateFailed:
+            pass
+        finally:
+            report["checked_at_utc"] = _utcnow().isoformat()
+            self._automatic_clock = report
+            if self._manual_clock_revision == revision and not self.closing:
+                if "pair" not in report:
+                    self._clock_return.stop(report["status"])
+                self.last_clock_status = report["status"]
+                self.last_clock_attempt_utc = report["checked_at_utc"]
+                self.async_update_listeners()
+
+    @staticmethod
+    def _clock_comparison(result):
+        return {
+            "clock_observed_local": f"{result['device_date']}T{result['device_time']}",
+            "clock_difference_at_check": result["device_minus_ha_minutes"],
+            "checked_at_utc": result["observed_until_utc"],
+            "assumed_timezone": result["assumed_timezone"],
+        }
+
     async def async_read_clock(self, *, preview: ClockProposal | None = None) -> dict:
         """One user-requested calendar snapshot on the existing reference link."""
+        self._manual_clock_revision += 1
         result = None
         try:
             result = await self._read_clock_snapshot(preview)
@@ -940,6 +1106,8 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             self.last_clock_attempt_utc = (
                 result["observed_until_utc"] if result else _utcnow().isoformat()
             )
+            self._manual_clock_status = self.last_clock_status
+            self._manual_clock_utc = self.last_clock_attempt_utc
             if result is None or result["comparison_pair"] is None:
                 self._clock_return.stop(self.last_clock_status)
                 self._previous_clock_reading = None
@@ -1010,14 +1178,7 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             if current.progress_error:
                 self.last_clock_status = current.progress_error
             else:
-                self.last_clock_comparison = {
-                    "clock_observed_local": (
-                        f"{result['device_date']}T{result['device_time']}"
-                    ),
-                    "clock_difference_at_check": result["device_minus_ha_minutes"],
-                    "checked_at_utc": result["observed_until_utc"],
-                    "assumed_timezone": result["assumed_timezone"],
-                }
+                self.last_clock_comparison = self._clock_comparison(result)
             self._last_clock_pair = current.describe_pair(previous)
             # Consume the old reference exactly once. The same reading can
             # independently close a new pair with a different reference.
@@ -1787,6 +1948,8 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             # last_poll changes before the acquisition flush has completed.
             # Publish the matching receipt only with the resulting HA cache.
             self.published_poll = self.last_poll
+            if self.uses_reference_blocks and self._entry is not None:
+                self._schedule_clock_check()
             return values
         except _ReadingNotAllowed as err:
             # A reload can retire the owner while a refresh waits for the

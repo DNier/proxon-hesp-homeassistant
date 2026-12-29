@@ -7,9 +7,11 @@ the system.
 
 This is an independent community project. [Deutsche Hauptdokumentation](README.md)
 
-**0.23.0 pre-release.** Choose the device during setup. In the T300 entry
-you can grant access to the [seven controls](#t300-hot-water-tank)
-individually or all at once. Your existing selection stays in place.
+**0.24.0 pre-release.** On the P2, **Last clock check** flags conflicting
+calendar and time reports and blocks correction. The T300 can now compare
+its clock with Home Assistant after a reading gap and at daylight saving
+changes. Both checks start off. Your [seven control permissions](#t300-hot-water-tank)
+stay unchanged.
 Check the [release notes](RELEASE_NOTES.md) for your installed version.
 
 Since 0.17.0, you can add a separately connected **PROXON T300** with software
@@ -187,6 +189,8 @@ For the HESP profile:
   First enable the recovery switch in the entity registry if needed.
   Enabling the daylight saving switch can also correct the clock immediately.
   Automated button calls only qualify during the verified DST adjustment window.
+  A one-minute difference can be due to sampling time. Even manual
+  correction leaves the P2 clock unchanged in that case.
 
 The T300 starts read-only with **18 entities**. Nine are enabled by default.
 Eight diagnostics and the heating end estimate are disabled by default.
@@ -219,9 +223,12 @@ These limits still need verification on the tank.
 
 Updates preserve existing grants for these seven settings. The card works with read access alone.
 The old minute-only action is retired. With **Additional readings**,
-`proxon_hesp.read_t300_clock` reads the clock on demand. Reading all seven
-values in one block still needs verification on the tank. Two optional sensors show
-the last reliable [manual clock comparison](docs/T300.md#t300-uhr-mit-home-assistant-vergleichen)
+`proxon_hesp.read_t300_clock` reads the date and time on demand. A tank
+running 0038 returned all seven values in a single block. Under **Configure**,
+enable **Check clock after a reading gap** or **Check clock at daylight saving changes**
+independently. Either [check](docs/T300.md#uhr-automatisch-prüfen) enables
+additional readings. Two optional sensors show
+the last reliable [clock comparison](docs/T300.md#t300-uhr-mit-home-assistant-vergleichen)
 since the entry was loaded. The T300 clock cannot be set from HA.
 The [individual grants](docs/T300_CONTROL_QUALIFICATION.md) have been tested
 offline. Verification of this selection on a physical tank is pending.
