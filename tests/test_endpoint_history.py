@@ -21,7 +21,7 @@ from custom_components.proxon_hesp.endpoint import owns_endpoint
 from custom_components.proxon_hesp.endpoint_history import async_foreign_history
 from custom_components.proxon_hesp.hesp.transport import ReceiptReader
 from custom_components.proxon_hesp.p2_binding import binding_for
-from custom_components.proxon_hesp.p2_journal import marker_path
+from custom_components.proxon_hesp.p2_journal import load_record, marker_path
 from custom_components.proxon_hesp.t300_commands import CommandRejected
 from tests.test_bde_control_entities import DEFAULT, GRANTS, REF, create_entry, ids
 from tests.test_bde_ha_replay import cycle
@@ -29,7 +29,7 @@ from tests.test_bde_transaction import COMFORT
 from tests.test_clock_sync import OLD
 from tests.test_config_flow import INPUT
 from tests.test_endpoint_ownership import configure
-from tests.test_p2_reconfigure import reserve
+from tests.test_p2_reconfigure import assert_storage_lock, reserve, stored
 from tests.test_t300_control_setup import INTENT, prepare
 from tests.test_t300_control_setup import context as context
 from tests.test_t300_endpoint_ownership import _duplicate
@@ -77,6 +77,49 @@ async def test_removed_panel_blocks_new_probe_across_profiles(
         panel.assert_not_called()
         tank.assert_not_called()
     assert path.read_bytes() == original
+
+
+def _renamed_journal(path, changed):
+    marker = marker_path(path)
+    if changed in ("pair", "marker"):
+        marker = marker.rename(marker.with_name(marker.name.upper()))
+    if changed in ("pair", "folder"):
+        folder = path.parent.rename(path.parent.with_name(path.parent.name.upper()))
+        path = folder / path.name
+    if changed == "record":
+        path = path.rename(path.with_name("LATEST.JSON"))
+    return {p: p.read_bytes() for p in (path, marker)}
+
+
+@pytest.mark.parametrize("kind", ["bde", "clock"])
+@pytest.mark.parametrize("target", [PROFILE, PROFILE_T300])
+async def test_case_changed_orphan_pair_stops_new_probe(hass, kind, target):
+    path = await removed_panel(hass, kind)
+    saved = await hass.async_add_executor_job(_renamed_journal, path, "pair")
+    with (
+        patch(HESP_PROBE) as panel,
+        patch(T300_PROBE) as tank,
+        patch.object(hass.config_entries, "async_setup", return_value=True),
+    ):
+        result = await configure(hass, {**INPUT, "profile": target})
+        panel.assert_not_called()
+        tank.assert_not_called()
+        assert result["reason"] == "endpoint_history"
+    assert {p: p.read_bytes() for p in saved} == saved
+
+
+@pytest.mark.parametrize("kind", ["bde", "clock"])
+@pytest.mark.parametrize("changed", ["pair", "marker", "folder", "record"])
+async def test_registered_owner_rejects_case_changed_journal(hass, kind, changed):
+    item = stored(hass)
+    path = (await reserve(hass, item, kind))._path
+    saved = await hass.async_add_executor_job(_renamed_journal, path, changed)
+    with pytest.raises((ValueError, FileNotFoundError)):
+        await hass.async_add_executor_job(load_record, path)
+    assert not await async_foreign_history(hass, ("gateway.test", 4197), None)
+    with patch(HESP_PROBE) as probe:
+        await assert_storage_lock(hass, item, kind, probe)
+    assert {p: p.read_bytes() for p in saved} == saved
 
 
 @pytest.mark.parametrize("kind", ["bde", "clock"])

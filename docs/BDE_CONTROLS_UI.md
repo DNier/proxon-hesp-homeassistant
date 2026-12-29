@@ -14,7 +14,10 @@ Keep the physical BDE connected and within reach while evaluating this release.
 1. Open **Settings → Devices & services → PROXON HESP** and configure the
    HESP entry for the P2. The T300 has its own options.
 2. Select the P2 reference display and **Configure BDE controls**
-   (**BDE-Bedienung konfigurieren**).
+   (**BDE-Bedienung konfigurieren**). Reconfirming the reference P2 can
+   make an enabled clock button available to existing automations again.
+   Check these automations separately. Neither automatic clock setting
+   turns back on when you reselect the P2.
 3. Select individual permissions. Check existing automations before granting
    access. Automations and dashboards can operate the new entities.
 4. Save. The entities appear on the existing device, without reloading the
@@ -64,36 +67,79 @@ to a request for the previously displayed value. The diagnostic export
 lists affected fields under `bde_controls.rejected_inputs` while they are
 missing. A rejected room reading only affects the temperature control.
 
+After returning from Eco, the target and intensive ventilation controls
+wait for a new target report (`0227`) in Comfort. A target that arrived
+before the mode change may still belong to Eco.
+
+Repeating an already active or inactive boost setting skips the direct
+preset check. A conflicting, damaged or ambiguous `0195` reply blocks
+confirmation of that repeat for up to 30 seconds. A separate, later
+reply confirming the 30-minute preset can clear the conflict for a new
+request. This check is passive. An actual change still requires its own
+direct preset check.
+
 If the compressor starts or the target changes during intensive ventilation,
 use the BDE to end it manually if needed.
 
 | Home Assistant entity | Choices | Required passive readings |
 | --- | --- | --- |
-| BDE operating mode · select | Comfort or Eco winter, changes blocked in the development build | Either mode, requested level 3, intensive ventilation off |
+| BDE operating mode · select | Comfort or Eco winter, change mode on the BDE from 0.19.0 onward | Either mode, requested level 3, intensive ventilation off |
 | Requested BDE level in Eco winter · select | Fixed level 2 or 3 | Eco winter, requested level 2 or 3, intensive ventilation off |
 | BDE Comfort target temperature · number | 20.5 or 21.0 °C | Comfort, requested level 3, intensive ventilation off, target at one of these two settings |
 | BDE intensive ventilation · switch | On or off, only with a 30-minute duration already set on the BDE | Comfort, requested level 3 when off or 4 when on |
 
 Use the panel to change mode. The **0.18.1** selector allowed transitions
-between Comfort and Eco winter. The development build keeps its permission
+between Comfort and Eco winter. Version 0.19.0 keeps its permission
 and entity ID but rejects a change before any panel request. There is no
 independent record of both stored heating and cooling permissions before
 and after these transitions. This check also applies to automations. Asking
 for the displayed mode only returns `unchanged` if the available reports
 agree. See [panel evidence](BDE_READBACKS.md#operating-mode).
 
+In 0.19.1, diagnostics show the questions
+available on the reference panel in `bde_controls.panel_options`.
+Comfort offers both choices. Eco winter and stove offer heating elements
+only, Eco summer offers cooling only, and Off offers neither. An omitted
+key means the question does not apply. A `null` choice means its stored
+value is unknown. An explicit No requires independent evidence. After a
+disconnect or a change of reference device the menu stays unavailable
+until a fresh, consistent mode arrives. The menu grants no control rights.
+
+Administrators can optionally set `observe_readiness: true` on
+`proxon_hesp.get_p2_receive_timing` for a 15-second comparison of local
+socket readiness with delivery to Home Assistant. It uses the existing
+connection without reading any bytes itself. An interrupted comparison
+returns no measurement. The timing requirements for commands are unchanged.
+
 The Eco selector continues to show **requested** level. This gives
 Home Assistant a starting point for next/previous commands even when the
-stored choice is unknown. In the development build the `stored_level`
+stored choice is unknown. From 0.19.0 the `stored_level`
 attribute shows the independently confirmed Eco winter choice from `0196`.
-If the same fresh demand arrives twice without a new cyclic boost report
-between them, HA clears the stored selection. This cannot identify Auto.
+If the same demand arrives twice without a new valid cyclic boost report
+(`01F8`) between them, HA clears the stored selection. This also applies
+when the first demand has expired. Its value can only invalidate a choice.
+It cannot confirm one or identify Auto. A delayed older `0196` cannot
+restore the choice after a damaged or split reply.
 A fresh direct reading can support a new action. It cannot reinstate an
 automation step that lost its confirmation, even within the same receive.
 Selecting that same demand without confirmation returns an error before
 any query. A different choice still requires an independent pre-read of
 the previous level, one SET, a cyclic echo and direct readback. A conflicting
 or rejected current reply blocks the operation. See [panel readbacks](BDE_READBACKS.md).
+
+The optional fan comparison sensor keeps its existing state for the request
+versus the controller. With a confirmed Eco Winter selection and a valid
+comparison, its attributes also show the stored level and which reports
+match it. Both attributes disappear when either the comparison or the
+selection expires. A mismatch never triggers an adjustment.
+
+After a return to Comfort, the central target control waits for the next
+regular target report (`0227`) following the Comfort report (`020A`).
+The same applies when a [target arrives during a gap](../tests/test_p2_target_safety.py)
+in mode reporting. If the preceding mode was unknown or at least 30 seconds
+old, a later Comfort report cannot validate that target retroactively.
+The sensor may still show the reading. HA cannot use it to reserve a change
+or report that the target is already set.
 
 Missing or inconsistent readings can make a control temporarily unavailable,
 including during a transition. A requested change is checked separately
@@ -103,6 +149,12 @@ made at command time. An available control does not guarantee that the
 change can be sent. Check the BDE before any further action if the outcome
 is uncertain. Home Assistant does not show a requested value as confirmed
 until the regular readings reflect it.
+
+If HA aborts a stop request before sending the change, intensive ventilation
+may still be running. Check the panel and stop it there if needed. HA will
+continue to reflect panel changes without trying the stop again. If the
+stop was sent but could not be confirmed, check the panel and follow
+the [recovery steps](#recovering-an-interrupted-operation-019-development).
 
 The central temperature field follows HA's display unit. Its two verified
 settings are 20.5 and 21.0 °C, equivalent to 68.9 and 69.8 °F or 293.65
@@ -141,10 +193,34 @@ outcome remains `unconfirmed`.
 
 The `refused` status applies to an unsafe mode transition, an ambiguous
 saved Eco selection or conflicting panel feedback before the request.
-The `setting` attribute identifies the requested control. Check
-`bde_controls.panel_conflict` in diagnostics for the conflicting field.
+The sensor exposes the specific `refusal_reason`. For conflicting input
+before the request, the diagnostics export also identifies the field in
+`bde_controls.panel_conflict`. For an interrupted operation,
+`missing_confirmation` identifies the original gap in confirmation.
+After recovery, `resolution` describes how HA established the current
+state. The original gap remains visible for that result.
+
+When HA withholds a prepared message, `abort_step` and `abort_reason` on
+the same operation distinguish a skipped change from a skipped readback.
+At `set`, HA withheld the change itself. At `readback`, HA already
+handed off the change and cannot yet confirm its effect. A missing reply
+alone does not establish that HA withheld a message. The extra fields
+and counters reset when the entry reloads. An unresolved journal entry
+continues to block control.
+
+For a [three-export comparison](DIAGNOSTICS.md#drei-diagnoseexporte-zur-intensivlüftung-vergleichen),
+`bde_controls.reservations_started` must increase by one per change.
+It counts attempts to reserve an operation even if saving fails or the
+operation ends before the first query. A request that is already satisfied
+does not increment it. With older exports that lack this counter, an
+extra attempt before the first query may go undetected.
+
 Pending input can also prevent an `unchanged` result. A later report may
 settle the discrepancy for a new request. HA never retries the old one.
+After a gateway change and explicit reauthorization, a closed record from
+the previous gateway cannot hide a new `unchanged` or `refused` result.
+An unresolved record belonging to another gateway still blocks control.
+
 For automated follow-ups, [check the result in the same HA run](BDE_AUTOMATION.md#bei-übersprungenen-aktionen-mit-fehler-abbrechen).
 Home Assistant may silently skip an unavailable entity. The local action
 `proxon_hesp.require_bde_result` raises an error if that step has no matching
@@ -170,7 +246,7 @@ a transmission window in HA or support on another controller.
 
 | Control | Panel setting | Format | Additional direct prerequisite |
 | --- | --- | --- | --- |
-| Mode in 0.18.1 | `0191` | uint16, 3 Comfort, 2 Eco Winter | `0196` had to be 3. Blocked before this read in the development build |
+| Mode in 0.18.1 | `0191` | uint16, 3 Comfort, 2 Eco Winter | `0196` had to be 3. Version 0.19.0 blocks mode changes before this read |
 | Fixed Eco level | `0196` | uint16, 2 or 3 | Eco Winter in cyclic telemetry |
 | Room target | `0194` | float32 °C, 20.5 or 21.0 | Comfort in cyclic telemetry |
 | Intensive ventilation | `019A` | one byte, 0 or 1 | `0195` must be 30 minutes |
@@ -297,7 +373,18 @@ The independent `recent.target` section applies the same timing checks to
 the central temperature field. The initial setting is 21.0 °C for
 `decrease` and 20.5 °C for `increase`. Each rotation must include a valid
 room reading. Three closed slots match the number of steps for reading,
-setting and verifying the target. Neither counter reserves future slots.
+setting and verifying the target.
+
+In Eco Winter, `recent.eco_level` compares the requested level with the
+controller stage and both fan drives. The two starting states are
+`from_request_2` (40% each) and `from_request_3` (52% each). Neither one
+identifies the selection stored in the BDE. A separate `0196` reply is
+required to distinguish the stored choice from current demand. The check
+does not query the BDE. Changing levels breaks the current run.
+
+A wall clock jump starts a new diagnostic series, including its counts
+of consecutive slots and its ten-minute peaks. No comparison reserves
+future slots. The actual command checks use monotonic clocks.
 [Measurement details in German](DIAGNOSTICS.md#empfangszeiten-der-p2)
 
 ## Timing on the reference path

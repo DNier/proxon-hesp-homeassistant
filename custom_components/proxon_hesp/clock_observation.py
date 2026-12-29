@@ -5,6 +5,37 @@ from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 
+@dataclass(frozen=True, slots=True)
+class MinuteBounds:
+    """Monotonic limits on the start of the displayed minute, in seconds.
+
+    A sample obtained between send and receipt puts the minute start in
+    (send - 60, receipt]. Shift the accumulated bounds by the calendar
+    advance and intersect them with each new observation. No history list
+    or inferred seconds on the device are needed.
+    """
+
+    after: float
+    by: float
+
+    @classmethod
+    def observed(cls, sent: float, received: float, *, rollover=False):
+        # A P2 batch carrying both sides of a rollover has one receipt.
+        # Compare its earlier minute to prior batches and its later one to
+        # subsequent batches, without treating it as two separate samples.
+        return cls(sent if rollover else sent - 60, received)
+
+    def follow(self, previous: MinuteBounds, advance: timedelta) -> MinuteBounds | str:
+        seconds = advance.total_seconds()
+        after = previous.after + seconds
+        by = previous.by + seconds
+        if self.after >= by:
+            return "stalled_calendar"
+        if self.by <= after:
+            return "inconsistent_samples"
+        return MinuteBounds(max(self.after, after), min(self.by, by))
+
+
 def unique_local(minute: datetime, zone: ZoneInfo) -> bool:
     """Reject the skipped spring hour and both occurrences of a repeated hour."""
     local = minute.replace(tzinfo=zone)

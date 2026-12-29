@@ -8,30 +8,97 @@ import pytest
 from custom_components.proxon_hesp.hesp.bde_mode import (
     ModeCase,
     ModeRejected,
+    PanelInstant,
+    PanelReading,
     PanelSettings,
+    PanelSnapshot,
+    PtcReadback,
+    SettingReadback,
     plan_change,
 )
 from custom_components.proxon_hesp.hesp.decoder import MODES
 
 ALL = frozenset({"mode", "ptc", "cooling"})
-START = PanelSettings("comfort", True, False)
-SUMMER = PanelSettings("eco_summer", False, True)
-BOTH = {"mode": "eco_summer", "ptc": False, "cooling": True}
+START = PanelSettings("eco_winter", True, False)
+COMFORT = PanelSettings("comfort", True, False)
+TARGET = PanelSettings("comfort", False, True)
+BOTH = {"mode": "comfort", "ptc": False, "cooling": True}
 ORDER = ("ptc", "mode", "cooling")
-PROOF = {ModeCase(START, SUMMER, ALL): ORDER}
+PROOF = {ModeCase(START, TARGET, ALL): ORDER}
+TRIGGER = PanelInstant("synthetic", 100)
+RECEIVED = PanelInstant("synthetic", 15_000_000_000)
+
+
+def stamp(action):
+    # Use the first trigger after each pair of five-second reply rotations.
+    offset = 15_000_000_000 * len(action.result()["confirmed"])
+    return replace(TRIGGER, ns=TRIGGER.ns + offset)
+
+
+def witness(state, when):
+    """Simulated independent panel observations, never a live data source."""
+    return PanelSnapshot(
+        PanelReading("display_mode", state.mode, replace(when, ns=when.ns - 3)),
+        PanelReading("stored_ptc", state.ptc, replace(when, ns=when.ns - 2)),
+        PanelReading("stored_cooling", state.cooling, replace(when, ns=when.ns - 1)),
+        window_at=when,  # Simulated timing on this exact trigger.
+    )
 
 
 def attempt(action, current, rights):
     step = action.begin_step(current, rights)
     assert step is not None
-    assert action.mark_attempted(step, current, rights)
+    when = stamp(action)
+    assert action.mark_attempted(
+        step, current, rights, trigger=when, panel=witness(current, when)
+    )
     return step
 
 
-def confirm(action, step, state):
+def receipt(action, step):
     key, value = step
+    start = stamp(action)
+    if key == "ptc":
+        # Invent both readbacks only for the abstract menu/ordering tests.
+        # The packet-level tests obtain the receipt from review_ptc_readback.
+        return PtcReadback(
+            trigger=start,
+            mode=action.observed.mode if action.observed else START.mode,
+            primary=value,
+            control=value,
+            primary_start_ns=start.ns + 5_000_000_000,
+            primary_ns=start.ns + 5_022_000_000,
+            control_start_ns=start.ns + 10_000_000_000,
+            control_ns=start.ns + 10_022_000_000,
+            closed_ns=start.ns + 14_980_000_000,
+            cooling_report=None,
+        )
+    return SettingReadback(
+        trigger=start,
+        field=key,
+        value=value,
+        ack_ns=start.ns + 22_000_000,
+        ack_closed_ns=start.ns + 80_000_000,
+        converged_ns=start.ns + 4_800_000_000,
+        intermediate_ns=(start.ns + 5_000_000_000,),
+        read_start_ns=start.ns + 10_000_000_000,
+        direct_ns=start.ns + 10_022_000_000,
+        closed_ns=start.ns + 10_080_000_000,
+    )
+
+
+def confirm(action, step, state, rights=ALL):
+    evidence = receipt(action, step)
+    when = replace(evidence.trigger, ns=evidence.closed_ns)
     action.confirm_step(
-        step, field=key, acknowledged=True, readback=value, observed=state
+        step,
+        field=step.field,
+        acknowledged=True,
+        readback=evidence,
+        received=when,
+        panel=witness(state, when),
+        observed=state,
+        rights=rights,
     )
 
 
@@ -64,7 +131,7 @@ def test_every_mode_direction_and_both_preserved_bits_require_exact_proof():
             step = attempt(action, start, rights)
             assert step == ("mode", target)
             assert action.begin_step(start, rights) is None
-            confirm(action, step, end)
+            confirm(action, step, end, rights)
             assert action.complete
             assert action.observed == end
             assert action.begin_step(end, rights) is None
@@ -80,7 +147,7 @@ def test_every_mode_direction_and_both_preserved_bits_require_exact_proof():
 @pytest.mark.parametrize("value", (True, False))
 def test_switch_alone_needs_its_own_right_and_its_own_evidence(key, value):
     data = {key: value}
-    start = replace(START, **{key: not value})
+    start = replace(COMFORT, **{key: not value})
     end = replace(start, **data)
     proof = {ModeCase(start, end, frozenset(data)): (key,)}
     with pytest.raises(ModeRejected) as error:
@@ -92,8 +159,8 @@ def test_switch_alone_needs_its_own_right_and_its_own_evidence(key, value):
     action = plan_change(start, data, {key}, verified=proof)
     step = attempt(action, start, {key})
     assert step == (key, value)
-    confirm(action, step, end)
-    assert action.observed.mode == START.mode
+    confirm(action, step, end, {key})
+    assert action.observed.mode == COMFORT.mode
     assert action.complete
 
 
@@ -158,10 +225,10 @@ def test_invalid_input_never_becomes_a_qualified_request(data):
     "order", [(), ("mode", "mode"), ("mode", "ptc"), ("cooling",), ("mode", None)]
 )
 def test_bad_proof_cannot_inject_or_drop_an_action(order):
-    end = replace(START, mode="eco_winter")
-    proof = {ModeCase(START, end, frozenset({"mode"})): order}
+    end = replace(COMFORT, mode="eco_winter")
+    proof = {ModeCase(COMFORT, end, frozenset({"mode"})): order}
     with pytest.raises(ModeRejected, match="invalid_order"):
-        plan_change(START, {"mode": end.mode}, ALL, verified=proof)
+        plan_change(COMFORT, {"mode": end.mode}, ALL, verified=proof)
 
 
 def test_full_order_and_recheck_of_permission_for_later_steps():
@@ -175,7 +242,7 @@ def test_full_order_and_recheck_of_permission_for_later_steps():
         assert step == (key, BOTH[key])
         state = replace(state, **{key: BOTH[key]})
         confirm(working, step, state)
-    assert working.complete and working.observed == SUMMER
+    assert working.complete and working.observed == TARGET
     assert working.result()["confirmed"] == list(ORDER)
     # Revocation before the second step must prevent even the mode change.
     action = plan_change(START, BOTH, ALL, verified=PROOF)
@@ -213,9 +280,9 @@ def test_panel_intervention_between_steps_cancels_the_remainder():
         ({"acknowledged": False}, "missing"),
         ({"readback": None}, "missing"),
         ({"observed": None}, "missing"),
-        ({"readback": "comfort"}, "panel_change"),
+        ({"value": "eco_winter"}, "panel_change"),
         ({"field": "ptc"}, "wrong_readback"),
-        ({"observed": replace(SUMMER, ptc=True)}, "panel_change"),
+        ({"observed": replace(TARGET, ptc=True)}, "panel_change"),
     ],
 )
 def test_failure_mid_sequence_preserves_confirmations_and_never_resumes(fault, reason):
@@ -223,11 +290,19 @@ def test_failure_mid_sequence_preserves_confirmations_and_never_resumes(fault, r
     mid = replace(START, ptc=False)
     confirm(action, attempt(action, START, ALL), mid)
     step = attempt(action, mid, ALL)
-    expected = replace(mid, mode="eco_summer")
+    expected = replace(mid, mode="comfort")
+    evidence = receipt(action, step)
+    if "value" in fault:
+        fault = {"readback": replace(evidence, **fault)}
     response = dict(
-        field="mode", acknowledged=True, readback=expected.mode, observed=expected
+        field="mode",
+        acknowledged=True,
+        readback=evidence,
+        observed=expected,
+        panel=witness(expected, replace(evidence.trigger, ns=evidence.closed_ns)),
+        received=replace(evidence.trigger, ns=evidence.closed_ns),
     )
-    action.confirm_step(step, **(response | fault))
+    action.confirm_step(step, rights=ALL, **(response | fault))
     assert action.observed == fault.get("observed", expected)
     confirm(action, step, expected)
     assert action.begin_step(expected, ALL) is None
@@ -246,6 +321,7 @@ def test_permission_readback_cannot_use_an_integer_or_a_different_switch():
         step = attempt(action, START, ALL)
         action.confirm_step(
             step,
+            rights=ALL,
             field=field,
             acknowledged=True,
             readback=readback,
@@ -253,6 +329,111 @@ def test_permission_readback_cannot_use_an_integer_or_a_different_switch():
         )
         assert not action.complete
         assert action.result()["uncertain"] == ["ptc"]
+
+
+@pytest.mark.parametrize("requested", [False, True])
+def test_ordinary_boolean_cannot_confirm_heater_permission(requested):
+    start = replace(COMFORT, ptc=not requested)
+    target = replace(start, ptc=requested)
+    rights = frozenset({"ptc"})
+    proof = {ModeCase(start, target, rights): ("ptc",)}
+    action = plan_change(start, {"ptc": requested}, rights, verified=proof)
+    step = attempt(action, start, rights)
+    action.confirm_step(
+        step,
+        field="ptc",
+        acknowledged=True,
+        readback=requested,
+        received=RECEIVED,
+        observed=target,
+        rights=rights,
+    )
+    assert not action.complete
+    assert action.result()["uncertain"] == ["ptc"]
+
+
+@pytest.mark.parametrize("with_echo", [False, True])
+@pytest.mark.parametrize(
+    ("observed", "ack", "readback", "reason"),
+    [
+        (PanelSettings("eco_winter", False, True), True, None, "panel_change"),
+        (PanelSettings("stove", None, False), False, False, "panel_change"),
+        (PanelSettings("eco_winter", False, None), False, False, "missing"),
+        (PanelSettings("eco_winter", False, False), True, 0, "missing"),
+        (None, True, False, "missing"),
+        (START, False, None, "missing"),
+    ],
+)
+def test_missing_reply_distinguishes_delayed_echo_from_changed_settings(
+    observed, ack, readback, reason, with_echo
+):
+    action = plan_change(START, BOTH, ALL, verified=PROOF)
+    step = attempt(action, START, ALL)
+    target = replace(START, ptc=False)
+    if with_echo:
+        action.observe(target, ALL)
+        if observed == START:
+            reason = "panel_change"
+    action.confirm_step(
+        step,
+        field="ptc",
+        acknowledged=ack,
+        readback=readback,
+        observed=observed,
+        rights=ALL,
+    )
+    confirm(action, step, target)
+    assert action.begin_step(target, ALL) is None
+    assert action.observed == observed
+    assert action.result() == {
+        "confirmed": [],
+        "uncertain": ["ptc"],
+        "unsent": ["mode", "cooling"],
+        "reason": reason,
+    }
+
+
+@pytest.mark.parametrize("revoked", ["ptc", "cooling"])
+def test_final_confirmation_rechecks_even_explicit_unchanged_rights(revoked):
+    requested = {"ptc": False, "cooling": False}
+    rights = frozenset(requested)
+    target = replace(COMFORT, **requested)
+    proof = {ModeCase(COMFORT, target, rights): ("ptc",)}
+    action = plan_change(COMFORT, requested, rights, verified=proof)
+    step = attempt(action, COMFORT, rights)
+    confirm(action, step, target, rights - {revoked})
+    confirm(action, step, target, rights)
+    assert action.observed == target
+    assert not action.complete
+    assert action.result() == {
+        "confirmed": [],
+        "uncertain": ["ptc"],
+        "unsent": [],
+        "reason": "permission",
+    }
+
+
+@pytest.mark.parametrize("readback", ["unknown", "", 1, None])
+def test_invalid_mode_readback_is_not_evidence_of_panel_intervention(readback):
+    action = plan_change(START, BOTH, ALL, verified=PROOF)
+    mid = replace(START, ptc=False)
+    confirm(action, attempt(action, START, ALL), mid)
+    step = attempt(action, mid, ALL)
+    action.confirm_step(
+        step,
+        field="mode",
+        acknowledged=True,
+        readback=replace(receipt(action, step), value=readback),
+        received=replace(stamp(action), ns=receipt(action, step).closed_ns),
+        observed=replace(mid, mode="comfort"),
+        rights=ALL,
+    )
+    assert action.result() == {
+        "confirmed": ["ptc"],
+        "uncertain": ["mode"],
+        "unsent": ["cooling"],
+        "reason": "missing",
+    }
 
 
 @pytest.mark.parametrize(
@@ -314,14 +495,16 @@ def test_missing_permission_feedback_is_not_a_panel_change(unknown, phase):
     action = plan_change(START, BOTH, ALL, verified=PROOF)
     mid = replace(START, ptc=False)
     confirm(action, attempt(action, START, ALL), mid)
-    target = replace(mid, mode="eco_summer")
+    target = replace(mid, mode="comfort")
     current = mid if phase == "dispatch" else target
     partial = replace(current, **{unknown: None})
     step = action.begin_step(mid, ALL)
     if phase == "dispatch":
         assert not action.mark_attempted(step, partial, ALL)
     else:
-        assert action.mark_attempted(step, mid, ALL)
+        assert action.mark_attempted(
+            step, mid, ALL, trigger=stamp(action), panel=witness(mid, stamp(action))
+        )
         if phase == "echo":
             action.observe(partial, ALL)
         else:
@@ -386,8 +569,8 @@ def test_reservation_rechecks_and_latches_before_set(failure, reason, during_wai
     mid = replace(START, ptc=False)
     confirm(action, attempt(action, START, ALL), mid)
     step = action.begin_step(mid, ALL)
-    assert step == ("mode", "eco_summer")
-    target = replace(mid, mode="eco_summer")
+    assert step == ("mode", "comfort")
+    target = replace(mid, mode="comfort")
     current, rights = {
         "same_target": (target, ALL),
         "other_setting": (START, ALL),
@@ -434,10 +617,13 @@ def test_only_the_current_reservation_can_dispatch_and_confirm_once():
     action = plan_change(START, BOTH, ALL, verified=PROOF)
     step = action.begin_step(START, ALL)
     assert previous == step
-    assert not action.mark_attempted(previous, START, ALL)
+    baseline = witness(START, TRIGGER)
+    assert not action.mark_attempted(
+        previous, START, ALL, trigger=TRIGGER, panel=baseline
+    )
     assert action.result()["unsent"] == list(ORDER)
-    assert action.mark_attempted(step, START, ALL)
-    assert not action.mark_attempted(step, START, ALL)
+    assert action.mark_attempted(step, START, ALL, trigger=TRIGGER, panel=baseline)
+    assert not action.mark_attempted(step, START, ALL, trigger=TRIGGER, panel=baseline)
     mid = replace(START, ptc=False)
     confirm(action, previous, mid)
     assert action.result()["uncertain"] == ["ptc"]
@@ -446,7 +632,9 @@ def test_only_the_current_reservation_can_dispatch_and_confirm_once():
     next_step = action.begin_step(mid, ALL)
     confirm(action, step, mid)
     assert not action.mark_attempted(step, mid, ALL)
-    assert action.mark_attempted(next_step, mid, ALL)
+    assert action.mark_attempted(
+        next_step, mid, ALL, trigger=stamp(action), panel=witness(mid, stamp(action))
+    )
     assert action.result() == {
         "confirmed": ["ptc"],
         "uncertain": ["mode"],

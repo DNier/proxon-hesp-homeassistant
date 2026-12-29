@@ -278,7 +278,7 @@ async def test_reference_setup_ignores_saved_write_optins_and_owns_only_reader(
     reference_state.prepare.assert_not_called()
     reference_state.load_guard.assert_awaited_once_with(hass, entry)
     entities = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
-    assert len(entities) == 25
+    assert len(entities) == 26
     (gap,) = (
         e for e in entities if e.translation_key == "t300_settings_changed_after_gap"
     )
@@ -775,6 +775,7 @@ async def test_strategy_roundtrip_keeps_entities_device_and_user_metadata(
             f"{entry.unique_id}_settings_changed_after_gap",
             f"{entry.unique_id}_clock_observed_local",
             f"{entry.unique_id}_clock_difference_at_check",
+            f"{entry.unique_id}_clock_check_status",
         }
         hass.config_entries.async_update_entry(
             entry,

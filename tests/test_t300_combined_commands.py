@@ -224,22 +224,73 @@ async def test_combined_mismatch_stays_masked_without_retry(setup):
     assert setup.masked == ["pv_priority_configured"] and setup.guard.pending
 
 
-async def test_reconcile_out_of_range_d01_after_switch_to_menu_b_profile(setup):
+@pytest.mark.parametrize("h0,expected", [(501, 501), (0xFFFF, None)])
+async def test_reconcile_out_of_range_d01_after_switch_to_menu_b_profile(
+    setup, h0, expected
+):
     setup.port.drop_write = True
     with pytest.raises(CommandUnconfirmed) as error:
         await setup.command.apply(
             propose_setting("heat_rod_target", 44), expected_before_raw=430
         )
     setup.port.config.reference_control = "target_temperature"
+    setup.port.words[0] = h0  # Changed or lost since the new owner's last poll.
     setup.port.words[3] = 701  # Readable, outside the write range.
     setup.port.log.clear()
     policy = WritePolicy(True, frozenset({"target_temperature"}), MENU_B_0038)
-    owner = T300Commands(setup.port, asyncio.Lock(), policy, write_guard=setup.guard)
+    shared = {}
+    owner = T300Commands(
+        setup.port,
+        asyncio.Lock(),
+        policy,
+        write_guard=setup.guard,
+        on_shared_setting=shared.__setitem__,
+    )
     result = await owner.reconcile(
         expected_raw=701, expected_operation_id=error.value.result.operation_id
     )
     assert result.after_raw == 701 and setup.guard.pending is None
+    assert shared == {
+        "target_temperature": expected,
+        "boost_configured": 0,
+        "operation_enabled": 1,
+    }
+    with pytest.raises(CommandRejected, match="write_capability_disabled"):
+        await owner.apply(propose_setting("heat_rod_target", 44))
     assert setup.port.log == [(4, 81, 1), (3, 0, 4)]
+
+
+@pytest.mark.parametrize("truncated", [False, True])
+async def test_reconcile_pv_after_switch_to_d04_keeps_only_complete_observations(
+    setup, truncated
+):
+    setup.port.drop_write = True
+    with pytest.raises(CommandUnconfirmed):
+        await setup.command.apply(
+            propose_setting("pv_priority_configured", True), expected_before_raw=0
+        )
+    pending = setup.guard.pending
+    setup.port.config.reference_control = "legionella_config"
+    setup.port.words[9] = 11
+    setup.port.truncate = truncated
+    setup.port.log.clear()
+    shared = {}
+    owner = T300Commands(
+        setup.port,
+        asyncio.Lock(),
+        WritePolicy(True, frozenset({"legionella_config"})),
+        write_guard=setup.guard,
+        on_shared_setting=shared.__setitem__,
+    )
+    # A fresh D03 observation cannot confirm a mismatched or missing D05.
+    code = "read_failed" if truncated else "value_changed"
+    with pytest.raises(CommandRejected, match=f"t300_reconciliation_{code}"):
+        await owner.reconcile(
+            expected_raw=1, expected_operation_id=pending["operation_id"]
+        )
+    assert shared == ({} if truncated else {"display_standby": 11})
+    assert setup.guard.pending == pending and owner.inhibited
+    assert setup.port.log == [(4, 81, 1), (3, 9, 2)]
 
 
 async def test_d01_whole_degree_history_and_new_tenths_survive_reload(setup):

@@ -1,5 +1,6 @@
 """Exercise the publication gate against isolated Git object databases."""
 
+import json
 import os
 import shutil
 import subprocess
@@ -229,6 +230,7 @@ def test_release_words_and_reviewed_protocol_vectors_still_pass(repositories):
     result = checker(source, "--base", base, "--head", tip)
 
     assert result.returncode == 0, result.stderr
+    assert checker(source, "--tree", tip).returncode == 0
 
     target.write_bytes(target.read_bytes() + b"replacement")
     git(source, "add", "-A")
@@ -263,3 +265,106 @@ def test_only_the_reviewed_dashboard_preview_can_be_published(repositories, imag
     result = checker(source, "--staged")
     assert result.returncode == 1
     assert "unreviewed documentation image" in result.stderr
+
+
+def test_full_tree_includes_unchanged_files_without_reading_working_copy(repositories):
+    source, _, clean = repositories
+    name = "nested/owner-identity.txt"
+    write(source, name, SAMPLE_TOKEN)
+    previous = commit(source)
+    write(source, "README.md", "Reviewed update.")
+    tip = commit(source)
+    tree = git(source, "rev-parse", "HEAD^{tree}").stdout.strip()
+    write(source, name, "clean")
+    git(source, "add", name)
+    assert checker(source, "--base", previous, "--head", tip).returncode == 0
+    assert checker(source, "--tree", clean).returncode == 0
+    for ref in ("HEAD", tip, tree):
+        result = checker(source, "--tree", ref)
+        assert result.returncode == 1
+        assert not result.stdout
+        assert "credential pattern" in result.stderr
+        assert SAMPLE_TOKEN not in result.stderr and name not in result.stderr
+    git(source, "replace", tip, clean)
+    assert checker(source, "--tree", "HEAD").returncode == 1
+
+
+def test_full_tree_works_on_a_shallow_checkout(repositories, tmp_path):
+    source, _, _ = repositories
+    write(source, "devices/legacy.operation", "device-id")
+    commit(source)
+    commit_empty(source, "New release")
+    clone = tmp_path / "shallow"
+    git(tmp_path, "clone", "--depth=1", source.as_uri(), str(clone))
+    assert git(clone, "rev-parse", "--is-shallow-repository").stdout.strip() == "true"
+    result = checker(clone, "--tree", "HEAD")
+    assert result.returncode == 1 and "device journal" in result.stderr
+
+
+def test_tree_check_requires_an_existing_tree_or_commit(repositories):
+    source, _, _ = repositories
+    blob = git(source, "rev-parse", "HEAD:README.md").stdout.strip()
+    for ref in ("", "missing-ref", blob, "--help"):
+        result = checker(source, f"--tree={ref}")
+        assert result.returncode == 2
+        assert not result.stdout
+        assert "could not complete" in result.stderr
+        assert "missing-ref" not in result.stderr
+
+
+def test_journal_paths_are_private_even_before_first_record(repositories):
+    source, _, _ = repositories
+    names = (
+        "t300-secret.jsonl",
+        "secret.NDJSON",
+        "p2-clock-secret.operation",
+        "t300-write-guard-created-secret.json",
+        "private-data/bde-secret/latest.json",
+        "clock-secret/latest.json",
+    )
+    for name in names:
+        write(source, name, "")
+    git(source, "add", "-A")
+    result = checker(source, "--staged")
+    assert result.returncode == 1
+    assert result.stderr.count("device journal") == len(names)
+    assert "secret" not in result.stderr
+
+
+def test_renamed_device_records_block_release_without_echoing_identifiers(
+    repositories,
+):
+    source, _, base = repositories
+    key = "device-example-042"
+    receipt = {"capture_id": key, "poll_id": 1, "words": [1234], "function": 4}
+    journal = {"operation_id": key, "entry_id": key, "kind": "pending", "binding": {}}
+    records = [
+        {"data": {"capture_id": key, "records": [], "format": "raw_register_words"}},
+        {"capture_id": key, "kind": "session_start", "journal_file": "example"},
+        {"capture_id": key, "kind": "session_stop", "journal_file": "example"},
+        receipt,
+        journal,
+        {"entry_id": key, "binding": {}, "guard_created": True},
+        {"operation_id": key, "entry_id": key, "unique_id": key, "host": "example"},
+        {
+            "profile": "t300_v38_modbus",
+            "read_diagnostics": {},
+            "last_update_success": True,
+        },
+    ]
+    samples = [json.dumps({"data": [record]}) for record in records]
+    samples += [
+        json.dumps(journal) + "\n" + json.dumps(receipt),
+        "{}\n" + json.dumps(receipt) + '\n{"truncated":',
+        json.dumps(receipt, indent=2)[:-1],
+        json.dumps({"chunks": [{"hex": "00", "elapsed_ms": 1}]}) + "\n{}",
+    ]
+    for index, content in enumerate(samples):
+        write(source, f"examples/example-{index}.txt", content)
+    tip = commit(source)
+    for args in (("--tree", tip), ("--base", base, "--head", tip)):
+        result = checker(source, *args)
+        assert result.returncode == 1
+        assert result.stderr.count("recording or diagnostic export") == len(samples)
+        assert not result.stdout and key not in result.stderr
+        assert "1234" not in result.stderr

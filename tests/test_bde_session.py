@@ -10,10 +10,11 @@ from unittest.mock import Mock
 import pytest
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 
 from custom_components.proxon_hesp import bde_session, const
 from custom_components.proxon_hesp.coordinator import ProxonRuntime
-from custom_components.proxon_hesp.hesp import bde_window
+from custom_components.proxon_hesp.hesp import bde_window, transport
 from custom_components.proxon_hesp.hesp.checksum import checksum
 from custom_components.proxon_hesp.hesp.decoder import Reading
 
@@ -31,6 +32,7 @@ async def panel_fixture(monkeypatch, hass, tmp_path):
         state=ConfigEntryState.LOADED,
         entry_id="test_panel",
         unique_id="panel",
+        pref_disable_new_entities=False,
         title="Panel",
         disabled_by=None,
         runtime_data=runtime,
@@ -45,6 +47,13 @@ async def panel_fixture(monkeypatch, hass, tmp_path):
         },
     )
     monkeypatch.setattr(hass.config_entries, "async_get_entry", lambda ident: entry)
+    er.async_get(hass).async_get_or_create(
+        "number",
+        const.DOMAIN,
+        f"panel_{const.BDE_CONTROL_OPTIONS['target']}",
+        config_entry=entry,
+        disabled_by=None,
+    )
     await runtime._bde_session.open(entry)
     runtime.configure_bde_controls(frozenset({"target"}))
     runtime.connected = True
@@ -54,7 +63,9 @@ async def panel_fixture(monkeypatch, hass, tmp_path):
     sock = object()
     writer.get_extra_info.return_value = sock
     monkeypatch.setattr(bde_session, "select", Mock(return_value=([], [sock], [])))
+    monkeypatch.setattr(transport, "select", Mock(return_value=([], [], [])))
     runtime._set_writer(writer)
+    runtime._reader = transport.ReceiptReader()
     for k, v in {
         "operating_mode": "comfort",
         "intensive_ventilation": False,
@@ -82,6 +93,12 @@ async def panel_fixture(monkeypatch, hass, tmp_path):
         97: "108000d9020000040100",
     }.items():
         cycle[i] = wire(body)
+    # Include the two complete fan reports in the initial Comfort snapshot.
+    for data in (cycle[66], cycle[76]):
+        stamp = time.monotonic()
+        runtime._capture_data(data, stamp)
+        for reading in runtime.decoder.feed(data):
+            runtime.values[reading.key] = (reading, stamp)
     ident = b"".join(f[:-2] if f[0] == 16 else f[:8] for f in cycle)
     monkeypatch.setattr(bde_window, "_SIGNATURE", hashlib.sha256(ident).hexdigest())
     clock = SimpleNamespace(now=100.0)
@@ -91,6 +108,9 @@ async def panel_fixture(monkeypatch, hass, tmp_path):
 
     def feed(at, data, elapsed=0.001):
         clock.now = at
+        if lead := runtime._bde_session._lead:
+            lead.timer.cancel()
+            lead.sample()
         runtime._capture_data(data, at)
         if elapsed is not None:
             runtime._bde_session.processed(elapsed)
@@ -318,6 +338,11 @@ async def test_uncertain_set_blocks_panel_and_clock_even_after_reopen(panel, rea
         await task
     writer.write.reset_mock()
     rt._set_writer(writer)
+    if reason == "disconnect":
+        # As in _run, the receiver announces a connection only after opening
+        # the stream. Its previous samples cannot return with the writer.
+        assert not rt.connected and not rt.values
+        rt.connected = True
     session = rt._bde_session
     assert session.blocked and session.status == "unconfirmed"
     op = session.diagnostics()["operation_id"]

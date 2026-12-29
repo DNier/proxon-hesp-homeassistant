@@ -63,8 +63,10 @@ def async_register_services(hass: HomeAssistant) -> None:
         entity_id = call.data["control"]
         if user_id := call.context.user_id:
             user = await hass.auth.async_get_user(user_id)
-            if user is None or not user.permissions.check_entity(
-                entity_id, POLICY_CONTROL
+            if (
+                user is None
+                or not user.is_active
+                or not user.permissions.check_entity(entity_id, POLICY_CONTROL)
             ):
                 raise Unauthorized(context=call.context, entity_id=entity_id)
         row = er.async_get(hass).async_get(entity_id)
@@ -153,7 +155,17 @@ def async_register_services(hass: HomeAssistant) -> None:
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="p2_timing_unavailable"
             )
+        extra = {}
+        boost_sequence = call.data.get("observe_boost_sequence", False)
+        if boost_sequence or call.data.get("observe_readiness"):
+            result = await session.observe_readiness(boost_sequence=boost_sequence)
+            if result is None or (timing := session.receive_timing()) is None:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN, translation_key="p2_observation_failed"
+                )
+            extra["readiness"] = result
         return {
+            **extra,
             "connected": runtime.connected,
             "interrupted_by_control": session.pending is not None,
             "interrupted_by_clock": runtime._clock_pending is not None,
@@ -166,7 +178,13 @@ def async_register_services(hass: HomeAssistant) -> None:
         DOMAIN,
         "get_p2_receive_timing",
         get_p2_receive_timing,
-        schema=vol.Schema({vol.Required("config_entry_id"): str}),
+        schema=vol.Schema(
+            {
+                vol.Required("config_entry_id"): str,
+                vol.Optional("observe_readiness"): bool,
+                vol.Optional("observe_boost_sequence"): bool,
+            }
+        ),
         supports_response=SupportsResponse.ONLY,
     )
 

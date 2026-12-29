@@ -54,6 +54,46 @@ def test_target_direction_comes_from_0227_only_after_close(
     assert expired["action"] is None and not expired["consecutive_closed_slots"]
 
 
+@pytest.mark.parametrize("position", [-1, 0, 1, 2])
+@pytest.mark.parametrize("jump", [-1, 1])
+def test_new_wall_series_cannot_inherit_a_pending_or_closed_slot(
+    timing, position, jump
+):
+    """Keep the live monotonic gate separate from both diagnostic comparisons."""
+    split = FOURTH + position
+    before = run(timing, 0, split)
+    frames = _cycle(COMFORT)
+
+    def observe(start, stop):
+        for i in range(start, stop):
+            now = _time(i)
+            timing.feed(
+                frames[i % len(frames)],
+                now,
+                delivered_at=now,
+                timer_active=True,
+                wall_time=now + jump,
+            )
+            timing.processed(0.001, finished_at=now + 0.001)
+        return timing.recent(now)
+
+    after = observe(split, FOURTH + 3)
+    assert before["series"] != after["series"]
+    first_new = FOURTH + 4 * len(frames)
+    pending = observe(FOURTH + 3, first_new + 1)
+    closed = observe(first_new + 1, first_new + 2)
+    for key, action in (("boost", "turn_on"), ("target", "decrease")):
+        assert before[key]["consecutive_closed_slots"] >= 3
+        for report in (after, pending):
+            assert report[key]["action"] is None
+            assert report[key]["consecutive_closed_slots"] == 0
+            assert report["peak_closed_slots"][key][action] == 0
+        assert pending[key]["status"] == "awaiting_close"
+        assert closed[key]["consecutive_closed_slots"] == 1
+        assert closed["peak_closed_slots"][key][action] == 1
+    assert timing.diagnostics()["longest_fast_candidate_run"] == 8
+
+
 @pytest.mark.parametrize("room", [20.49, 22.01, float("nan"), float("inf")])
 def test_contradictory_0226_discards_only_the_target_history(timing, room):
     index = FOURTH + 51

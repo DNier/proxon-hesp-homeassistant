@@ -51,10 +51,10 @@ OBSERVATION = CalendarObservation(
         ClockReadBracket(
             200 + i % 7,
             AFTER[i % 7],
-            "2026-12-06T10:00:00+00:00",
-            "2026-12-06T10:00:01+00:00",
-            100 + i,
-            101 + i,
+            f"2026-12-06T10:00:{i:02d}+00:00",
+            f"2026-12-06T10:00:{i + 1:02d}+00:00",
+            (100 + i) * 1_000_000_000,
+            (101 + i) * 1_000_000_000,
         )
         for i in range(14)
     ),
@@ -235,12 +235,31 @@ async def test_confirmed_clock_state_never_repairs_core_poll(hass):
     assert not coordinator.last_update_success
     assert (
         coordinator.control_state["clock_observation"]["request_end_monotonic_ns"]
-        == 114
+        == 114_000_000_000
     )
     assert (
         coordinator.control_state["clock_observation"]["request_end_utc"]
-        == "2026-12-06T10:00:01+00:00"
+        == "2026-12-06T10:00:14+00:00"
     )
+
+
+async def test_repeated_utc_interval_cannot_confirm_matching_clock_words(hass):
+    coordinator = t300.T300Coordinator(hass, make_entry(hass), FakeUnit())
+    requests = tuple(
+        ClockReadBracket(
+            200 + i % 7,
+            AFTER[i % 7],
+            "2026-12-06T10:00:00+00:00",
+            "2026-12-06T10:00:01+00:00",
+            100 + i,
+            101 + i,
+        )
+        for i in range(14)
+    )
+    observation = CalendarObservation(tuple(AFTER), requests)
+    coordinator._control_result(Result(after_observations=(observation,)))
+    assert coordinator.control_state["clock_words"] is None
+    assert coordinator.control_state["clock_observation"] is None
 
 
 async def test_disabled_native_reader_can_reconcile_clock_with_f17_off(hass, tmp_path):

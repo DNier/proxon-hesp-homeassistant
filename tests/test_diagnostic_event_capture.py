@@ -165,17 +165,18 @@ async def test_service_requires_an_explicit_loaded_proxon_entry(hass):
         )
 
 
+@pytest.mark.parametrize("enabled_index", [0, 1])
 async def test_service_isolated_manual_capture_export_and_freshness_without_tx(
-    hass, frames
+    hass, frames, enabled_index
 ):
-    streams, writers = [], []
+    streams, writers = {}, []
 
-    async def connect(*args):
+    async def connect(host, port):
         reader = asyncio.StreamReader()
         reader.feed_data(frames["0xe1"])
         writer = MagicMock()
         writer.wait_closed = AsyncMock()
-        streams.append(reader)
+        streams[host] = reader
         writers.append(writer)
         return reader, writer
 
@@ -185,10 +186,11 @@ async def test_service_isolated_manual_capture_export_and_freshness_without_tx(
             unique_id=f"diagnostic-{index}",
             version=2,
             data={"host": f"unit-{index}.test", "port": 4196, "profile": PROFILE},
-            options={CONF_EVENT_CAPTURE: index == 0},
+            options={CONF_EVENT_CAPTURE: index == enabled_index},
         )
         for index in range(2)
     ]
+    enabled, disabled = entries[enabled_index], entries[1 - enabled_index]
     for entry in entries:
         entry.add_to_hass(hass)
     with patch(
@@ -199,11 +201,13 @@ async def test_service_isolated_manual_capture_export_and_freshness_without_tx(
                 assert await hass.config_entries.async_setup(entry.entry_id)
             assert entry.state is ConfigEntryState.LOADED
         await hass.async_block_till_done()
-        runtime = entries[0].runtime_data
+        runtime = enabled.runtime_data
+        # HA may open the two receivers in either order.
+        source = streams[enabled.data["host"]]
         runtime.capture.start()
         manual_timer = runtime.capture.timer
         manual_start = runtime.capture.started
-        call = {"config_entry_id": entries[0].entry_id, "label": "Candidate changed"}
+        call = {"config_entry_id": enabled.entry_id, "label": "Candidate changed"}
         result = await hass.services.async_call(
             DOMAIN,
             "start_event_capture",
@@ -227,15 +231,15 @@ async def test_service_isolated_manual_capture_export_and_freshness_without_tx(
         assert (
             runtime.capture.reason == "recording" and not runtime.capture.observations
         )
-        export = await async_get_config_entry_diagnostics(hass, entries[0])
+        export = await async_get_config_entry_diagnostics(hass, enabled)
         assert export["event_capture"]["events"][0]["type"] == "diagnostic_trigger"
         assert "observations" not in result and "chunks" not in result
-        assert not entries[1].runtime_data.event_capture.events
+        assert not disabled.runtime_data.event_capture.events
         with pytest.raises(ServiceValidationError) as err:
             await hass.services.async_call(
                 DOMAIN,
                 "start_event_capture",
-                {**call, "config_entry_id": entries[1].entry_id},
+                {**call, "config_entry_id": disabled.entry_id},
                 blocking=True,
             )
         assert err.value.translation_key == "event_capture_disabled"
@@ -243,7 +247,7 @@ async def test_service_isolated_manual_capture_export_and_freshness_without_tx(
             runtime.values[key] = (reading, stamp - 31)
         damaged = bytearray(frames["0xe1"])
         damaged[-1] ^= 1
-        streams[0].feed_data(damaged)
+        source.feed_data(damaged)
         await hass.async_block_till_done()
         with pytest.raises(ServiceValidationError) as err:
             await hass.services.async_call(
@@ -251,15 +255,16 @@ async def test_service_isolated_manual_capture_export_and_freshness_without_tx(
             )
         assert err.value.translation_key == "event_capture_no_recent_data"
         assert len(runtime.event_capture.events) == 2
-        streams[0].feed_data(frames["0xe1"])
+        source.feed_data(frames["0xe1"])
         await hass.async_block_till_done()
+        assert any(runtime.get(key) is not None for key in runtime.values)
         runtime.event_capture.clear()
         with pytest.raises(ServiceValidationError) as err:
             await hass.services.async_call(
                 DOMAIN, "start_event_capture", call, blocking=True
             )
         assert err.value.translation_key == "event_capture_no_recent_data"
-        streams[0].feed_data(frames["0xe1"])
+        source.feed_data(frames["0xe1"])
         await hass.async_block_till_done()
         with pytest.raises(ServiceValidationError) as err:
             await hass.services.async_call(
@@ -270,17 +275,18 @@ async def test_service_isolated_manual_capture_export_and_freshness_without_tx(
         await hass.services.async_call(
             DOMAIN, "start_event_capture", call, blocking=True
         )
-        streams[0].feed_eof()
+        source.feed_eof()
         await hass.async_block_till_done()
         assert not runtime.connected
+        assert disabled.runtime_data.connected
         assert runtime.event_capture.capture.reason == "disconnected"
         with pytest.raises(ServiceValidationError) as err:
             await hass.services.async_call(
                 DOMAIN, "start_event_capture", call, blocking=True
             )
         assert err.value.translation_key == "event_capture_no_recent_data"
-        assert entries[0].options == {CONF_EVENT_CAPTURE: True}
-        assert entries[1].options == {CONF_EVENT_CAPTURE: False}
+        assert enabled.options == {CONF_EVENT_CAPTURE: True}
+        assert disabled.options == {CONF_EVENT_CAPTURE: False}
         assert connector.call_count == 2  # One existing receiver per entry.
         assert runtime.application_bytes_sent == 0
         for entry in entries:

@@ -47,6 +47,7 @@ function harness(start = "2026-12-15T16:55:00Z") {
   }
   vm.runInNewContext(source, {
     window: {}, HTMLElement: Element,
+    ResizeObserver: class { observe() {} disconnect() {} },
     document: { createElement: () => ({ get content() { return { cloneNode: () => this.innerHTML }; } }) },
     customElements: { get() {}, define: (_, cls) => { TankCard = cls; } },
     CustomEvent: class { constructor(type, data) { Object.assign(this, { type, ...data }); } },
@@ -168,9 +169,56 @@ test("T300 never borrows a disabled, ambiguous or different tank's estimate", ()
   card.hass = { ...ha, entities: { ...ha.entities, extra: { ...other, device_id: "other" } } };
   assert.equal(button.hidden, true);
   card.setConfig({ device_id: "tank" });
+  // Selecting the right tank cannot renew the revoked sensor's old report.
+  assert.equal(button.hidden, true);
+  card.hass = { ...card.ha, states: { ...ha.states, [id]: { ...ha.states[id] } } };
   assert.equal(button.hidden, false);
   card.setConfig({ device_id: "other" });
   assert.equal(button.hidden, true);
+});
+
+test("T300 relay reassignment and temporary disabling invalidate only its cached report", () => {
+  for (const patch of [{ disabled_by: "user" }, { config_entry_id: "two" }]) {
+    const { card, ha, button, field, timers } = harness();
+    const relay = "binary_sensor.compressor_relay";
+    ha.entities[relay].config_entry_id = "one";
+    const plot = card.shadowRoot.querySelector(".plot");
+    card.hass = ha;
+    assert.equal(button.hidden, false);
+    const entities = { ...ha.entities, [relay]: { ...ha.entities[relay], ...patch } };
+    card.hass = { ...ha, entities };
+    assert.equal(plot.dataset.compressor, "unknown");
+    assert.equal(button.hidden, true);
+    if (patch.disabled_by) card.hass = ha;
+    assert.equal(plot.dataset.compressor, "unknown");
+    assert.equal(timers.size, 0);
+    assert.equal(field("tank_bottom").dataset.known, "true");
+    card.hass = { ...card.ha, states: { ...ha.states, [relay]: { ...ha.states[relay] } } };
+    assert.equal(plot.dataset.compressor, "on");
+    assert.equal(button.hidden, false);
+  }
+});
+
+test("T300 disabled without a state needs a new relay report to restart the animation and forecast", () => {
+  for (const absentFirst of [true, false]) {
+    const { card, ha, button, field, timers } = harness();
+    const relay = "binary_sensor.compressor_relay";
+    const plot = card.shadowRoot.querySelector(".plot");
+    card.hass = ha;
+    assert.equal(plot.dataset.compressor, "on");
+    const states = { ...ha.states };
+    delete states[relay];
+    if (absentFirst) card.hass = { ...ha, states };
+    card.hass = { ...ha, states, entities: { ...ha.entities, [relay]: { ...ha.entities[relay], disabled_by: "user" } } };
+    card.hass = ha;
+    assert.equal(plot.dataset.compressor, "unknown");
+    assert.equal(button.hidden, true);
+    assert.equal(timers.size, 0);
+    assert.equal(field("tank_bottom").dataset.known, "true");
+    card.hass = { ...ha, states: { ...states, [relay]: { ...ha.states[relay] } } };
+    assert.equal(plot.dataset.compressor, "on");
+    assert.equal(button.hidden, false);
+  }
 });
 
 test("T300 reports only confirmed operation while the forecast sensor is catching up", () => {
@@ -190,8 +238,62 @@ test("T300 reports only confirmed operation while the forecast sensor is catchin
   assert.equal(button.hidden, true);
   ha.states[operation] = { state: "on" };
   card.hass = ha;
+  assert.equal(button.hidden, true);
+  card.hass = { ...ha, states: { ...ha.states, [id]: { ...ha.states[id] } } };
   assert.equal(button.hidden, false);
   assert.equal(timers.size, 1);
+});
+
+test("T300 retires a previous forecast on confirmed cycle breaks or changed inputs", () => {
+  for (const [key, state] of [
+    ["sensor.target_temperature", "50"], ["sensor.tank_bottom", "47.9"],
+    ["sensor.tank_middle", "49.1"], ["binary_sensor.compressor_relay", "off"],
+    ["binary_sensor.heat_rod_relay", "on"], ["binary_sensor.boost_configured", "on"],
+    ["binary_sensor.defrost_relay", "on"],
+  ]) {
+    const { card, ha, button, timers } = harness();
+    card.hass = ha;
+    assert.equal(button.hidden, false);
+    const changed = { ...ha.states, [key]: { ...ha.states[key], state } };
+    card.hass = { ...ha, states: changed };
+    assert.equal(button.hidden, true, key);
+    assert.equal(timers.size, 0);
+    card.hass = ha;
+    assert.equal(button.hidden, true, key);
+    assert.equal(button.dataset.entity, "");
+    assert.equal(button.querySelector("strong").textContent, "");
+    card.hass = { ...ha, states: { ...ha.states, [id]: { ...ha.states[id] } } };
+    assert.equal(button.hidden, false);
+    assert.equal(timers.size, 1);
+  }
+});
+
+test("an older stopped relay cannot retire a newer estimate before the on update arrives", () => {
+  const { card, ha, button, timers } = harness();
+  ha.states[id].last_updated = "2026-12-15T16:54:50Z";
+  const relay = "binary_sensor.compressor_relay";
+  card.hass = { ...ha, states: { ...ha.states, [relay]: {
+    state: "off", last_updated: "2026-12-15T16:50:45Z",
+  } } };
+  assert.equal(button.hidden, true);
+  assert.equal(timers.size, 0);
+  card.hass = ha;
+  assert.equal(button.hidden, false);
+  assert.equal(timers.size, 1);
+});
+
+test("T300 accepts unit conversions, consecutive half-degree steps and a renewed forecast", () => {
+  const { card, ha, button } = harness();
+  card.hass = ha;
+  const fahrenheit = state => ({ state, attributes: { unit_of_measurement: "°F" } });
+  for (const bottom of ["119.3", "118.4", "117.5"]) {
+    card.hass = { ...ha, states: { ...ha.states, "sensor.target_temperature": fahrenheit("120.2"),
+      "sensor.tank_bottom": fahrenheit(bottom) } };
+    assert.equal(button.hidden, false);
+  }
+  card.hass = { ...ha, states: { ...ha.states, "sensor.target_temperature": fahrenheit("122"),
+    [id]: { ...ha.states[id] } } };
+  assert.equal(button.hidden, false);
 });
 
 test("T300 hides a pending estimate when the tank leaves the model range, including Fahrenheit", () => {
@@ -348,4 +450,77 @@ test("T300 waits for new reports when a sensor ID moves to a different tank or r
   assert.equal(field("tank_middle").disabled, true);
   assert.equal(button.hidden, true);
   assert.equal(field("target_temperature").disabled, false);
+});
+
+test("T300 cannot adopt a cached compressor report from an unselected tank after a rename", () => {
+  const { card, ha, field, button, register, timers } = harness();
+  const previous = "binary_sensor.compressor_relay";
+  const replacement = "binary_sensor.other_compressor";
+  ha.states[previous].state = "off";
+  register("compressor_relay", replacement, "on");
+  ha.entities[replacement].device_id = "other";
+  const plot = card.shadowRoot.querySelector(".plot");
+  card.setConfig({ device_id: "tank" });
+  card.hass = ha;
+  assert.equal(plot.dataset.compressor, "off");
+
+  // The registry can arrive before HA replaces the other tank's state object.
+  const entities = { ...ha.entities, [replacement]: { ...ha.entities[previous], entity_id: replacement } };
+  delete entities[previous];
+  card.hass = { ...ha, entities };
+  assert.equal(plot.dataset.compressor, "unknown");
+  assert.equal(field("compressor_relay").disabled, true);
+  assert.equal(field("tank_middle").disabled, false);
+  assert.equal(button.hidden, true);
+  assert.equal(timers.size, 0);
+
+  card.hass = { ...ha, entities, states: { ...ha.states, [replacement]: { ...ha.states[replacement] } } };
+  assert.equal(plot.dataset.compressor, "on");
+  assert.equal(button.hidden, true);
+  card.hass = { ...card.ha, states: { ...card.ha.states, [id]: { ...ha.states[id] } } };
+  assert.equal(button.hidden, false);
+  card.shadowRoot.click({ target: field("compressor_relay") });
+  assert.equal(card.lastEvent.detail.entityId, replacement);
+});
+
+test("T300 waits for a new compressor report when taking over an MQTT contact ID", () => {
+  for (const simultaneous of [false, true]) {
+    const { card, ha, button, field, register } = harness();
+    const relay = "binary_sensor.compressor_relay";
+    const contact = "binary_sensor.contact";
+    register("contact", contact, "on");
+    ha.entities[contact].platform = "mqtt";
+    ha.states[relay].state = "off";
+    card.hass = ha;
+    const entities = { ...ha.entities, [contact]: { ...ha.entities[relay], entity_id: contact } };
+    delete entities[relay];
+    const fresh = { ...ha.states, [contact]: { ...ha.states[contact] }, [id]: { ...ha.states[id] } };
+    if (!simultaneous) {
+      card.hass = { ...ha, entities };
+      assert.equal(field("compressor_relay").disabled, true);
+      assert.equal(card.shadowRoot.querySelector(".plot").dataset.compressor, "unknown");
+      assert.equal(button.hidden, true);
+    }
+    card.hass = { ...ha, entities, states: fresh };
+    assert.equal(field("compressor_relay").dataset.on, "true");
+    assert.equal(button.hidden, false);
+  }
+});
+
+test("T300 observes HA disconnection even when detached from the dashboard", () => {
+  const { card, ha, button, timers } = harness();
+  card.hass = ha;
+  assert.equal(button.hidden, false);
+  card.isConnected = false;
+  card.disconnectedCallback();
+  card.hass = { ...ha, connected: false };
+  card.hass = ha;
+  card.isConnected = true;
+  card.connectedCallback();
+  assert.equal(card.shadowRoot.querySelector(".plot").dataset.compressor, "unknown");
+  assert.equal(button.hidden, true);
+  assert.equal(timers.size, 0);
+  card.hass = { ...ha, states: structuredClone(ha.states) };
+  assert.equal(button.hidden, false);
+  assert.equal(timers.size, 1);
 });

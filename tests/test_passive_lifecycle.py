@@ -43,7 +43,7 @@ async def test_receive_capture_reconnect_reload_remain_read_only(hass, frames):
             entity.unique_id: entity.entity_id
             for entity in er.async_entries_for_config_entry(registry, entry.entry_id)
         }
-        assert len(ids) == 89
+        assert len(ids) == 90
         reconnect = registry.async_get(ids["passive-unit_reconnect_clock_sync"])
         assert reconnect.disabled_by == er.RegistryEntryDisabler.INTEGRATION
         assert hass.states.get(reconnect.entity_id) is None

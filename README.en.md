@@ -7,16 +7,19 @@ the system.
 
 This is an independent community project. [Deutsche Hauptdokumentation](README.md)
 
-**Version scope.** This guide describes the **0.19.0 pre-release**.
+**Version scope.** This guide covers the changes for the **0.19.1 pre-release**.
+See the [changes to fan levels, clock checks and device cards](#other-changes-in-0191).
 Check the [release notes](RELEASE_NOTES.md) for your installed version.
 
-Version 0.17.0 also supports a separately connected **PROXON T300** with software
+Since 0.17.0, you can add a separately connected **PROXON T300** with software
 identifier `0038` as its own configuration entry and device. This explicitly
 selected profile polls Modbus registers every 30 seconds.
 
 > On one installation the **T300 control panel stopped responding on
 > several occasions**, including with the read-only seven-block profile.
-> The cause remains unresolved. Before setup, read the
+> The cause remains unresolved. If the panel fails to respond even to ESC,
+> disable the T300 entry in Home Assistant. Stopping a recording alone
+> leaves polling active. Before setup, read the
 > [observations and when to stop polling (German)](docs/T300.md#zeitweiser-bedienausfall).
 
 <picture>
@@ -39,10 +42,7 @@ control panel connected.
 
 ## Install
 
-Use the stable release for everyday use. The
-[0.18.1 pre-release](https://github.com/DNier/proxon-hesp-homeassistant/releases/tag/v0.18.1)
-allows authorised mode changes between Comfort and Eco winter. It predates the
-[interlocks for unresolved P2 actions](docs/CONTROL_UPGRADE.md#rückweg-vorbereiten).
+Use the stable release for everyday use.
 
 [Home Assistant Marketplace guide](https://www.home-assistant.io/integrations/marketplace/)
 
@@ -63,13 +63,58 @@ boards, panel and bus segment with the [compatibility guide](docs/COMPATIBILITY.
    Restart Home Assistant if requested.
 3. Open **Settings → Devices & services → Add integration → PROXON HESP**.
    Enter the gateway host, TCP port (default `4196`), name and documented profile.
-   Add T300 as another entry with the T300 profile and the confirmed Modbus unit
-   ID (default **20**). Keep the existing HESP entry.
+   HESP starts in passive mode. Add a T300 on its own or as a separate entry
+   with its confirmed Modbus unit ID (default **20**). Setup reads known
+   registers at the configured gateway without scanning the network.
+   Software `0038` and the unit ID alone cannot uniquely identify the tank.
 
-Before an update, [back up recordings, journals and history](docs/CONTROL_UPGRADE.md) and consult the
-[upgrade instructions](docs/GETTING_STARTED.md#updates-und-bestehende-installationen).
-Updates appear under **Settings → Updates**. Restart Home Assistant after an
-integration update and keep the existing integration entry.
+**Enable P2 controls.** Open **Configure** on the HESP entry and select
+**P2 reference BDE display** and **Configure BDE controls**. All four
+permissions default to off. Granting access starts no queries.
+Review automations before granting access.
+Selecting the reference display alone can make the clock sync button
+available again. Changing the gateway host or port clears the P2 selection,
+its control permissions and both automatic clock settings.
+
+Since 0.19.0, administrators with the P2 reference option selected can
+use `proxon_hesp.get_p2_receive_timing` to
+[check reception passively](docs/DIAGNOSTICS.md#empfangszeiten-der-p2).
+Version 0.19.1 adds two optional comparisons.
+`observe_readiness` measures local delays for 15 seconds.
+`observe_boost_sequence` also compares [consecutive windows for intensive
+ventilation](docs/DIAGNOSTICS.md#vier-zeitfenster-für-die-intensivlüftung)
+over 45 seconds. Both use the existing stream without sending device requests.
+
+**Before upgrading or rolling back**, pause affected automations and resolve
+[pending commands](#if-a-change-remains-unconfirmed). Finish P2 recordings and
+export the diagnostics. Stop a T300 recording with
+`proxon_hesp.stop_t300_acquisition`. After a file error, export the in-memory
+receipts with [`proxon_hesp.read_t300_acquisition`](docs/T300.md#begrenzte-registerdiagnose)
+before reloading. [Verify the backup](docs/CONTROL_UPGRADE.md#vor-dem-neuladen)
+of T300 files, HA configuration, history and current command journals.
+Keep the latest journals for both devices when rolling back.
+
+Updates appear under **Settings → Updates**. Keep the existing entries
+and restart Home Assistant after updating the integration. Compare
+[devices, permissions, counters and history](docs/CONTROL_UPGRADE.md#nach-jedem-wechsel)
+before resuming automations.
+
+**Upgrading from 0.19.0 to 0.19.1.** The timing check still accepts
+`config_entry_id` alone. Before [rolling back to 0.19.0](docs/CONTROL_UPGRADE.md#zurück-auf-0190),
+remove `observe_readiness` and `observe_boost_sequence` even when set to
+`false`. Disable any evaluation of the `readiness` response. Fully reload
+open dashboards after each change.
+
+**Upgrading from 0.18.1 to 0.19.x.** Review automations that change P2 mode
+or set the T300 clock minute. [Rolling back to 0.18.1](docs/CONTROL_UPGRADE.md#rückweg-vorbereiten)
+can reactivate previous permissions for these actions. First revoke the
+**Operating mode (change on the BDE only)** permission and turn off both
+P2 clock automations.
+Version 0.18.1 lacks the P2 interlocks for unresolved commands.
+
+**Older T300 installations.** Once the journal records a fractional D01
+starting or target value, 0.17.2b16 can no longer load the T300 entry.
+Keep the journal and use a version that supports tenths.
 
 <a name="bounded-bde-operating-display-0160"></a>
 
@@ -90,7 +135,7 @@ For the HESP profile:
 - The optional [intensive ventilation timer](docs/BDE_CONTROLS_UI.md#intensive-ventilation-timer)
   separates the latest preset from the duration verified at start. An
   estimate requires a confirmed HA start and continuous feedback.
-- The development build adds two optional P2 sensors for the
+- Version 0.19.0 adds two optional P2 sensors for the
   [stored Eco choice and fan levels](docs/BDE_READBACKS.md#p2-fan-level-readbacks).
   A difference between request and controller is displayed without any
   automatic adjustment.
@@ -100,11 +145,15 @@ For the HESP profile:
   across a mode change. Change mode on the BDE and check both permissions there.
   Select **fixed level 2 or 3** in Eco winter, or use Comfort to adjust the central **target
   to 20.5 or 21.0 °C** and switch **intensive ventilation** with a preset
-  duration of 30 minutes. All four are off by default and require a stopped
-  compressor. Granting access starts no queries. The Home Assistant control
-  path has been tested offline only. If a change is
-  [unconfirmed](docs/BDE_CONTROLS_UI.md#recovering-an-interrupted-operation-019-development),
-  check the BDE before taking further action. Do not repeat the command.
+  duration of 30 minutes. Changes require a stopped compressor, both defrost
+  and changeover valves reported **off**, and a suitable communication window.
+  Fan level and intensive ventilation also require a **21.0 °C** target.
+  To change the target, the requested level must be 3 and the measured room
+  temperature must be between 20.5 and 22 °C. Turn off intensive ventilation
+  before changing the target or fan level. The Home Assistant control path
+  has been tested offline only.
+  If the compressor starts during intensive ventilation, use the BDE to
+  end intensive ventilation early if needed.
 - Optionally compare T3 with an independent outdoor temperature sensor selected
   in the HESP options. Enable **Fresh air deviation** on the device. Only
   fresh readings with a running supply fan count towards the comparison.
@@ -126,28 +175,73 @@ seven settings after a gap of at least five minutes. It never writes to the
 tank.
 [Register details (German)](docs/T300_REGISTER_MATRIX.md).
 
-**T300 controls (software 0038).** Under **Configure → Extended**, choose individual
-[settings](docs/T300.md#t300-bedienen-oder-prüfen) or **Grant all**. Review and
-confirm the selection. It also applies to automations. Each change requires
-write permission **F17** on the tank. Four switches control
+**T300 controls (software 0038).** Open **Configure → Extended**. Select
+individual [functions](docs/T300.md#t300-bedienen-oder-prüfen) under
+**Allowed settings** or enable **Grant all**. Review and
+confirm the selection. It also applies to automations. For read-only access,
+leave the list empty and **Grant all** off. The clock is excluded.
+Switching back to **Basic** removes the extended permissions.
+Saving may reload the entry and trigger regular readings.
+Changes on the tank require write permission **F17**.
+The integration never enables F17 itself. Four switches control
 operation, BOOST, Legionella mode and PV priority.
 Three number fields set the water target (Menu B), heater target (D01) and
 display standby delay (D03). Both targets support 0.1 °C steps. Reconnection
 for reads is a separate option. Writes are never replayed.
 
+Both the selection and confirmation screens show provisional input limits
+for the heater target (D01, 20–70 °C) and display standby delay
+(D03, 1–300 minutes), including when you select **Grant all**.
+These limits still need verification on the tank.
+
 Updates preserve existing grants for these seven settings. The card works with read access alone.
-The old minute-only action is retired. Two optional Extended sensors show
+The old minute-only action is retired. In **Extended**,
+`proxon_hesp.read_t300_clock` reads the clock on demand. Reading all seven
+values in one block still needs verification on the tank. Two optional sensors show
 the last reliable [manual clock comparison](docs/T300.md#t300-uhr-mit-home-assistant-vergleichen)
 since the entry was loaded. The T300 clock cannot be set from HA.
 The [individual grants](docs/T300_CONTROL_QUALIFICATION.md) have been tested
 offline. Verification of this selection on a physical tank is pending.
-Once the journal records a fractional D01 starting or target value, 0.17.2b16
-can no longer load the T300 entry. Keep the journal and use a version
-that supports tenths.
-See [control and acceptance limits](docs/T300_WRITE_ACCEPTANCE.md). Setup
-validates the chosen profile at the supplied endpoint without scanning the
-network. Software `0038` and the unit ID alone cannot uniquely identify the tank.
+See [control and acceptance limits](docs/T300_WRITE_ACCEPTANCE.md).
 [Details and limits (German)](docs/T300.md)
+
+### If a change remains unconfirmed
+
+Check the current value on the device. Do not repeat an unresolved command.
+Reconciliation establishes the current state. The original command's
+outcome may remain unknown.
+
+- **P2.** Under **Panel command status**, **Aborted before changing the setting**
+  means HA attempted no write. It may have sent read requests.
+  If this happens when stopping intensive ventilation, check whether it is
+  still running on the panel. Stop it there if needed.
+  **Effect uncertain** means the command may have reached the panel.
+  Controls and clock sync remain locked until resolved, even after a restart.
+  Wait for consistent readings and check **Settings → System → Repairs**.
+  [Recovering a P2 command](docs/BDE_CONTROLS_UI.md#recovering-an-interrupted-operation-019-development)
+- **T300.** For one of the seven settings, use
+  `proxon_hesp.reconcile_t300_command` with the operation ID from diagnostics
+  and the current value on the tank display. In **Extended** without control
+  permissions the [read-only check](docs/T300.md#offene-aufträge-im-leseprofil-klären)
+  waits for the next regular poll. With control permissions it reads the
+  value separately.
+
+### Other changes in 0.19.1
+
+- The boost switch shows the preset, duration at start and estimated
+  minutes remaining when known, even with both timer sensors disabled.
+
+- In Eco winter, [Fan level comparison](docs/BDE_CONTROLS_UI.md#when-each-entity-is-available)
+  also shows whether the requested level and the controller level each match
+  the confirmed selection.
+- In **Extended**, the optional T300 sensor **Last clock check** also shows
+  failed attempts and flags a device clock that advanced too little or too far.
+  Both clock readings keep the time of the last valid comparison.
+- When you re-enable an entity, both device cards wait for a new report
+  from that entity. Independent readings remain visible.
+- After a file error, T300 receipts remain available when reloading the same
+  entry with the same connection in the running HA process. Export them before
+  restarting HA, switching devices or removing the entry.
 
 ### Optional heat recovery estimate
 

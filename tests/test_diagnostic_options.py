@@ -25,6 +25,7 @@ CONTROL = c.T300_READ_ESPHOME_COMBINED
 SETTINGS = c.CONF_T300_CONTROL_SETTINGS
 ALL = "t300_select_all"
 REMOVE_CLOCK = "remove_clock_minute"
+REMOVE_INACTIVE_D04 = "remove_inactive_legionella"
 CONFIRM_CLOCK = "confirm_clock_removal"
 META = {"device_class": "temperature", "unit_of_measurement": "°C"}
 
@@ -113,7 +114,10 @@ async def test_t300_initial_choices_and_unchanged_profiles(hass, old, effective,
     flow = hass.config_entries.options
     form = await flow.async_init(entry.entry_id)
     schema = form["data_schema"].schema
-    assert list(schema) == [MODE]
+    fields = {MODE, REMOVE_CLOCK}
+    if old in (READ, c.T300_READ_ESPHOME_CLOCK, c.T300_READ_ESPHOME_TARGET):
+        fields.add(REMOVE_INACTIVE_D04)
+    assert set(schema) == fields
     assert schema[MODE].config["options"] == [BASIC, READ]
     assert suggestion(form, MODE) == (BASIC if old == BASIC else READ)
     details = await flow.async_configure(form["flow_id"], {})
@@ -210,7 +214,17 @@ async def test_basic_never_reactivates_saved_permissions(hass, original):
 
 
 @pytest.mark.parametrize(
-    "key", [D04, D06, RECOVERY, SETTINGS, ALL, c.CONF_T300_REFERENCE_RESET]
+    "key",
+    [
+        D04,
+        D06,
+        RECOVERY,
+        SETTINGS,
+        ALL,
+        c.CONF_T300_REFERENCE_RESET,
+        REMOVE_CLOCK,
+        REMOVE_INACTIVE_D04,
+    ],
 )
 async def test_hidden_values_cannot_be_submitted_on_primary_page(hass, key):
     entry = entry_for(hass, {})
@@ -285,6 +299,9 @@ def test_profile_choices_and_diagnostics_are_localized(lang):
     labels = strings["selector"][SETTINGS]["options"]
     assert set(labels) == SETTING_KEYS
     steps = strings["options"]["step"]
+    for key in (REMOVE_CLOCK, REMOVE_INACTIVE_D04):
+        assert steps["t300"]["data"][key]
+        assert steps["t300"]["data_description"][key]
     assert steps["t300_read"]["data"][ALL]
     assert CONFIRM_CLOCK not in steps["t300_controls"]["data"]
     assert "qualify_t300_clock_minute" not in strings["services"]

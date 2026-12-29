@@ -149,6 +149,15 @@ not an edit to HA's internal `.storage` files. It binds entry, local device
 identity, normalized endpoint and unit. File and directory synchronization must
 complete before a writer can be called.
 
+The request, preflight, handoff and readback must share one connection
+and a continuous firmware confirmation. A change before handoff stops the
+write. A change after handoff leaves the outcome unconfirmed. Neither
+case causes a retry. The combined profile also observes the other settings
+returned in H0–H3 and H9–H10. A changed or invalid value revokes older
+requests for that specific setting even if it returns to its former value
+by the next read. These checks use the existing responses. A panel change
+after the final read can still go undetected before dispatch.
+
 A successful ACK and matching readback require a durable terminal event before
 another write can start. Missing ACKs, mismatches, cancellation and persistence
 errors leave later writes inhibited. Normal polls never clear pending intents.
@@ -225,6 +234,8 @@ uses the HA zone selected for that invocation. It computes the ISO weekday
 and leaves H206 unchanged. A missing or ambiguous local minute fails before
 the device request. Input to the preview never arms an intent or supplies a
 baseline for a later write. No target is saved with the raw device reply.
+
+<a id="unreleased-bounded-h201-minute-qualification"></a>
 
 ## Bounded H201 minute qualification
 

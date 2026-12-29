@@ -5,9 +5,12 @@ Home Assistant ein. Die Integration empfängt die vorhandenen Daten über ein
 transparentes RS485-zu-TCP-Gateway. Die Anlage und vorhandene Thermostate regeln
 weiter wie gewohnt.
 
-Das Projekt wird unabhängig von Zimmermann entwickelt. [English overview](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/README.en.md)
+Das Projekt wird unabhängig von Zimmermann entwickelt. Der Hersteller
+unterstützt die [externe HESP-Auswertung](docs/MANUFACTURER_INFORMATION.md)
+nicht. [English overview](README.en.md)
 
-**Versionsstand.** Diese Übersicht beschreibt die Vorabversion **0.19.0**.
+**Versionsstand.** Diese Übersicht beschreibt die Vorabversion **0.19.1**.
+Hier findest du [Änderungen an Luftstufen, Uhr und Gerätekarten](#weitere-änderungen-in-0191).
 Die [Versionshinweise](RELEASE_NOTES.md) zeigen, welche Funktionen
 deine installierte Version enthält.
 
@@ -17,7 +20,9 @@ gewählte T300-Profil liest Modbus-Register im 30-Sekunden-Intervall.
 
 > An einer Referenzanlage reagierte das **Bedienteil der T300 mehrfach
 > nicht auf Eingaben**, auch im reinen Leseprofil mit sieben Blöcken.
-> Die Ursache ist offen.
+> Die Ursache ist offen. Reagiert das Display auch auf ESC nicht, deaktiviere
+> den T300-Eintrag in Home Assistant. Wenn du nur die Aufnahme stoppst,
+> laufen die Abfragen weiter.
 > Vor dem Einrichten die [Hinweise zum Bedienausfall](docs/T300.md#zeitweiser-bedienausfall) lesen.
 
 <picture>
@@ -33,6 +38,8 @@ Zimmermann. [Luftstromschema in der PROXON-Bedienungsanleitung (PDF, Seite 2)](h
 ## Voraussetzungen
 
 - **Home Assistant ab 2026.12.0**.
+- Schließe vor der Einrichtung andere Programme, die denselben TCP-Port
+  am Gateway nutzen.
 - **HESP-Referenz: PROXON P2** mit LT-ZIM V1.6, PTC 4× V1.2 und BDE Comfort.
   Für die **FWT 2-L** ist ein begrenzter lesender Umfang durch
   Community-Vergleiche belegt. Für die **FWT 2-R** liegt bislang nur eine
@@ -67,7 +74,7 @@ Für das HESP-Profil:
   zeigt die zuletzt gelesene Vorwahl und die beim Start bestätigte Dauer
   getrennt. Eine Schätzung erfordert einen bestätigten HA-Start und
   durchgehenden Empfang.
-- Im Entwicklungsstand gibt es für die P2 zwei optionale Sensoren zur
+- Ab 0.19.0 gibt es für die P2 zwei optionale Sensoren zur
   [Eco-Auswahl und zum Luftstufenvergleich](docs/GETTING_STARTED.md#luftstufen-vergleichen).
   Sie zeigen die bestätigte Feststufe und Abweichungen zwischen Anforderung
   und Regler. Der Vergleich löst keine Nachregelung aus.
@@ -79,11 +86,14 @@ Für das HESP-Profil:
   Du kannst in Eco Winter die **feste Stufe 2 oder 3** setzen
   und in Komfort den **Sollwert 20,5 oder 21,0 °C** wählen oder die
   **Intensivlüftung** mit voreingestellten 30 Minuten schalten.
-  Alle vier Funktionen sind standardmäßig aus und erfordern einen stehenden
-  Verdichter. Die Freigabe allein startet keine Abfrage. Die Bedienung aus
-  Home Assistant wurde bislang offline geprüft. Bei einer
-  [unbestätigten Änderung](docs/DIAGNOSTICS.md#offene-p2-aufträge-ab-019)
-  zuerst am BDE nachsehen und den Auftrag nicht wiederholen.
+  Änderungen erfordern einen stehenden Verdichter, die Meldung **Aus**
+  für Abtau- und Umschaltventil und ein geeignetes Empfangsfenster. Für
+  Luftstufe und Intensivlüftung muss der Sollwert **21,0 °C** betragen.
+  Den Sollwert kannst du bei angeforderter Stufe 3 und einer gemessenen
+  Raumtemperatur von 20,5 bis 22 °C ändern. Für Sollwert und Stufenwechsel
+  muss die Intensivlüftung aus sein. Die Bedienung aus Home Assistant
+  wurde bislang offline geprüft. Läuft der Verdichter während der
+  Intensivlüftung an, beende sie bei Bedarf am BDE.
 - [Frischluftabweichung](docs/GETTING_STARTED.md#frischluftabweichung)
   vergleicht T3 bei laufendem Zuluftlüfter mit einem wählbaren Außenfühler.
 - Optionale **Rückwärmzahl (Schätzung)** für das P2-Referenzgerät. Der Wert
@@ -108,30 +118,63 @@ Heizstab-Solltemperatur (D01), Display-Standby (D03), Legionellenfunktion (D04)
 und PV-Vorrang (D05). Die optionale [Diagnose nach Lesepausen](docs/T300.md#einstellungen-nach-lesepause)
 meldet Änderungen an sieben Einstellungen. [Alle 22 Register und ihre Bedeutung](docs/T300_REGISTER_MATRIX.md).
 
-**T300 bedienen (Software 0038).** Unter **Konfigurieren → Erweitert**
-kannst du die [sieben Einstellungen](docs/T300.md#t300-bedienen-oder-prüfen)
-einzeln auswählen oder mit **Alle freigeben** übernehmen. Prüfe die Auswahl
-vor dem Bestätigen. Sie gilt auch für Automationen. Änderungen erfordern die
-Schreibfreigabe **F17** am Gerät. Für die Warmwasserkarte reicht der Lesezugriff.
+**T300 bedienen (Software 0038).** Öffne **Konfigurieren → Erweitert**.
+Wähle unter **Freigegebene Einstellungen** einzelne der
+[sieben Funktionen](docs/T300.md#t300-bedienen-oder-prüfen)
+oder aktiviere **Alle freigeben**. Vier Schalter steuern
+Betrieb, BOOST, Legionellenfunktion und PV-Vorrang. Drei Zahlenfelder gelten
+für Warmwasser-Soll (Menü B), Heizstab-Soll (D01) und Display-Standby (D03).
+Beide Sollwerte unterstützen Schritte von 0,1 °C.
+
+Bei der Auswahl und vor dem Bestätigen zeigt Home Assistant die vorläufigen
+Eingabegrenzen für Heizstab-Soll (D01, 20–70 °C) und Display-Standby
+(D03, 1–300 Minuten). Das gilt auch für **Alle freigeben**. Die Grenzwerte
+wurden am Gerät noch nicht geprüft.
+
+Prüfe die Auswahl vor dem Bestätigen. Sie gilt auch für Automationen.
+Für die Warmwasserkarte reicht Lesezugriff. Lass dafür die Auswahl leer
+und **Alle freigeben** aus. Die Uhr ist von der Auswahl ausgenommen.
+Der Wechsel zurück zu **Basis** entfernt die erweiterten Rechte.
+Beim Speichern kann HA den Eintrag neu laden und
+reguläre Messwerte abrufen. Für Änderungen am Speicher muss **F17**
+am Gerät freigegeben sein. Die Integration aktiviert F17 nie selbst.
 Die Wiederverbindung beim Lesen ist separat wählbar. HA wiederholt keine
 Schreibbefehle. Die [Einzelrechte](docs/T300_CONTROL_QUALIFICATION.md)
 sind bisher offline geprüft. Die Abnahme dieser Auswahl am Gerät steht aus.
 
 Beim Update bleiben bisherige Freigaben der sieben Einstellungen erhalten.
-Die frühere T300-Minutenaktion entfällt. Zwei optionale Sensoren zeigen
+Die frühere T300-Minutenaktion entfällt. In **Erweitert** liest
+`proxon_hesp.read_t300_clock` die Uhr auf Anforderung. Ob das Gerät alle
+sieben Zeitwerte zusammen liefert, ist noch offen. Zwei optionale Sensoren zeigen
 den [letzten eindeutigen Uhrvergleich](docs/T300.md#t300-uhr-mit-home-assistant-vergleichen)
 seit dem Laden des Eintrags. Die T300-Uhr lässt sich darüber nicht verstellen.
 [Hinweise zum Versionswechsel](docs/GETTING_STARTED.md#updates-und-bestehende-installationen) ·
 [Technische Abnahmegrenzen (Englisch)](docs/T300_WRITE_ACCEPTANCE.md) ·
 [Umfang und Einrichtung](docs/T300.md)
 
+### Wenn eine Änderung offen bleibt
+
+Prüfe den aktuellen Wert am Gerät. Wiederhole einen ungeklärten Auftrag nicht.
+Ein späterer Abgleich bestätigt den aktuellen Zustand. Ob der ursprüngliche
+Auftrag wirksam war, kann offenbleiben.
+
+- **P2.** Bei **Vor der Änderung abgebrochen** im **BDE-Auftragsstatus**
+  hat HA keinen Stellbefehl versucht. Leseabfragen können bereits erfolgt sein.
+  Wenn das Ausschalten der Intensivlüftung so abbricht, prüfe am BDE,
+  ob sie noch läuft. Beende sie dort bei Bedarf.
+  Bei **Wirkung ungeklärt** kann der Befehl bereits angekommen sein.
+  Bedienung und Uhrabgleich bleiben bis zur Klärung gesperrt, auch nach
+  einem Neustart. Warte auf eindeutige Rückmeldungen und prüfe
+  **Einstellungen → System → Reparaturen**. [Offene P2-Aufträge](docs/DIAGNOSTICS.md#offene-p2-aufträge-ab-019)
+- **T300.** Bei einer der sieben Einstellungen nutze
+  `proxon_hesp.reconcile_t300_command` mit der Vorgangs-ID aus der Diagnose
+  und dem aktuell am Display abgelesenen Wert. Der [Leseabgleich](docs/T300.md#offene-aufträge-im-leseprofil-klären)
+  wartet in **Erweitert** ohne Bedienrechte auf die nächste reguläre Abfrage.
+  Mit Bedienrechten liest er den Wert separat. Der Abgleich schreibt nichts.
+
 ## Installation und Updates
 
-Für den normalen Betrieb empfehlen wir die stabile Version. Die
-[Vorabversion 0.18.1](https://github.com/DNier/proxon-hesp-homeassistant/releases/tag/v0.18.1)
-erlaubt bei entsprechender Freigabe den Wechsel zwischen Komfort und Eco Winter.
-Sie kennt die neuen [Sperren für offene P2-Aufträge](docs/CONTROL_UPGRADE.md#rückweg-vorbereiten)
-noch nicht.
+Für den normalen Betrieb empfehlen wir die stabile Version.
 
 [Marketplace-Anleitung von Home Assistant](https://www.home-assistant.io/integrations/marketplace/)
 
@@ -141,15 +184,79 @@ noch nicht.
 2. Die [aktuelle stabile Version](https://github.com/DNier/proxon-hesp-homeassistant/releases/latest)
    installieren und einen gegebenenfalls angeforderten Neustart ausführen.
 3. Unter **Einstellungen → Geräte & Dienste → Integration hinzufügen**
-   **PROXON HESP** auswählen. Gateway-Adresse, TCP-Port und Anlagenprofil angeben.
-   Für T300 einen weiteren Eintrag mit dem T300-Profil anlegen. Den bestehenden
-   HESP-Eintrag behalten.
+   **PROXON HESP** auswählen. Gateway-Adresse, TCP-Port (Standard `4196`),
+   Name und Profil angeben. HESP startet passiv. Die T300 lässt sich allein
+   oder als zweiter Eintrag einrichten. Schon die Einrichtung prüft bekannte
+   Register am angegebenen Gateway, ohne das Netzwerk zu durchsuchen.
+   Softwarekennung und Modbus-Adresse allein identifizieren den Speicher
+   nicht eindeutig.
 
-Vor einem Update [Mitschnitte, Auftragsprotokolle und Verlauf sichern](docs/CONTROL_UPGRADE.md) und die
-[Hinweise für bestehende Installationen](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/docs/GETTING_STARTED.md#updates-und-bestehende-installationen)
-lesen. Updates erscheinen unter **Einstellungen → Updates**. Nach einem
-Integrationsupdate Home Assistant neu starten und den bestehenden
-Integrationseintrag behalten.
+**P2-Bedienung freigeben.** Im HESP-Eintrag unter **Konfigurieren** die
+**BDE-Anzeige für P2-Referenzgerät** und **BDE-Bedienung konfigurieren**
+wählen. Die vier Rechte sind zunächst aus. Ihre Freigabe startet keine
+Abfrage. Prüfe vor der Auswahl deine Automationen. Bereits die
+Referenzauswahl kann die Schaltfläche für den Uhrabgleich wieder
+nutzbar machen. Ein Wechsel der Gateway-Adresse oder des Ports setzt die
+P2-Auswahl, die Bedienrechte und beide Uhrenautomatiken zurück.
+
+Mit Administratorrechten und ausgewähltem P2-Referenzgerät kannst du seit
+0.19.0 über `proxon_hesp.get_p2_receive_timing` den
+[Empfang passiv prüfen](docs/DIAGNOSTICS.md#empfangszeiten-der-p2).
+0.19.1 ergänzt zwei optionale Messungen.
+`observe_readiness` misst 15 Sekunden lang lokale Wartezeiten.
+`observe_boost_sequence` vergleicht 45 Sekunden lang zusätzlich die
+[Zeitfenster für die Intensivlüftung](docs/DIAGNOSTICS.md#vier-zeitfenster-für-die-intensivlüftung).
+Bei beiden bleibt die Anlage unverändert.
+
+**Vor Update und Rückweg.** Pausiere betroffene Automationen und kläre
+[offene Aufträge](#wenn-eine-änderung-offen-bleibt). Schließe P2-Aufnahmen
+ab und exportiere die Diagnosedaten. Stoppe eine T300-Aufnahme mit
+`proxon_hesp.stop_t300_acquisition`. Sichere bei einem Dateifehler vor
+dem Neuladen die Belege aus dem Arbeitsspeicher mit
+[`proxon_hesp.read_t300_acquisition`](docs/T300.md#begrenzte-registerdiagnose).
+Prüfe die [Sicherung](docs/CONTROL_UPGRADE.md#vor-dem-neuladen) der T300-Dateien,
+der HA-Konfiguration, des Verlaufs und der aktuellen Auftragsjournale.
+Behalte beim Rückweg die neuesten Journale beider Geräte.
+
+Updates erscheinen unter **Einstellungen → Updates**. Behalte die bestehenden
+Einträge und starte HA nach einem Integrationsupdate neu. Vergleiche
+[Geräte, Rechte, Zähler und Verlauf](docs/CONTROL_UPGRADE.md#nach-jedem-wechsel),
+bevor du die Automationen wieder aktivierst.
+
+**Wechsel von 0.19.0 auf 0.19.1.** Die Empfangsprüfung funktioniert weiter mit
+`config_entry_id` allein. Beim [Rückweg auf 0.19.0](docs/CONTROL_UPGRADE.md#zurück-auf-0190)
+entferne `observe_readiness` und `observe_boost_sequence` auch bei `false`
+und deaktiviere Auswertungen von `readiness`. Lade nach jedem Wechsel die
+geöffneten Dashboards vollständig neu.
+
+**Wechsel von 0.18.1 auf 0.19.x.** Prüfe Automationen für den
+P2-Betriebsartwechsel und die T300-Uhrminute. Beim
+[Rückweg auf 0.18.1](docs/CONTROL_UPGRADE.md#rückweg-vorbereiten)
+können alte Freigaben dafür wieder wirken. Entziehe vorher das Recht
+**Betriebsart (Wechsel nur am BDE)** und schalte beide Uhrenautomatiken der P2 aus.
+0.18.1 kennt die P2-Auftragssperren noch nicht.
+
+**Ältere T300-Installation.** Sobald das Auftragsjournal für D01 einen
+Ausgangs- oder Zielwert wie 43,1 °C enthält, kann 0.17.2b16 den Eintrag
+nicht mehr laden. Behalte das Journal und verwende eine Version mit
+Zehntelgrad-Unterstützung.
+
+### Weitere Änderungen in 0.19.1
+
+- Die [Zeit der Intensivlüftung](docs/GETTING_STARTED.md#zeit-der-intensivlüftung-anzeigen)
+  steht direkt in den Attributen des Schalters, auch ohne zusätzliche Zeitsensoren.
+
+- In Eco Winter zeigt der [Luftstufenvergleich](docs/GETTING_STARTED.md#luftstufen-vergleichen)
+  bei bestätigter Auswahl zusätzlich, ob Anforderung und Reglerstufe zur gespeicherten Stufe passen.
+- In **Erweitert** zeigt der optionale T300-Sensor **Letzte Uhrprüfung**
+  auch einen fehlgeschlagenen Versuch oder einen unplausiblen Verlauf der
+  Gerätezeit. Die beiden Messwerte behalten den Zeitpunkt des letzten
+  gültigen Vergleichs.
+- Nach dem erneuten Aktivieren einer Entität warten beide Gerätekarten
+  auf eine neue Meldung für diesen Wert. Andere Messwerte bleiben sichtbar.
+- Bei einem Dateifehler bleiben T300-Belege nach dem Neuladen desselben
+  Eintrags mit unveränderter Verbindung im laufenden HA-Prozess verfügbar.
+  Exportiere sie vor Neustart, Gerätewechsel oder Entfernen des Eintrags.
 
 ## Luftstromkarte fürs Dashboard
 

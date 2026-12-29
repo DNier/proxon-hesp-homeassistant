@@ -8,7 +8,6 @@ No device access, repairs, permission changes or creation of journal files.
 
 import argparse
 import json
-import os
 import stat
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,14 +26,17 @@ def _inventory(root: Path) -> dict:
         raise _Stop("invalid_directory")
     files = {}
     for path in root.iterdir():
+        name = path.name.casefold()
         for prefix, suffix in (
             ("t300-write-guard-created-", ".json"),
             ("t300-writes-", ".jsonl"),
         ):
-            if not (path.name.startswith(prefix) and path.name.endswith(suffix)):
+            if not (name.startswith(prefix) and name.endswith(suffix)):
                 continue
             entry = path.name[len(prefix) : -len(suffix)]
-            if not setup._ENTRY.fullmatch(entry):
+            if path.name != prefix + entry + suffix or not setup._ENTRY.fullmatch(
+                entry
+            ):
                 raise _Stop("invalid_entry")
             info = path.lstat()
             if not stat.S_ISREG(info.st_mode):
@@ -48,6 +50,9 @@ def _inventory(root: Path) -> dict:
             )
     if not files:
         raise _Stop("no_history")
+    # Even two complete pairs can collapse into one on the target volume.
+    if len({entry.casefold() for entry in files}) != len(files):
+        raise _Stop("ambiguous_entry")
     if any(len(pair) != 2 for pair in files.values()):
         raise _Stop("incomplete_pair")
     return files
@@ -60,27 +65,24 @@ class _Snapshot:
     state: guard._State
 
 
-def _snapshot(root: Path, entry: str) -> _Snapshot:
+def _snapshot(root: Path, entry: str, expected: dict) -> _Snapshot:
     # Validate exactly as the integration would, including file permissions,
     # typed legacy H201 events, identity, sequence and matching operation IDs.
     marker = root / f"t300-write-guard-created-{entry}.json"
-    binding = setup.stored_binding(marker, entry)
-    with os.fdopen(os.open(marker, setup._flags(os.O_RDONLY)), "rb") as handle:
-        raw = handle.read(setup._MAX_MARKER_BYTES + 1)
+    binding, raw, marker_identity = setup.stored_marker(marker, entry)
+    # A directory can be rotated away and back between inventories.
+    if marker_identity != expected[".json"][:2]:
+        raise _Stop("snapshot_changed")
     ledger = root / f"t300-writes-{entry}.jsonl"
     with guard._locked_snapshot(ledger) as (data, identity):
-        state = guard._replay(data, entry, binding, identity)
-    # Older generic parsers accept arbitrary reconciliation codes. Only
-    # these two outcomes are produced by the actual command paths.
-    for line in data.splitlines():
-        event = json.loads(line)
-        if event["kind"] == "reconciled":
-            result = event["result"]
-            if result["acknowledged"] or result["error_code"] not in (
-                "explicit_read_reconciliation",
-                "not_sent_preflight",
-            ):
-                raise _Stop("invalid_resolution")
+        if identity != expected[".jsonl"][:2]:
+            raise _Stop("snapshot_changed")
+        try:
+            state = guard._replay(data, entry, binding, identity)
+        except guard.WriteGuardError as exc:
+            if exc.code == "invalid_guard_reconciliation":
+                raise _Stop("invalid_resolution") from None
+            raise
     return _Snapshot(raw, data, state)
 
 
@@ -101,8 +103,8 @@ def _compare(reference: Path, candidate: Path) -> dict:
     reasons = set()
     added = before = after = resolved = 0
     for entry in sorted(first):
-        old = _snapshot(reference, entry)
-        new = _snapshot(candidate, entry)
+        old = _snapshot(reference, entry, first[entry])
+        new = _snapshot(candidate, entry, second[entry])
         if old.marker != new.marker:
             raise _Stop("marker_changed")
         if not new.ledger.startswith(old.ledger):

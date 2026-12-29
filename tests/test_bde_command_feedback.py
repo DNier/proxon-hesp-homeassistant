@@ -43,6 +43,14 @@ async def test_no_set_after_change_and_no_old_conflict_on_noop(change, hass, sig
     # satisfied service call must not present the old conflict as its own.
     await change.rotation(change.before)
     assert status(hass).attributes["conflict"] == signal
+    if signal == "mode":
+        # Only the next rotation has a target received under fresh Comfort.
+        assert hass.states.is_state(change.entity, "unavailable")
+        await change.rotation(change.before)
+    if signal == "duration":
+        # Regular cycles cannot resolve a direct 0195 conflict.
+        await change.receive(100 + change.turn * 4.9, reply(0x195, 30))
+    assert status(hass).attributes["conflict"] == signal
     context = Context()
     await hass.services.async_call(
         "switch",
@@ -64,6 +72,8 @@ async def test_conflict_after_write_is_durable_and_resolution_is_passive(change,
     await change.rotation(change.before)
     await change.rejected("cyclic_values")
     original = status(hass)
+    assert original.attributes["missing_confirmation"] == "cyclic_values"
+    assert "resolution" not in original.attributes
     assert original.attributes["conflict"] == "boost"
     assert change.session.diagnostics()["conflict"] == "boost"
     assert change.session.command_context is None
@@ -82,6 +92,8 @@ async def test_conflict_after_write_is_durable_and_resolution_is_passive(change,
     await hass.async_block_till_done()
     current = status(hass)
     assert current.state == "reconciled" and current.context.id != original.context.id
+    assert current.attributes["missing_confirmation"] == "cyclic_values"
+    assert current.attributes["resolution"] == "passive"
     assert current.attributes["conflict"] == "boost"
     reopened = BdeJournal()
     await reopened.open(hass, change.session.entry)

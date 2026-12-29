@@ -3,7 +3,10 @@
 import asyncio
 
 import pytest
+from homeassistant.helpers import entity_registry as er
 
+from custom_components.proxon_hesp import coordinator
+from custom_components.proxon_hesp.const import DOMAIN
 from custom_components.proxon_hesp.hesp.decoder import (
     BDE_BOOST_KEY,
     BDE_DURATION_KEY,
@@ -48,6 +51,128 @@ async def test_partial_flag_cannot_bridge_missing_rotation(hass, monkeypatch, cu
         await receive(121, flag(False))
         check(hass, "off", "off", "0")
         assert rt.diagnostics()["bde_boost_last_run"] is None
+        writer.write.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("first", "backdated"),
+    [
+        (reply(0x195, 30), flag(True)),
+        (reply(0x19A, True), flag(True)),
+        (reply(0x191, 3), flag(True)),
+        (flag(True), reply(0x195, 30)),
+    ],
+    ids=("preset", "direct-on", "comfort", "late-preset"),
+)
+async def test_backdated_receipt_between_timer_inputs_breaks_estimate(
+    hass, monkeypatch, first, backdated
+):
+    """The queue can hide a clock reversal inside two apparently fresh flags."""
+    async with replay(hass, monkeypatch, COMFORT, timers=True) as (
+        session,
+        writer,
+        receive,
+    ):
+        rt = session.runtime
+        await receive(105, flag(True))
+        rt.confirm_boost_start(104, 105, 30)
+        rt._notify()
+        await receive(109.1, first)
+        check(hass, "on", "active_estimated", "30")
+        # A newer dispatch time cannot fix the older receipt.
+        await queued(receive, monkeypatch, 109, backdated, 0.2)
+        check(hass, "on", "active_unknown", "unknown")
+        await receive(114, flag(True))
+        check(hass, "on", "active_unknown", "unknown")
+        await receive(119, flag(False))
+        assert rt.diagnostics()["bde_boost_last_run"] is None
+        check(hass, "off", "off", "0")
+        writer.write.assert_not_called()
+
+
+async def test_delayed_preset_cannot_restore_an_invalidated_readback(hass, monkeypatch):
+    async with replay(hass, monkeypatch, COMFORT, timers=True) as (
+        session,
+        writer,
+        receive,
+    ):
+        rt = session.runtime
+        timer = er.async_get(hass).async_get_entity_id(
+            "sensor", DOMAIN, "panel_bde_boost_timer"
+        )
+
+        def preset():
+            return hass.states.get(timer).attributes.get("preset_readback_minutes")
+
+        await receive(105, flag(True))
+        rt.confirm_boost_start(104, 105, 30)
+        await receive(106, DIRECT[BDE_DURATION_KEY])
+        assert preset() == 30
+        await receive(109.1, reply(0x195, 120))
+        assert preset() is None
+        # A newer dispatch time cannot rehabilitate an older delivery, even
+        # when the last valid value has already been removed.
+        for at in (109, 109.05):
+            await queued(receive, monkeypatch, at, DIRECT[BDE_DURATION_KEY], 0.2)
+            assert preset() is None
+            assert rt.diagnostics()[BDE_DURATION_KEY] is None
+            assert rt.bde_display.preset_expires_at is None
+            check(hass, "on", "active_unknown", "unknown")
+        await receive(110, DIRECT[BDE_DURATION_KEY])
+        assert preset() == 30
+        check(hass, "on", "active_unknown", "unknown")
+        writer.write.assert_not_called()
+
+
+@pytest.mark.parametrize("delay", [0, 0.1])
+async def test_queued_replies_predating_reference_selection_are_excluded(
+    hass, monkeypatch, delay
+):
+    async with replay(hass, monkeypatch, COMFORT, timers=True) as (
+        session,
+        writer,
+        receive,
+    ):
+        rt = session.runtime
+        rt.configure_p2_reference_display(False)
+
+        # Select the reference after feed_data but before HA consumes the
+        # bytes, even if both events have the same monotonic timestamp.
+        def reselect():
+            with monkeypatch.context() as patch:
+                patch.setattr(coordinator.time, "monotonic", lambda: 101 + delay)
+                rt.configure_p2_reference_display(True)
+
+        asyncio.get_running_loop().call_soon(reselect)
+        replies = b"".join(DIRECT.values())
+        before = rt.decoder.stats.bde_duration_replies
+        await receive(101, replies + flag(False))
+        assert rt.decoder.stats.bde_duration_replies == before + 1
+        assert all(rt.diagnostics()[key] is None for key in DIRECT)
+        assert "preset_readback_minutes" not in rt.boost_status()
+        check(hass, "off", "off", "0")
+        await receive(102, replies)
+        assert all(rt.diagnostics()[key]["age_seconds"] == 0 for key in DIRECT)
+        assert rt.boost_status()["preset_readback_minutes"] == 30
+        writer.write.assert_not_called()
+
+
+async def test_simultaneous_preset_and_flag_can_preserve_a_confirmed_run(
+    hass, monkeypatch
+):
+    async with replay(hass, monkeypatch, COMFORT, timers=True) as (
+        session,
+        writer,
+        receive,
+    ):
+        rt = session.runtime
+        await receive(105, flag(True))
+        rt.confirm_boost_start(104, 105, 30)
+        rt._notify()
+        await queued(receive, monkeypatch, 110, reply(0x195, 30) + flag(True), 0.2)
+        check(hass, "on", "active_estimated", "30")
+        await receive(115, flag(False))
+        assert rt.diagnostics()["bde_boost_last_run"]["confirmed_start_minutes"] == 30
         writer.write.assert_not_called()
 
 
@@ -111,12 +236,17 @@ async def test_backlog_keeps_valid_bytes_without_dating_them(hass, monkeypatch):
         stats = rt.decoder.stats
         before = stats.bytes_received, stats.bde_duration_replies
         rt._reader.feed_data(raw)
-        rt._reader.feed_data(flag(True))
-        await asyncio.sleep(0)
+        with monkeypatch.context() as patch:
+            patch.setattr(coordinator.time, "monotonic", lambda: 101.2)
+            rt._reader.feed_data(flag(True))
+            await asyncio.sleep(0)
         assert stats.bytes_received == before[0] + len(raw) + len(flag(True))
         assert stats.bde_duration_replies == before[1] + 1
         assert all(rt.diagnostics()[key] is None for key in DIRECT)
         check(hass, "on", "active_unknown", "unknown")
+        # The last of the two callbacks rules out these earlier replies.
+        await queued(receive, monkeypatch, 101.1, raw, 0.2)
+        assert all(rt.diagnostics()[key] is None for key in DIRECT)
         await receive(106, raw + flag(False))
         check(hass, "off", "off", "0")
         assert all(rt.diagnostics()[key] is not None for key in DIRECT)

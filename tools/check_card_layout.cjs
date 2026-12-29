@@ -35,6 +35,8 @@ async function render({ width, dark, lang, phase }) {
   const online = phase !== "disconnect";
   const active = ["active", "idle", "return"].includes(phase);
   const stopped = phase === "idle";
+  const resync = phase === "resync";
+  const reactivated = phase === "reactivated";
   const now = Date.now();
   const iso = offset => new Date(now + offset).toISOString();
   document.documentElement.lang = lang;
@@ -77,7 +79,7 @@ async function render({ width, dark, lang, phase }) {
     fan_supply_rpm: stopped ? 0 : 1713, fan_extract_rpm: stopped ? 0 : 1764, controller_fan_level: 3,
     fan_supply_control_percent: stopped ? 0 : 52, fan_extract_control_percent: stopped ? 0 : 52,
     compressor_rpm: stopped ? 0 : 2314, compressor_command_percent: stopped ? 0 : 41,
-    filter_days: phase === "partial" ? 0 : 34,
+    filter_days: phase === "partial" || resync ? 0 : 34,
     bypass_status: "off", bde_green_led: "on", compressor_running: stopped ? "off" : "on",
     defrost_valve: "off", heat_cool_valve: "off",
   });
@@ -93,11 +95,49 @@ async function render({ width, dark, lang, phase }) {
     air.setConfig({ device_id: "air", show_switch_states: true });
     tank.setConfig({ device_id: "tank" });
   }
-  for (const card of window.cards) card.hass = {
+  const snapshot = {
     entities, states, connected: online, connection: { connected: online },
     language: lang, themes: { darkMode: dark }, config: { time_zone: "Europe/Berlin" },
     callService() { throw Error("A read-only card attempted a service call"); },
   };
+  for (const card of window.cards) {
+    card.hass = snapshot;
+    if (reactivated) {
+      // HA can remove a state before disabling its registry entry, then
+      // re-attach the very same object before the integration reports.
+      const id = card === air ? "sensor.sample_temperature_fresh" : "binary_sensor.sample_t300_compressor_relay";
+      const remaining = { ...states };
+      delete remaining[id];
+      card.hass = { ...snapshot, states: remaining };
+      card.hass = { ...snapshot, states: remaining, entities: {
+        ...entities, [id]: { ...entities[id], disabled_by: "user" },
+      } };
+      card.hass = snapshot;
+    }
+    if (resync) {
+      // Only the transport and one probe have returned. HA may still hold
+      // pre-disconnect objects, and a tank target can precede its forecast.
+      if (card === air) {
+        if (air.shadowRoot.querySelector(".filter-notice").hidden) throw Error("missing initial alert");
+        air.hass = { ...snapshot, states: { "binary_sensor.sample_connection": { state: "off" } } };
+        air.hass = { ...snapshot, states: { ...states,
+          "sensor.sample_last_valid_received": { state: iso(0) },
+          "sensor.sample_temperature_supply": { ...states["sensor.sample_temperature_supply"] },
+        } };
+      } else {
+        if (tank.shadowRoot.querySelector(".forecast").hidden) throw Error("missing initial estimate");
+        const target = "sensor.sample_t300_target_temperature";
+        tank.hass = { ...snapshot, states: { ...states, [target]: { ...states[target], state: "50" } } };
+      }
+    }
+    if (phase === "detached") {
+      // Reopening a dashboard may reuse the same elements and HA state objects.
+      card.remove();
+      card.hass = { ...snapshot, connected: false };
+      card.hass = { ...snapshot, states: { ...states } };
+      document.body.appendChild(card);
+    }
+  }
   const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
   await frame();
   await frame();
@@ -108,16 +148,20 @@ async function render({ width, dark, lang, phase }) {
 
   const errors = [];
   const check = (condition, name) => { if (!condition) errors.push(name); };
-  const known = active || phase === "partial";
-  check((x.querySelector(".diagram").dataset.receipt === "fresh") === known, "P2 receipt");
+  const known = active || phase === "partial" || reactivated;
+  check((x.querySelector(".diagram").dataset.receipt === "fresh") === (known || resync), "P2 receipt");
   check(x.querySelector(".filter-notice").hidden === (phase !== "partial"), "P2 filter warning");
   const freshAir = x.querySelector('[data-entity="outside_temperature"] .metric-value');
   check(freshAir.textContent.includes("°C") === active, "P2 T3");
-  check(x.querySelector('[data-entity="supply_temperature"] .metric-value').textContent.includes("°C") === known, "P2 T1");
+  check(x.querySelector('[data-entity="supply_temperature"] .metric-value').textContent.includes("°C") === (known || resync), "P2 T1");
   check(y.querySelector(".forecast").hidden === (!active || stopped), "T300 forecast");
-  check(y.querySelector(".status").dataset.ready === String(active), "T300 ready");
-  check(y.querySelector('[data-key="tank_middle"] strong').textContent.includes("°C") === known, "T300 tank");
-  for (const [root, expected] of [[x, known], [y, known || phase === "expired"]]) {
+  check(y.querySelector(".status").dataset.ready === String(active || resync || reactivated), "T300 ready");
+  if (reactivated) {
+    check(y.querySelector(".plot").dataset.compressor === "unknown", "cached T300 compressor");
+    check(y.querySelector('[data-key="compressor_relay"]').disabled, "old compressor details");
+  }
+  check(y.querySelector('[data-key="tank_middle"] strong').textContent.includes("°C") === (known || resync), "T300 tank");
+  for (const [root, expected] of [[x, known], [y, known || resync || phase === "expired"]]) {
     const motion = !matchMedia("(prefers-reduced-motion: reduce)").matches && expected && !stopped;
     const animations = root.querySelectorAll(".fan-blades, .duct-flow");
     check(animations.length === (root === x ? 4 : 1), "animation elements missing");
@@ -139,6 +183,13 @@ async function render({ width, dark, lang, phase }) {
       }
       seen.push([name, rect]);
       for (const item of [el, ...el.querySelectorAll("strong, span")]) {
+        // The two inline probes expose status to screen readers in a
+        // clipped 1px box. The same text is visible and measured on mobile.
+        if (item.classList.contains("metric-status") && item.clientWidth === 1 &&
+            getComputedStyle(item).clipPath === "inset(50%)") {
+          check(!item.closest('[aria-hidden="true"]') && !item.hidden, name + " hidden status");
+          continue;
+        }
         if (item.clientWidth) check(item.scrollWidth <= item.clientWidth + 1, name + " text overflow");
       }
     }
@@ -167,13 +218,17 @@ async function run(engine) {
       for (const theme of ["light", "dark"]) {
         for (const lang of ["de", "en"]) {
           await page.emulateMedia({ colorScheme: theme, reducedMotion: lang === "en" ? "reduce" : "no-preference" });
-          for (const phase of ["active", "idle", "partial", "expired", "restore", "disconnect", "return"]) {
+          for (const phase of ["active", "reactivated", "idle", "partial", "expired", "restore", "disconnect", "detached", "resync", "return"]) {
             const id = [name, viewport, width, theme, lang, phase].join("-");
             const issues = await page.evaluate(render, { width, dark: theme === "dark", lang, phase });
+            if (phase === "resync" && lang === "de") {
+              const probes = page.getByRole("button", { name: /Vor (Verdampfer|Verflüssiger).*Keine Daten/ });
+              if (await probes.count() !== 2) issues.push("missing accessible probe status");
+            }
             count++;
             if (issues.length) errors.push(id + ": " + issues.join(", "));
             if (captures && [304, 374, 490, 766, 1000].includes(width) && lang === "de" &&
-                ["active", "partial", "disconnect"].includes(phase)) {
+                ["active", "partial", "disconnect", "resync"].includes(phase)) {
               await page.locator("body").screenshot({ path: path.join(output, id + ".png") });
             }
           }

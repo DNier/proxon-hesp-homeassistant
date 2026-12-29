@@ -23,7 +23,7 @@ _REQUEST = bytes.fromhex("118000e100000004")
 _STATUS = bytes.fromhex("2240000802000008")
 _FIELDS = {_MODE, _TARGET, _BOOST, _REQUEST, _STATUS}
 # Match the lifetime of the regular inputs to FanObservation.comparison.
-_ECO_FEEDBACK = {_MODE, _BOOST, _REQUEST, _STATUS}
+_FAN_FEEDBACK = {_MODE, _BOOST, _REQUEST, _STATUS}
 _VALVES = bytes.fromhex("2240006c00000008")
 _RPM = bytes.fromhex("2240001c05000008")
 _REFERENCE_FIELDS = _FIELDS | {_VALVES, _RPM}
@@ -39,6 +39,22 @@ class _ComfortContext:
     status: bytes
     valves: bytes
     running: bool
+
+
+@dataclass(frozen=True, slots=True)
+class _CycleStart:
+    """Bounds of the read(s) containing one checksum-verified 02D9."""
+
+    first: float
+    complete: float
+
+    def follows(self, prior: _CycleStart, minimum: float, maximum: float) -> bool:
+        # A split can hide either a short or a long interval. Require the
+        # whole range to qualify rather than dating the frame at its checksum.
+        return (
+            self.first - prior.complete >= minimum
+            and self.complete - prior.first <= maximum
+        )
 
 
 @dataclass(frozen=True)
@@ -116,8 +132,8 @@ class BdeRecovery(P2Sequence):
         self._received: float | None = None
         self._partial_at: float | None = None
         self._feedback_at: dict[bytes, float] = {}
-        self._matches: deque[float] = deque(maxlen=3)
-        self._start: float | None = None
+        self._matches: deque[_CycleStart] = deque(maxlen=3)
+        self._start: _CycleStart | None = None
         self._values: dict[bytes, bytes] = {}
         self._last: Snapshot | None = None
 
@@ -130,19 +146,16 @@ class BdeRecovery(P2Sequence):
             and self._received is not None
             and 0 <= now - self._received <= 1.5
             and self._start is not None
-            and 13 <= self._start - self._matches[0] <= 17
-            and 0 <= now - self._start <= 6.5
+            and self._start.follows(self._matches[0], 13, 17)
+            and 0 <= now - self._start.first <= 6.5
             and self._last is not None
-            # Unrelated frames keep the link alive, not the Eco comparison.
-            and (
-                self._last.mode != "eco_winter"
-                or now - min(self._feedback_at.values()) < MAX_SOURCE_AGE
-            )
+            # Unrelated frames keep the link alive, not the fan comparison.
+            and now < min(self._feedback_at.values()) + MAX_SOURCE_AGE
             # A late partial frame may keep the link fresh but not the last
             # complete context. Bound even its earliest possible source.
             and (
                 self._last.context is None
-                or now - self._matches[-1] <= MAX_COMPLETE_FAN_SOURCE_AGE
+                or now - self._matches[-1].first <= MAX_COMPLETE_FAN_SOURCE_AGE
             )
         ):
             if self._stored is not None:
@@ -155,7 +168,7 @@ class BdeRecovery(P2Sequence):
         if self._start is None:
             return False
         at = round(now * 1e9)
-        elapsed = at - round(self._start * 1e9)
+        elapsed = at - round(self._start.complete * 1e9)
         if self._reply_ns is not None:
             if not reply_close(data, elapsed, at - self._reply_ns):
                 raise ValueError("Missing or ambiguous end of Eco reply")
@@ -230,10 +243,12 @@ class BdeRecovery(P2Sequence):
             return None
         for index, frame in enumerate(frames):
             header = frame[:8]
+            received = first_at if index == 0 else now
             if header == CYCLE_START:
+                start = _CycleStart(received, now)
                 if self._start is not None:
                     snapshot = _snapshot(self._values)
-                    if not 3.5 <= now - self._start <= 6.5:
+                    if not start.follows(self._start, 3.5, 6.5):
                         snapshot = None
                     if snapshot is None or snapshot != self._last:
                         self._matches.clear()
@@ -241,13 +256,13 @@ class BdeRecovery(P2Sequence):
                     if snapshot is not None:
                         self._matches.append(self._start)
                     self._last = snapshot
-                self._start = now
+                self._start = start
                 self._values.clear()
             elif header in fields and self._start is not None:
                 self._values[header] = frame[8:-2]
-                if header in _ECO_FEEDBACK:
+                if header in _FAN_FEEDBACK:
                     # The end of a split frame cannot renew its first byte.
-                    self._feedback_at[header] = first_at if index == 0 else now
+                    self._feedback_at[header] = received
                 # A partially received next cycle may already contradict a
                 # manual comparison, including in the same TCP receive.
                 if self._last and not self._matches_last(header):

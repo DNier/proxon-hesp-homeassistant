@@ -96,7 +96,11 @@ def _intent(value):
             checked = minute_intent(value["expected_words"], value["requested_raw"])
         except ValueError:
             _fail("invalid_guard_clock_intent")
-        if value != checked.guard_intent() or type(value["address"]) is not int:
+        if (
+            value != checked.guard_intent()
+            or type(value["address"]) is not int
+            or type(value["before_raw"]) is not int
+        ):
             _fail("invalid_guard_clock_intent")
         return copy.deepcopy(value)
     if type(value) is not dict or value.keys() != {
@@ -189,6 +193,14 @@ def _result(value, pending, kind):
         or value["after_raw"] != pending["intent"]["requested_raw"]
     ):
         _fail("unverified_guard_result")
+    # Neither a fresh observation nor cancellation before dispatch is a
+    # write acknowledgement. An arbitrary failure code cannot close a lock.
+    # Both paths may observe a value different from the one requested.
+    if kind == "reconciled" and (
+        value["acknowledged"]
+        or error not in ("explicit_read_reconciliation", "not_sent_preflight")
+    ):
+        _fail("invalid_guard_reconciliation")
     return copy.deepcopy(value)
 
 

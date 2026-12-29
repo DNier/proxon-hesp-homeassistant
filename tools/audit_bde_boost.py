@@ -1,11 +1,16 @@
 """Audit intensive ventilation in local HA exports. No device access.
 
-Windows are independent, so overlapping exports count repeatedly. Only
-distinct_utc counts exact UTC receipts across exports, with runs keyed by
-first ON and subsequent first OFF. Times belong to chunks completing frames.
+Windows are independent, so overlapping exports count repeatedly. Both
+distinct_utc and duration_by_utc use exact UTC receipts across exports, with
+runs keyed by first ON and subsequent first OFF. Times refer to the chunks
+completing frames.
 A duration candidate is a recent panel observation. It does not establish
 the selected timer or an automatic stop.
+duration_comparisons compares a separately received preset with the full
+flag interval. A split flag cannot supply either boundary or bridge a gap.
 The runtime bounds bracket transitions between consecutive 01F8 reports.
+Use original receipt precision for the bounds. When the snapshot includes
+both elapsed time and UTC, neither clock may bridge a missed rotation.
 
 preset_observations retains the last direct 0195 reply before a start
 separately from the last reply during that run. Compare next_before only
@@ -17,9 +22,15 @@ different context for the same receipt, so never sum them across rows.
 import argparse
 import json
 from collections import Counter, defaultdict
+from dataclasses import dataclass, field
 from pathlib import Path
 
-from custom_components.proxon_hesp.hesp.decoder import intensive_flag
+from custom_components.proxon_hesp.boost_timing import RunPresets
+from custom_components.proxon_hesp.hesp.decoder import (
+    BDE_BOOST_MINUTES,
+    decode_bde_boost,
+    intensive_flag,
+)
 from tools.audit_p2_clock import _chunks, _timestamp
 from tools.frame_observations import frames
 from tools.inventory_capture import inventory
@@ -37,18 +48,45 @@ class _PresetObservations:
         "replies": ("phase", "code"),
         "starts": ("before",),
         "complete_runs": ("before", "last_during"),
+        "duration_comparisons": ("basis", "minutes", "result", "during"),
         "next_starts": ("before", "last_during", "next_before"),
     }
 
     def __init__(self):
         self.counts = Counter()
         self.distinct = defaultdict(set)
+        self.undated_runs = 0
 
     def add(self, group, labels, times):
         key = (group, labels)
         self.counts[key] += 1
         if None not in times:
             self.distinct[key].add(times)
+        elif group == "duration_comparisons":
+            self.undated_runs += 1
+
+    def duration_by_utc(self):
+        """Count each pair once, without merging evidence between exports."""
+        results = defaultdict(set)
+        for key in self.counts:
+            group, labels = key
+            if group != "duration_comparisons":
+                continue
+            for times in self.distinct[key]:
+                results[times].add(labels)
+        counts = Counter()
+        for labels in results.values():
+            if len(labels) != 1:
+                counts["mixed_context"] += 1
+            else:
+                (comparison,) = labels
+                _, _, result, _ = comparison
+                counts[result] += 1
+        return {
+            "unique_runs": len(results),
+            "results": dict(sorted(counts.items())),
+            "windows_without_utc": self.undated_runs,
+        }
 
     def export(self):
         rows = {group: [] for group in self.fields}
@@ -71,92 +109,218 @@ def _code(payload):
     return "observed_30" if value == 30 else f"unconfirmed_{value}"
 
 
+def _intervals(first, last):
+    """Compare exact microseconds on each available time axis."""
+    yield last["elapsed_us"] - first["elapsed_us"]
+    if first["utc"] is not None and last["utc"] is not None:
+        yield last["utc"] - first["utc"]
+
+
+@dataclass(slots=True)
+class _Run:
+    preceding_off: dict
+    first_on: dict
+    before: str
+    dated_preset: bool
+    samples: RunPresets = field(default_factory=RunPresets)
+
+    def compare(self, last_on, first_off, split_signal, last_during):
+        if last_during == "ambiguous":
+            self.samples.observe(None)
+        # Compare each clock separately before rounding the interval for
+        # display. Mixed availability of UTC must not hide a missing bound.
+        bounds = []
+        edges = self.preceding_off, self.first_on, last_on, first_off
+        if (
+            split_signal < self.preceding_off["index"]
+            and len({edge["utc"] is None for edge in edges}) == 1
+        ):
+            for low_us, high_us in zip(
+                _intervals(self.first_on, last_on),
+                _intervals(self.preceding_off, first_off),
+                strict=True,
+            ):
+                bounds.append((low_us / 1_000_000, high_us / 1_000_000))
+        return self.samples.compare(
+            BDE_BOOST_MINUTES if self.dated_preset else None, None, bounds
+        )
+
+
+def _observe_code(previous, now, code):
+    """Do not resolve conflicting replies by file order within one receipt."""
+    if (
+        previous is not None
+        and previous[1] != code
+        and min(_intervals(previous[0], now)) <= 0
+    ):
+        code = "ambiguous"
+    return now, code
+
+
+def _close_phase(reply, now):
+    """A direct transition sharing either timestamp ends attribution early."""
+    if reply is not None and min(_intervals(reply[0], now)) <= 0:
+        return reply[0], "ambiguous"
+    return reply
+
+
 def _last_code(reply, end, *, after=None):
     if reply is None:
         return "missing"
     stamp, code = reply
-    if stamp == end or stamp == after:
+    if min(_intervals(stamp, end)) <= 0 or (
+        after is not None and min(_intervals(after, stamp)) <= 0
+    ):
         return "ambiguous"
-    if after is None and end - stamp >= PRESET_MS:
+    if after is None and max(_intervals(stamp, end)) >= PRESET_MS * 1000:
         return "missing"
     return code
 
 
-def _segments(chunks, counts):
+def _segments(chunks, counts, *, precise=False):
     """Break before framing, so a partial telegram cannot span a receive gap."""
     elapsed = "elapsed_ms" in chunks[0]
     start = previous = _timestamp(chunks[0], elapsed)
+    previous_utc = None
     batch = []
     for chunk in chunks:
         stamp = _timestamp(chunk, elapsed)
         if stamp < previous:
             raise ValueError("Unordered capture")
-        if stamp - previous > ROTATION_MS * 1000:
-            counts["receive_gaps"] += 1
-            yield batch
-            batch = []
-        previous = stamp
         utc = stamp
         if elapsed:
             utc = _timestamp(chunk, False) if "received_utc" in chunk else None
-        batch.append(
-            {"elapsed_ms": (stamp - start) // 1000, "hex": chunk["hex"], "utc": utc}
-        )
+        gap = stamp - previous
+        if precise and utc is not None and previous_utc is not None:
+            if utc < previous_utc:
+                raise ValueError("Unordered UTC receipts")
+            gap = max(gap, utc - previous_utc)
+        # A missing UTC sample could hide a long interval between two
+        # otherwise regular elapsed-time reports. Start over on either edge.
+        clock_changed = precise and (utc is None) != (previous_utc is None)
+        if batch and (clock_changed or gap > ROTATION_MS * 1000):
+            counts["receive_gaps"] += 1
+            yield batch
+            batch = []
+        previous, previous_utc = stamp, utc
+        item = {"elapsed_ms": (stamp - start) // 1000, "hex": chunk["hex"], "utc": utc}
+        if precise:
+            item["elapsed_us"] = stamp - start
+        batch.append(item)
     yield batch
 
 
 def _scan(batch, counts, routes, runs, distinct, observations):
     """Consume only checksum-checked frames in wire order, never mix routes."""
-    report = inventory(batch, include_frame_observations=True)
-    # Inventory reports whole milliseconds. Exclude ambiguous UTC matches.
-    receipts = {}
-    for chunk in batch:
-        ms, utc = chunk["elapsed_ms"], chunk["utc"]
-        if receipts.setdefault(ms, utc) != utc:
-            receipts[ms] = None
+    # Inventory carries a single integer per completing chunk. Use its index
+    # to recover both clocks without merging receipts in the same millisecond.
+    indexed = [{"elapsed_ms": i, "hex": chunk["hex"]} for i, chunk in enumerate(batch)]
+    report = inventory(indexed, include_frame_observations=True)
+    # A completion timestamp cannot date a split frame. Keep the existing
+    # completion-based counts, but require intact evidence for the comparison.
+    offset = 0
+    for i, chunk in enumerate(batch):
+        chunk["index"] = i
+        chunk["offset"] = offset
+        chunk["size"] = len(bytes.fromhex(chunk["hex"]))
+        offset += chunk["size"]
+    parsed = 0
+    split_signal = uncertain_preset = -1
     skipped = 0
-    state = last = start = preset = during = completed = None
+    off_since = None
+    state = last = start = preset = during = completed = leading = None
     for row in frames(report):
-        now = row["elapsed_ms"]
-        utc = receipts[now]
+        now = batch[row["elapsed_ms"]]
+        size = row["payload_bytes"] + 10
+        split = parsed + row["unparsed_bytes_before"] < now["offset"]
+        parsed += size
+        utc = now["utc"]
         if row["unparsed_bytes_before"] != skipped:
             counts["framing_breaks"] += 1
             skipped = row["unparsed_bytes_before"]
-            state = last = start = preset = during = completed = None
+            state = last = start = preset = during = completed = leading = None
+        if row["header"] == "124000" and row["dp"] == 0x019A:
+            if split:
+                split_signal = now["index"]
+            # Like BoostTiming, keep 01F8 as the only source of edges.
+            # A direct reversal can hide a whole stop and restart.
+            direct = decode_bde_boost(bytes.fromhex(row["payload_hex"]))
+            if direct is None or (leading is not None and direct != leading):
+                state = last = start = preset = during = completed = leading = None
+            elif state is not None and direct != state:
+                if leading is None:
+                    if state:
+                        during = _close_phase(during, now)
+                    else:
+                        preset = _close_phase(preset, now)
+                leading = direct
+            continue
         if row["dp"] == 0x0195:
             routes[row["identity"]] += 1
             if row["header"] == "124000":
                 # Only one byte equal to 30 is supported by P2 evidence.
                 code = _code(row["payload_hex"])
                 known = code == "observed_30"
+                if split or now["size"] != size:
+                    uncertain_preset = now["index"]
                 counts["bde_30min" if known else "bde_unmapped"] += 1
                 if known and utc is not None:
                     distinct["bde_30min"].add(utc)
                 phase = "unassigned"
-                if last is not None and now - last <= ROTATION_MS:
+                # Between a leading 019A and its matching 01F8, a preset
+                # belongs to neither the previous phase nor the next one.
+                if (
+                    leading is None
+                    and last is not None
+                    and max(_intervals(last, now)) <= ROTATION_MS * 1000
+                ):
                     phase = "on" if state else "off"
                     if not state:
-                        preset = (now, code)
+                        preset = _observe_code(preset, now, code)
+                        # Re-establish OFF before accepting a new preset.
+                        # An intact OFF after this answer cannot date it.
+                        if last["index"] <= split_signal:
+                            uncertain_preset = now["index"]
+                        # The first OFF and its bundled preset have no
+                        # independent timestamps, including after a reset.
+                        if min(_intervals(off_since, now)) <= 0:
+                            preset = (now, "ambiguous")
                     elif start is not None:
-                        during = (now, code)
+                        during = _observe_code(during, now, code)
+                        start.samples.observe(
+                            BDE_BOOST_MINUTES
+                            if known
+                            and uncertain_preset < now["index"]
+                            and min(_intervals(start.first_on, now)) > 0
+                            else None
+                        )
                 observations.add("replies", (phase, code), (utc,))
             continue
         if row["header"] != "118000" or row["dp"] != 0x01F8:
             continue
+        if split:
+            split_signal = now["index"]
         if row["identity"] != "118000/0x01F8/4":
             # A checksum-valid but unusable flag can hide an intervening edge.
             counts["invalid_flag_lengths"] += 1
-            state = last = start = preset = during = completed = None
+            state = last = start = preset = during = completed = leading = None
             continue
         active = intensive_flag(bytes.fromhex(row["payload_hex"]))
         if active is None:
             counts["invalid_flag_values"] += 1
-            state = last = start = preset = during = completed = None
+            state = last = start = preset = during = completed = leading = None
             continue
         counts["on_reports" if active else "off_reports"] += 1
-        if last is not None and not 0 < now - last <= ROTATION_MS:
+        if leading is not None and active != leading:
+            state = last = start = preset = during = completed = None
+        leading = None
+        if last is not None and not all(
+            0 < gap <= ROTATION_MS * 1000 for gap in _intervals(last, now)
+        ):
             counts["flag_timing_breaks"] += 1
             state = start = preset = during = completed = None
+        if not active and state is not False:
+            off_since = now
         if state is False and active:
             counts["starts"] += 1
             before = _last_code(preset, now)
@@ -170,23 +334,30 @@ def _scan(batch, counts, routes, runs, distinct, observations):
                 distinct["starts"].add(utc)
                 if candidate:
                     distinct["starts_with_30min_candidate"].add(utc)
-            start = (last, now, before)
+            dated = candidate and preset[0]["index"] > max(
+                split_signal, uncertain_preset
+            )
+            start = _Run(last, now, before, dated)
             preset = during = completed = None
         elif state is True and not active:
             counts["stops"] += 1
             if start is not None:
-                last_off, first_on, before = start
-                candidate = before == "observed_30"
-                labels = (before, _last_code(during, now, after=first_on))
-                times = (receipts[first_on], utc)
+                candidate = start.before == "observed_30"
+                labels = (start.before, _last_code(during, now, after=start.first_on))
+                times = (start.first_on["utc"], utc)
                 completed = (labels, times)
                 observations.add("complete_runs", labels, times)
+                comparison = start.compare(last, now, split_signal, labels[1])
+                fields = observations.fields["duration_comparisons"]
+                observations.add(
+                    "duration_comparisons", tuple(comparison[k] for k in fields), times
+                )
                 # Last ON - first ON through first OFF - preceding OFF.
-                runs[candidate, last - first_on, now - last_off] += 1
-                if candidate and receipts[first_on] is not None and utc is not None:
-                    distinct["complete_runs_with_30min_candidate"].add(
-                        (receipts[first_on], utc)
-                    )
+                low = last["elapsed_us"] - start.first_on["elapsed_us"]
+                high = now["elapsed_us"] - start.preceding_off["elapsed_us"]
+                runs[candidate, low, high] += 1
+                if candidate and None not in times:
+                    distinct["complete_runs_with_30min_candidate"].add(times)
                 start = during = None
         last, state = now, active
 
@@ -226,19 +397,20 @@ def audit(paths: list[Path], source: str = "passive") -> dict:
             counts["empty"] += 1
             continue
         counts["captures"] += 1
-        for batch in _segments(chunks, counts):
+        for batch in _segments(chunks, counts, precise=True):
             _scan(batch, counts, routes, runs, distinct, observations)
     return {
         **counts,
         "distinct_utc": {key: len(times) for key, times in distinct.items()},
         "0195_by_route_dp_bytes": dict(sorted(routes.items())),
         "preset_observations": observations.export(),
+        "duration_by_utc": observations.duration_by_utc(),
         "complete_runs": runs.total(),
         "runs": [
             {
                 "preset_30min_candidate": known,
-                "min_seconds": low / 1000,
-                "max_seconds": high / 1000,
+                "min_seconds": low / 1_000_000,
+                "max_seconds": high / 1_000_000,
                 "count": n,
             }
             for (known, low, high), n in sorted(runs.items())

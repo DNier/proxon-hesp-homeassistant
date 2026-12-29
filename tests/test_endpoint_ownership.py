@@ -334,6 +334,9 @@ async def test_duplicate_after_boost_pre_reads_aborts_before_set(hass, change):
 async def test_clock_rechecks_endpoint_after_reservation(
     hass, freezer, monkeypatch, tmp_path
 ):
+    monkeypatch.setattr(
+        "custom_components.proxon_hesp.hesp.transport.select", lambda *_: ([], [], [])
+    )
     hass.config.config_dir = str(tmp_path)
     freezer.move_to("2026-09-23T12:25:55+00:00")
     await hass.config.async_set_time_zone("Europe/Berlin")

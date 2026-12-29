@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import struct
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import datetime
@@ -18,6 +19,7 @@ from custom_components.proxon_hesp import (
     coordinator,
     event_capture,
 )
+from custom_components.proxon_hesp.bde_journal import BdeJournal
 from custom_components.proxon_hesp.const import DOMAIN
 from custom_components.proxon_hesp.hesp import bde_window, transport
 from tests.test_bde_control_entities import GRANTS, REF, create_entry, ids
@@ -38,6 +40,8 @@ def cycle(state):
     frames[0] = TRIGGER
     frames[1] = NEXT
     frames[31] = frame("224000", 0x6C, b"\x25\0\0\0")
+    rpm = 2450 if state.boost else 1740
+    frames[74] = frame("224000", 0xC9, struct.pack("<ff", rpm, rpm + 20))
     frames[97] = frame("108000", 0x2D9, b"\x01\0")
     for pos, (_, raw) in zip(
         (34, 53, 59, 66, 67, 69, 76), state.telemetry(), strict=True
@@ -47,7 +51,7 @@ def cycle(state):
 
 
 @asynccontextmanager
-async def replay(hass, monkeypatch, before, *, timers=False):
+async def replay(hass, monkeypatch, before, *, timers=False, prior_boost=None):
     # Only the fingerprint of the synthetic traffic differs from a field cycle.
     initial = cycle(before)
     ident = b"".join(f[:-2] if f[0] == 0x10 else f[:8] for f in initial)
@@ -59,6 +63,7 @@ async def replay(hass, monkeypatch, before, *, timers=False):
     sock = object()
     writer.get_extra_info.return_value = sock
     monkeypatch.setattr(bde_session, "select", Mock(return_value=([], [sock], [])))
+    monkeypatch.setattr(transport, "select", Mock(return_value=([], [], [])))
     now = 100.0
     monkeypatch.setattr(bde_session, "time", SimpleNamespace(monotonic=lambda: now))
     monkeypatch.setattr(transport, "time", bde_session.time)
@@ -76,6 +81,9 @@ async def replay(hass, monkeypatch, before, *, timers=False):
 
     monkeypatch.setattr(capture, "datetime", CaptureDateTime)
     monkeypatch.setattr(event_capture, "datetime", CaptureDateTime)
+    # A simulated rotation takes 4.9 s on both clocks. Real pytest runtime
+    # would otherwise break the passive series at every 80 ms interval.
+    monkeypatch.setattr(bde_session, "wall_time", lambda: 1_700_000_000 + now)
 
     @asynccontextmanager
     async def receiver(host, port, writer_callback):
@@ -85,6 +93,11 @@ async def replay(hass, monkeypatch, before, *, timers=False):
 
     monkeypatch.setattr(coordinator, "open_receiver", receiver)
     entry = create_entry(hass, {REF: True, GRANTS["boost"]: True})
+    if prior_boost is not None:
+        # Simulate a restart after reservation, before recording the outcome.
+        old = BdeJournal()
+        await old.open(hass, entry)
+        await old.reserve(entry, "boost", prior_boost, not prior_boost)
     if timers:
         for key in ("bde_boost_timer", "bde_boost_remaining"):
             er.async_get(hass).async_get_or_create(
@@ -97,6 +110,11 @@ async def replay(hass, monkeypatch, before, *, timers=False):
     async def receive(at, raw, *, final=False):
         nonlocal now
         now = at
+        # Virtual time advances directly to a delivery. Exercise the final
+        # timer callback before the receiver acquires those bytes.
+        if raw is not None and (lead := runtime._bde_session._lead):
+            lead.timer.cancel()
+            lead.sample()
         if raw is None:
             disconnected = asyncio.Event()
             unsubscribe = runtime.listen(
@@ -132,12 +150,22 @@ async def replay(hass, monkeypatch, before, *, timers=False):
 
 
 @pytest.mark.parametrize(
-    ("before", "after", "interrupted"),
-    [(COMFORT, BOOST, False), (BOOST, COMFORT, False), (COMFORT, BOOST, True)],
-    ids=("turn-on", "turn-off", "panel-change-before-set"),
+    ("before", "after", "interrupted", "prior_conflict"),
+    [
+        (COMFORT, BOOST, False, False),
+        (BOOST, COMFORT, False, False),
+        (BOOST, COMFORT, False, True),
+        (COMFORT, BOOST, True, False),
+    ],
+    ids=(
+        "turn-on",
+        "turn-off",
+        "turn-off-after-preset-conflict",
+        "panel-change-before-set",
+    ),
 )
 async def test_boost_service_replay(
-    hass, monkeypatch, tmp_path, before, after, interrupted
+    hass, monkeypatch, tmp_path, before, after, interrupted, prior_conflict
 ):
     hass.config.config_dir = str(tmp_path)
     async with replay(hass, monkeypatch, before, timers=True) as (
@@ -156,6 +184,9 @@ async def test_boost_service_replay(
         desired = "on" if after.boost else "off"
         initial = "on" if before.boost else "off"
         assert hass.states.is_state(entity, initial)
+        if prior_conflict:
+            # An actual change checks 0195 again before it can send 019A.
+            await receive(100, reply(0x195, 60))
 
         async def command():
             await hass.services.async_call(

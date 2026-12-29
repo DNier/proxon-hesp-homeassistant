@@ -9,6 +9,7 @@ from custom_components.proxon_hesp.hesp.bde_timing import BdeTiming
 from custom_components.proxon_hesp.hesp.bde_window import (
     MIN_ISOLATED_RECEIVES,
     BdeWindow,
+    DeliveryWindow,
 )
 from custom_components.proxon_hesp.hesp.checksum import checksum
 
@@ -66,6 +67,81 @@ def qualified(cycle):
 def test_unknown_but_repeatable_cycle_is_rejected():
     with pytest.raises(ValueError, match="cycle"):
         _feed(BdeWindow(), _synthetic_cycle(), 0, 98)
+
+
+def test_only_immutable_isolated_frames_share_one_integrity_check(cycle, monkeypatch):
+    gate = DeliveryWindow()
+    calls = []
+    split = BdeWindow._split
+
+    def counted(self, data):
+        calls.append(data)
+        return split(self, data)
+
+    monkeypatch.setattr(BdeWindow, "_split", counted)
+    for i, (data, expected, checks) in enumerate(
+        [
+            (TRIGGER, [TRIGGER], 1),
+            (NEXT[:3], [], 2),
+            (NEXT[3:] + cycle[2], [NEXT, cycle[2]], 2),
+            (cycle[3] + cycle[4], cycle[3:5], 2),
+            (bytearray(cycle[5]), [cycle[5]], 2),
+            (cycle[6], [cycle[6]], 1),
+        ]
+    ):
+        calls.clear()
+        assert gate.feed(data, _time(i) + 0.0001, _time(i)) == expected
+        assert calls == [data] * checks
+        assert not gate.ready
+        assert gate.at_frame_boundary == (i != 1)
+
+
+@pytest.mark.parametrize("cut", range(1, len(TRIGGER)))
+def test_both_clocks_match_standalone_windows_after_fragment(cycle, cut):
+    gate, delivery, dispatch = DeliveryWindow(), BdeWindow(), BdeWindow()
+
+    def compare(data, at):
+        now = at + 0.0003
+        observed = gate.feed(data, now, at)
+        assert observed == delivery.feed(data, at) == dispatch.feed(data, now)
+        assert gate.ready == delivery.ready == dispatch.ready
+        assert gate.pending == delivery.pending == dispatch.pending
+        assert gate.at_frame_boundary == delivery.at_frame_boundary
+        assert gate.at_frame_boundary == dispatch.at_frame_boundary
+        assert gate.silence_deadline_ns == dispatch.silence_deadline_ns
+
+    for i in range(393):
+        compare(cycle[i % 98], _time(i))
+    assert gate.ready
+    for window in (gate, delivery, dispatch):
+        window.expect(REPLY[:8])
+    compare(REPLY, _time(392) + 0.021)
+    for i in range(393, 490):
+        compare(cycle[i % 98], _time(i))
+    compare(TRIGGER[:cut], _time(490))
+    compare(TRIGGER[cut:], _time(490) + 0.001)
+    assert not gate.ready
+    for i in range(491, 883):
+        compare(cycle[i % 98], _time(i))
+    assert gate.ready
+
+
+@pytest.mark.parametrize("fault", ["corrupt", "delivery", "dispatch"])
+def test_shared_frame_still_rejects_bad_integrity_or_either_late_reply(cycle, fault):
+    gate = DeliveryWindow()
+    # A queued trigger makes a late arrival look timely on the dispatch clock.
+    queue = 0.0005 if fault == "delivery" else 0
+    for i in range(393):
+        gate.feed(cycle[i % 98], _time(i) + queue, _time(i))
+    gate.expect(REPLY[:8])
+    reply = REPLY[:-1] + bytes([REPLY[-1] ^ 1]) if fault == "corrupt" else REPLY
+    at = _time(392) + (0.060 if fault == "delivery" else 0.021)
+    now = _time(392) + 0.060 if fault == "dispatch" else at
+    with pytest.raises(ValueError, match="checksum" if fault == "corrupt" else "late"):
+        gate.feed(reply, now, at)
+    assert not gate.ready
+    with pytest.raises(ValueError):
+        gate.feed(REPLY, _time(392) + 0.022, _time(392) + 0.022)
 
 
 @pytest.mark.parametrize("start", [0, 1, 16, 71, 97])

@@ -70,7 +70,7 @@ class ClockSyncButton(CaptureButton):
             and self.runtime.clock.control_available
             and self.runtime._bde_session.pending is None
             and self.runtime._clock_pending is None
-            and self.runtime.clock.latest is not None
+            and self.runtime.clock.current_difference is not None
             and not self.runtime.clock.journal.blocked
             and self.runtime.get("device_datetime") is not None
             and self.runtime.capture.reason != "recording"
@@ -94,4 +94,6 @@ class ClockSyncButton(CaptureButton):
         # as consent to bypass the automatic clock checks.
         context = self._context
         direct = context and context.user_id and context.parent_id is None
-        await self.runtime.sync_clock(source="manual" if direct else "scheduled_button")
+        source = "manual_button" if direct else "scheduled_button"
+        self.runtime.clock.require_trigger(source, self)
+        await self.runtime.sync_clock(source=source)

@@ -28,22 +28,12 @@ from .hesp.decoder import (
     RAW_POINTS,
     TEMPERATURE_KEYS,
 )
+from .p2_clock import CLOCK_OBSERVATIONS
 from .rooms import async_setup_rooms
 from .telemetry_migration import RAW_SENSOR_REPLACEMENTS
 
 AIR_TEMPERATURE_KEYS = frozenset(TEMPERATURE_KEYS[:4])
 BOOST_KEYS = {"bde_boost_timer": "status", "bde_boost_remaining": "remaining_minutes"}
-DERIVED_SOURCES = frozenset(
-    {
-        *BOOST_KEYS,
-        "bde_eco_selection",
-        "fan_level_comparison",
-        "bde_operating_display",
-        "heat_recovery_estimate",
-        "controller_fan_level",
-        "device_datetime",
-    }
-)
 BDE_COMMAND_STATUS = SensorEntityDescription(
     key="bde_command_status",
     translation_key="bde_command_status",
@@ -248,6 +238,15 @@ DESCRIPTIONS = (
         native_unit_of_measurement=UnitOfTime.MINUTES,
     ),
     SensorEntityDescription(
+        key="device_clock_check_status",
+        translation_key="device_clock_check_status",
+        device_class=SensorDeviceClass.ENUM,
+        options=list(CLOCK_OBSERVATIONS),
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        icon="mdi:clock-check-outline",
+    ),
+    SensorEntityDescription(
         key="device_clock",
         translation_key="device_clock",
         entity_category=EntityCategory.DIAGNOSTIC,
@@ -414,12 +413,20 @@ class ProxonSensor(SensorEntity):
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, entry.unique_id)})
 
     async def async_added_to_hass(self) -> None:
-        # Derived values and calendar validity can change without a new
-        # reading under this key, including on rejected panel replies.
-        source = self.source_key
-        if source in DERIVED_SOURCES or self.entity_description.key.endswith(
-            "_control_percent"
+        # The receiver also signals rejected calendar and panel inputs.
+        source: str | frozenset[str] | None = self.source_key
+        if self.entity_description.key.endswith("_control_percent"):
+            # A control can start or stop matching when just one stage changes.
+            fan = self.source_key.removesuffix("_control")
+            source = frozenset(
+                {self.source_key, *(f"{fan}_stage_{n}" for n in range(1, 5))}
+            )
+        elif self.entity_description.key in (
+            "device_clock_difference",
+            "heat_recovery_estimate",
         ):
+            # The comparison can be lost on a receive gap. Heat recovery
+            # can become valid just by passing the settling time.
             source = None
         self.async_on_remove(self.runtime.listen(self._update_sample, source=source))
         self._update_sample()
@@ -445,6 +452,9 @@ class ProxonSensor(SensorEntity):
             return self.runtime.boost_status() is not None
         if self.entity_description.key == "device_clock_difference":
             return self.native_value is not None
+        if self.entity_description.key == "device_clock_check_status":
+            # The outcome of a previous observation survives loss of reception.
+            return True
         if self.entity_description.key == "bde_operating_display":
             return self.runtime.connected
         if self.entity_description.key.endswith("_control_percent"):
@@ -453,7 +463,11 @@ class ProxonSensor(SensorEntity):
 
     @property
     def source_key(self) -> str:
-        if self.entity_description.key in ("device_date", "device_clock_difference"):
+        if self.entity_description.key in (
+            "device_date",
+            "device_clock_difference",
+            "device_clock_check_status",
+        ):
             return "device_datetime"
         if self.entity_description.key.endswith("_control_percent"):
             return self.entity_description.key.removesuffix("_percent")
@@ -474,12 +488,11 @@ class ProxonSensor(SensorEntity):
             return self.runtime.get_bde_operating_display_state()
         if self.entity_description.key.endswith("_control_percent"):
             return self._fan_control_percent()
+        if self.entity_description.key == "device_clock_check_status":
+            return self.runtime.clock.last_observation["status"]
         reading = self.runtime.get(self.source_key)
         if self.entity_description.key == "device_clock_difference":
-            sample = self.runtime.clock.latest
-            if reading and sample and sample.reason is None:
-                return sample.difference
-            return None
+            return self.runtime.clock.current_difference if reading else None
         if reading and self.entity_description.key == "device_date":
             return date.fromisoformat(reading.value.split("T", 1)[0])
         return reading.value if reading else None
@@ -499,6 +512,16 @@ class ProxonSensor(SensorEntity):
             return {k: v for k, v in (status or {}).items() if k != "status"}
         if self.entity_description.key == "device_clock_difference":
             return {"last_comparison": self.runtime.clock.last_comparison}
+        if self.entity_description.key == "device_clock_check_status":
+            clock = self.runtime.clock
+            last = clock.last_comparison or {}
+            return {
+                "last_attempt_utc": clock.last_observation["checked_at_utc"],
+                "last_comparison_utc": last.get("checked_at_utc"),
+                "last_device_local": last.get("device_local"),
+                "last_device_minus_ha_minutes": last.get("device_minus_ha_minutes"),
+                "assumed_timezone": last.get("assumed_timezone"),
+            }
         if self.source_key == "controller_fan_level":
             _, basis = self.runtime.controller_fan_level(time.monotonic())
             return {"state_basis": basis} if basis is not None else None
@@ -568,19 +591,7 @@ class ProxonDiagnosticSensor(ProxonSensor):
     @property
     def extra_state_attributes(self):
         if self.entity_description is BDE_COMMAND_STATUS:
-            session = self.runtime._bde_session
-            status, setting = session.command_status()
-            if setting is None:
-                return None
-            attributes = {"setting": setting}
-            record = session.journal.record
-            if (
-                status in ("aborted", "unconfirmed", "reconciled")
-                and record
-                and record.conflict
-            ):
-                attributes["conflict"] = record.conflict
-            return attributes
+            return self.runtime._bde_session.command_attributes()
         if self.entity_description.key == "event_capture_status":
             return self.runtime.event_capture.summary()
         if self.entity_description.key == "capture_status":

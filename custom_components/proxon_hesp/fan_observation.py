@@ -11,6 +11,7 @@ _ECO = BDE_FAN_POINTS[0x0196]
 _REQUEST = "fan_level"
 _CONTROLLER = "controller_fan_level"
 _MODE = "operating_mode"
+_FLAGS = "intensive_ventilation"
 
 
 class _Sample(NamedTuple):
@@ -29,12 +30,14 @@ class FanObservation:
         self._invalidate_choice = invalidate_choice
         self._inputs: dict[str, _Sample] = {}
         self._eco_veto: _Sample | None = None
-        self._request_since_flags = False
+        self._last_receipt: float | None = None
+        self._request_since_flags: int | None = None
 
     def reset(self) -> None:
         self._inputs.clear()
         self._eco_veto = None
-        self._request_since_flags = False
+        self._last_receipt = None
+        self._request_since_flags = None
 
     @property
     def expires_at(self) -> float | None:
@@ -75,33 +78,31 @@ class FanObservation:
         received_at: float | None,
         *,
         processed_at: float | None = None,
+        delivery_at: float | None = None,
     ) -> bool:
-        if source == "intensive_ventilation":
-            self._request_since_flags = False
-        if source not in (_MODE, _REQUEST, _CONTROLLER, _ECO, BDE_MODE_KEY):
+        if source not in (_MODE, _REQUEST, _CONTROLLER, _ECO, BDE_MODE_KEY, _FLAGS):
             return False
         now = processed_at if processed_at is not None else received_at
         if now is None:
             self._inputs.clear()
             return True
         changed = self.expire(now)
-        if source == _ECO and received_at is not None:
-            # A clock reversal can be hidden by time spent in the HA queue.
-            # Compare actual receipts, not an ambiguous veto's processing time.
-            anchors = (
-                self._inputs.get(_MODE),
-                self._inputs.get(_REQUEST),
-                self._eco_veto,
-            )
-            if any(
-                s and s.value is not None and s.received_at > received_at
-                for s in anchors
-            ):
+        # A reversal can be hidden by time spent in the HA queue. Keep wire
+        # order even for rejected payloads, never timestamp a veto as a receipt.
+        # A split or damaged 0196 still bounds later deliveries. Never use
+        # that bound to date the answer or extend the stored level's life.
+        stamp = delivery_at if received_at is None and source == _ECO else received_at
+        if stamp is not None and stamp <= now:
+            if self._last_receipt is not None and stamp < self._last_receipt:
                 received_at = None
+            else:
+                self._last_receipt = stamp
         # A queued or fragmented report cannot gain a new lifetime when HA
         # resumes. Invalidate only the affected input and its dependents.
         lifetime = STALE_SECONDS if source == _ECO else MAX_SOURCE_AGE
         if received_at is None or not received_at <= now < received_at + lifetime:
+            if source == _FLAGS:
+                return changed
             if source in (_MODE, BDE_MODE_KEY):
                 self._inputs.clear()
                 return True
@@ -117,6 +118,11 @@ class FanObservation:
             return True
         expires_at = received_at + lifetime
         value = next((r.value for r in readings if r.key == source), None)
+        if source == _FLAGS:
+            # Only a dated, decoded 01F8 can delimit regular requests.
+            if type(value) is bool:
+                self._request_since_flags = None
+            return changed
         mode = self._value(_MODE, now)
         if source in (_MODE, BDE_MODE_KEY) and value not in (None, "eco_winter"):
             self._eco_veto = None
@@ -139,22 +145,23 @@ class FanObservation:
             return True
         if source == _MODE and value != mode:
             self._inputs.clear()
+            self._request_since_flags = None
         elif source != _MODE and mode is None:
             return changed
         if source == _REQUEST:
             previous = self._value(_REQUEST, now)
             selection = self._value(_ECO, now)
-            if value is not None and value == previous:
-                # A normal cycle has one 00E1 after 01F8. An extra identical
-                # demand cannot prove that the saved choice has not changed.
-                if self._request_since_flags and selection is not None:
+            # Expiring the comparison does not start a new 01F8 cycle.
+            # Keep the last demand only as a veto, never as positive evidence.
+            if selection is not None:
+                if value is not None and value == self._request_since_flags:
                     self._reject_choice(now, veto=True)
                     changed = True
-            elif selection is not None and value != selection:
-                # Allow a changed demand to catch up with a just-read choice.
-                self._inputs.pop(_ECO)
-                changed = True
-            self._request_since_flags = True
+                elif value != selection and (value is None or value != previous):
+                    # Allow a changed demand to catch up with a just-read choice.
+                    self._inputs.pop(_ECO)
+                    changed = True
+            self._request_since_flags = value
         if source == _CONTROLLER:
             # Bind to this exact report, even when it could not be decoded.
             word = next((r.value for r in readings if r.key == "raw_0208"), None)
@@ -192,8 +199,18 @@ class FanObservation:
             controller = display.fan_level(now)
         if controller is None:
             return None
-        return {
+        comparison = {
             "status": "matching" if requested == controller else "different",
             "requested_level": requested,
             "controller_level": controller,
         }
+        # A fresh 0196 may lead or lag either report. Compare the three
+        # observations without changing the existing two-signal state.
+        if (stored := self.selection(now)) is not None:
+            comparison["stored_level"] = stored
+            if stored == requested:
+                match = "both" if stored == controller else "request_only"
+            else:
+                match = "controller_only" if stored == controller else "neither"
+            comparison["selection_match"] = match
+        return comparison

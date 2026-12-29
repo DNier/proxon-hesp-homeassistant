@@ -1,5 +1,6 @@
 """Passive comparison of closed P2 gaps with verified starting conditions."""
 
+import struct
 from collections import deque
 
 from .bde_feedback import (
@@ -29,7 +30,17 @@ _BASELINES = {
         action: {**operating_context("target", previous), "valves": NORMAL_VALVES}
         for action, previous in (("decrease", 21.0), ("increase", 20.5))
     },
+    # Cyclic evidence can identify a request, never a saved 0196 choice.
+    "eco_level": {
+        f"from_request_{level}": {
+            **operating_context("eco_level", level),
+            "valves": NORMAL_VALVES,
+        }
+        for level in (2, 3)
+    },
 }
+TIMING_SETTINGS = tuple(_BASELINES)
+_FAN_SPEEDS = bytes.fromhex("224000c900000010")
 _MS = 1_000_000
 
 
@@ -39,14 +50,25 @@ class ActionTiming:
     def __init__(self, setting: str) -> None:
         self._baselines = _BASELINES[setting]
         self._needs_room = setting == "target"
-        self._required = CYCLIC_FIELDS | {"room"} if self._needs_room else CYCLIC_FIELDS
+        self._needs_fans = setting == "boost"
+        self._required = CYCLIC_FIELDS
+        if self._needs_room:
+            self._required |= {"room"}
+        if self._needs_fans:
+            self._required |= {"fan_speeds"}
         # One entry per closed slot. No values or raw traffic retained.
         self._closed: deque[tuple[int, str, int]] = deque(
             maxlen=600_000 // MIN_ROTATION_MS + 1
         )
         self.reset("collecting")
 
-    def reset(self, reason: str, field: str | None = None) -> None:
+    def reset(self, reason: str) -> None:
+        """A new series or undated block has no usable receipt timestamp."""
+        self._last_delivery: int | None = None
+        self._reset_run(reason)
+
+    def _reset_run(self, reason: str, field: str | None = None) -> None:
+        """A dated contradiction ends the run but must still expire on silence."""
         self._status, self._field = reason, field
         self._since: int | None = None
         self._fields: set[str] | None = None
@@ -54,7 +76,6 @@ class ActionTiming:
         self._rotations = self._run = 0
         self._pending: tuple[int, int] | None = None
         self._last_slot: int | None = None
-        self._last_delivery: int | None = None
 
     def observe(
         self, frame: bytes, now: float, delivery: float, *, ready: bool, fast: bool
@@ -83,7 +104,7 @@ class ActionTiming:
         if frame.startswith(CYCLE_START):
             if self._fields is not None:
                 if self._fields != self._required or self._action is None:
-                    self.reset("incomplete")
+                    self._reset_run("incomplete")
                     return
                 self._rotations += 1
                 self._field = None
@@ -99,9 +120,19 @@ class ActionTiming:
             return
         # A partial first rotation can contradict the baseline even though it
         # cannot earn credit towards the three complete rotations.
+        if self._needs_fans and frame.startswith(_FAN_SPEEDS):
+            # The drive percentages in 00D7 cannot prove either fan is turning.
+            supply, extract = struct.unpack_from("<ff", frame, 8)
+            if not 0 < supply <= 10000:
+                self._reset_run("mismatch", "fan_supply_rpm")
+            elif not 0 < extract <= 10000:
+                self._reset_run("mismatch", "fan_extract_rpm")
+            elif self._fields is not None:
+                self._fields.add("fan_speeds")
+            return
         if self._needs_room and (valid := room_sample(frame)) is not None:
             if not valid:
-                self.reset("mismatch", "room")
+                self._reset_run("mismatch", "room")
             elif self._fields is not None:
                 self._fields.add("room")
             return
@@ -112,7 +143,7 @@ class ActionTiming:
             self._fields.add(name)
         if self._action is not None:
             if self._baselines[self._action][name] != value:
-                self.reset("mismatch", name)
+                self._reset_run("mismatch", name)
             return
         matches = [
             key for key, fields in self._baselines.items() if fields[name] == value
@@ -120,11 +151,12 @@ class ActionTiming:
         if len(matches) == 1:
             self._action = matches[0]
         elif not matches:
-            self.reset("mismatch", name)
+            self._reset_run("mismatch", name)
 
-    def clear_peaks(self) -> None:
-        """Wall-clock changes affect the report, never monotonic slot detection."""
+    def restart_series(self) -> None:
+        """Discard both historical and in-progress diagnostic comparisons."""
         self._closed.clear()
+        self.reset("collecting")
 
     def peaks(self, now: float) -> dict[str, int]:
         """Count only closures in the last ten minutes of this receive series."""

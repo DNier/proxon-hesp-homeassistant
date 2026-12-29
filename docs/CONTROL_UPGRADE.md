@@ -91,6 +91,31 @@ genau das Byte- oder Blocklimit, ist ein angeblicher regulärer Stopp
 widersprüchlich. Der Prüfer meldet sie als Teilaufnahme mit dem Zusatz
 `unreported_limit` für die manuelle, aktuelle oder archivierte Aufnahme.
 
+Bei der P2 zählt die Empfangszeit des Blocks vor dem Kopieren. Ein
+verspäteter Stopp verlängert das Zeitfenster nicht. Der Prüfer berücksichtigt
+Verlängerungen durch weitere Ereignisse. Durch Rundung auf Millisekunden
+kann der Zeitstempel des letzten Blocks genau auf das Fensterende fallen.
+
+Bei einem Diagnoseauslöser muss ein Empfangsblock aus den letzten 30 Sekunden
+vorliegen. Das gilt auch beim Anschluss an ein laufendes Ereignis. Fehlt
+dieser Bezug, meldet der Prüfer `event_trigger_context` oder
+`archive_trigger_context` (Rückgabewert 1). Eröffnet der Diagnoseauslöser
+das Fenster, muss der erste Block bei 0 ms liegen, auch bei einem auf null
+gerundeten Vorlauf. Fehlt dieser Anfang, ist die Struktur ungültig
+(Rückgabewert 2).
+
+Nach dem Stopp vergleicht der Prüfer die Zeit zwischen UTC-Start und UTC-Ende
+mit der tatsächlich verstrichenen Zeit. Eine Abweichung über einer Sekunde
+zuzüglich 0,5 ms Rundung ergibt `manual_duration_clock`,
+`event_duration_clock` oder `archive_duration_clock` (Rückgabewert 1).
+Die Daten bleiben lesbar. Prüfe vor dem Abgleich mit Fotos oder anderen
+Aufnahmen die Uhrzeit. Ein Ende vor dem Start bleibt ungültig.
+
+Der Vorlauf eines Ereignisses darf sich mit dem vorigen Fenster überschneiden.
+Liegt der erste Auslöser laut UTC mehr als 0,5 ms vor dem vorigen Stopp,
+meldet der Prüfer `archive_window_order` (Rückgabewert 1). Prüfe die
+Reihenfolge der Fenster und mögliche Sprünge der Systemzeit.
+
 Der [T300-Prüfer](../tools/verify_t300_archive.py) unterscheidet
 Einzelregister und Leseblöcke. Er prüft Sequenz, Abfragegruppen, Zähler
 und Abschluss. Bei `open_or_interrupted` fehlt die Endzeile. Ein
@@ -107,9 +132,73 @@ zwischen ihren vorgesehenen Zeitpunkten fehlen.
 Prüfe den Zeitraum separat. Eine Pause allein belegt keinen Datenverlust.
 Das Schreibjournal `t300-writes-<entry_id>.jsonl` hat ein anderes Format.
 
+Bei einem Fehler im Aufnahmejournal zuerst die noch im Speicher liegenden
+[T300-Belege exportieren](T300.md). Prüfe auch Dateien, die verschoben oder
+umbenannt wurden. Ein Neuladen desselben Eintrags im laufenden HA-Prozess
+kann den Export erhalten. Ein vollständiger Neustart löscht den Speicher.
+
 Beide Programme geben nur Kennzahlen und feste Statuscodes aus. Sie können
 weder die Herkunft einer Datei noch lückenlosen Empfang, den Inhalt anderer
 Dateien oder die Vollständigkeit des HA-Verlaufs bestätigen.
+
+### Alle T300-Aufnahmen vergleichen
+
+Eine neue T300-Aufnahme kann die vorherige im Arbeitsspeicher ersetzen.
+Beide Dateien gehören in die Sicherung. Wenn Aufnahmen vorliegen,
+vergleiche nach dem Stopp zwei getrennte Kopien des Verzeichnisses
+`proxon_hesp`. Lass beide während des Vergleichs unverändert.
+
+```sh
+.venv/bin/python -m tools.verify_t300_recordings /pfad/aktuell/proxon_hesp /pfad/sicherung/proxon_hesp
+```
+
+Der [Bestandsvergleich](../tools/verify_t300_recordings.py) prüft
+Dateinamen, Inhalt und Aufnahmeformat. Eine abweichende Großschreibung
+im Dateinamen führt zu `wrong_filename`. Das gilt auch, wenn die letzte
+Aufnahme in der anderen Kopie fehlt. Schreibjournale prüft der separate
+Vergleich der Bedienaufträge. Verweist eine Aufnahme auf ihre
+Vorgängerin, prüft er deren Kennung und ob der Zähler für ersetzte
+Aufnahmen um eins gestiegen ist.
+Geräteadresse, Lesestrategie und Bedienprofil müssen gleich bleiben.
+Die neue Aufnahme darf laut monotoner Zeitmessung frühestens am letzten
+belegten Zeitpunkt der Vorgängerin beginnen. Eine Korrektur der Systemzeit
+zwischen den Aufnahmen ist zulässig.
+
+Mit Endzeile müssen die Zahl der Einträge und die nächste Sequenznummer
+genau zum Abschluss passen. Fehlt die Endzeile, bleibt die Vorgängerin
+eine Teilaufnahme. Die Folgeaufnahme muss mindestens die belegte Zahl der
+Einträge angeben. Ihre erste Sequenznummer muss dafür ausreichen und über
+der letzten belegten Nummer liegen. Auch abgewiesene Versuche können
+Nummern verbrauchen.
+Ein Widerspruch ergibt `inconsistent_predecessor`. Nach einem Neustart
+kann eine unabhängige Reihe bei 1 beginnen.
+
+| Rückgabewert | Bedeutung |
+|---|---|
+| 0 | Inhalt und Dateibestand stimmen überein. Alle erkannten Aufnahmen sind abgeschlossen. Warnungen separat prüfen. |
+| 1 | Die Dateien stimmen überein. Eine Teilaufnahme oder eine in beiden Kopien fehlende Vorgängerin erfordert Prüfung. |
+| 2 | Der Vergleich ist gescheitert. Beispiele sind unterschiedliche Dateien, widersprüchliche Verweise, leere Verzeichnisse oder zwei Verweise auf dieselbe Datei. |
+
+Eine in beiden Kopien vollständig fehlende unabhängige Aufnahmereihe
+bleibt unsichtbar. Gleiche den erwarteten Zeitraum deshalb mit den
+Originalen ab. Die [Auftragsjournale](#t300-auftragsjournal-vor-dem-rückweg-vergleichen)
+haben eine eigene Prüfung.
+
+## Zurück auf 0.19.0
+
+Vor dem Wechsel die [Daten sichern](#vor-dem-neuladen) und die aktuellen
+Auftragsjournale beider Geräte erhalten. Offene Vorgänge zuerst klären.
+In 0.19.0 gelten die P2-Auftragssperren bereits. Der Wechsel der
+Betriebsart über HA bleibt gesperrt.
+
+1. Bei `proxon_hesp.get_p2_receive_timing` nur `config_entry_id` mitgeben.
+   Entferne `observe_readiness` und `observe_boost_sequence` auch bei
+   `false`. 0.19.0 würde den Aufruf mit diesen Feldern ablehnen.
+2. Deaktiviere Auswertungen, die den neuen Antwortteil `readiness` erwarten.
+3. Behalte die bestehenden Einträge. Nach dem Wechsel die
+   [Zuordnungen und Daten prüfen](#nach-jedem-wechsel) und geöffnete
+   Dashboards vollständig neu laden. Beide Karten werden automatisch
+   geladen. Eine zusätzliche Kartenressource ist dafür nicht nötig.
 
 ## Rückweg vorbereiten
 
@@ -119,6 +208,9 @@ offene Aufträge, neue Messwerte oder eine bereits erteilte Quittung verlieren.
 Bei fehlenden Dateien, abweichender Gerätebindung oder inkompatibler
 Journalversion die Bedienung gesperrt lassen. Ein leeres Ersatzverzeichnis
 kann wie eine Erstinstallation aussehen.
+
+Die folgenden zusätzlichen Vorsichtsmaßnahmen betreffen den tieferen
+Rückweg auf **0.18.1**.
 
 - **P2.** Die Verzeichnisse `bde-<entry_id>/` und `clock-<entry_id>/`
   unter `proxon_hesp/` jeweils mit `latest.json` erhalten. Dazu gehören die
@@ -180,13 +272,36 @@ Verzeichnisse samt privaten Dateirechten in dieser Reihenfolge prüfen.
 
 | Rückgabewert | Bedeutung |
 |---|---|
-| 0 | Alle vorhandenen P2-Journale sind identisch und abgeschlossen. |
+| 0 | Alle vorhandenen P2-Journale sind identisch, abgeschlossen und eindeutig zugeordnet. |
 | 1 | Auftrag offen, zwischenzeitlich abgeglichen oder Gerätezuordnung zu prüfen. Rückweg bis zur Klärung aussetzen. |
 | 2 | Sicherungen fehlen, sind abhängig voneinander oder passen nicht zusammen. Rückweg anhalten. |
 
 `pending` bleibt auch bei identischen Kopien offen. `different_operation`
 bedeutet, dass sich die Reihenfolge der beiden Aufträge anhand der Kennungen
 allein nicht feststellen lässt. Bei `no_history` gibt es keine Vergleichsgrundlage.
+Bei `invalid_binding` lässt sich ein Auftrag keinem gültigen Eintrag oder
+Anschluss zuordnen. Das gilt auch, wenn beide Kopien dieselbe unbrauchbare
+Gateway-Adresse enthalten. Auch zwei identische Kopien können
+`binding_review` ergeben. Das betrifft etwa ältere numerische Adressen mit
+führenden Nullen, die verschiedene Programme unterschiedlich auslegen.
+Bei `binding_changed` unterscheiden sich die Bindungen bereits zwischen
+den Kopien. Der Vergleich prüft die Schreibweise lokal und lässt die
+ursprüngliche Bindung im Journal unverändert.
+
+Beim Kopieren die Groß- und Kleinschreibung der Journalordner und
+Markierungen beibehalten. In jedem Journalordner muss genau eine
+`latest.json` mit diesem Namen liegen. Der Vergleich hält bei
+abweichender Schreibweise an, selbst wenn der lokale Rechner beide
+Namen als dieselbe Datei behandelt. Unterscheiden sich zwei P2-Kennungen
+nur in der Großschreibung, meldet der Vergleich `ambiguous_entry`.
+Die Integration prüft vor der Bedienung auch die Schreibweise des
+Verzeichnisses `proxon_hesp`. Bei einem mehrdeutigen Pfad bleibt der
+betroffene Schreibweg gesperrt. Die Dateien bleiben unverändert.
+
+`snapshot_changed` meldet eine Änderung während der Prüfung. Auch ein
+kurzzeitiger Austausch von Journal oder Markierung kann den Vergleich
+stoppen. Sichere beide Verzeichnisse erneut getrennt und wiederhole
+den Vergleich mit ruhenden Kopien.
 
 Bei einem älteren P2-Uhrenjournal ohne `automatic_paused` bleibt ein
 unbestätigter Versuch vorsorglich für weitere automatische Korrekturen
@@ -224,10 +339,27 @@ des Vergleichs unverändert bleiben. Die Dateirechte beim Kopieren erhalten.
 `older_history` erkennt eine gekürzte, für sich gültige Fassung.
 `divergent_history` meldet voneinander abweichende Einträge.
 Auch bei identischen Kopien bleibt `pending` ein offener Auftrag.
+Die Schreibweise der T300-Markierungen und Schreibjournale muss erhalten
+bleiben. Bei zwei Kennungen, die sich nur durch die Großschreibung
+unterscheiden, meldet der Vergleich `ambiguous_entry`. Die Integration
+prüft die Dateinamen auch vor dem ersten Anlegen eines Schreibjournals.
 Bei `history_extended` können eine Bestätigung, ein ausdrücklicher
 Abgleich oder ein Abbruch vor dem Senden hinzugekommen sein. Den neueren
 Stand erhalten. Der Prüfer liest ausschließlich Dateien. Er erteilt keine
 Rechte und schließt keine Aufträge ab.
+
+Bei `invalid_resolution` enthält das Journal einen widersprüchlichen
+Abschluss (`reconciled`) für eine der sieben Einstellungen. Zulässig sind
+ein ausdrücklicher Leseabgleich (`explicit_read_reconciliation`) oder
+ein Abbruch vor dem Senden (`not_sent_preflight`), jeweils ohne
+Schreibquittung. Auch zwei identische Kopien können diesen Fehler enthalten.
+Beim Start mit einem solchen Journal scheitert die Einrichtung des
+Referenzprofils vor der ersten Geräteabfrage. Der Referenzleser bleibt
+gestoppt und das Journal unverändert.
+
+Bei `snapshot_changed` hat sich der Bestand während der Prüfung geändert
+oder der Prüfer hat eine andere Datei geöffnet als zuerst erfasst.
+Beide Kopien zunächst unabhängig und vollständig sichern.
 
 Der Vergleich setzt ein vorhandenes T300-Schreibjournal voraus. Zwei
 veraltete Kopien können denselben Eintrag vermissen. Die Aktualität der
@@ -253,10 +385,18 @@ eine leere, temporäre HA-Konfiguration. Jeder Start lädt den jeweiligen
 Integrationscode in einem eigenen Prozess mit Home Assistant 2026.12.0.
 Nur die lokalen Simulatoren sind als Ziele zugelassen. Die
 [Projektprüfung](../.github/workflows/tests.yml) enthält den genauen Aufruf.
-Die beiden Ausgangsversionen müssen in der lokalen Git-Historie vorhanden sein.
+Für `--all` müssen 0.17.6, 0.18.1 und 0.19.0 in der lokalen Git-Historie
+vorhanden sein. Mit `--from-0190` läuft nur der Vergleich ab 0.19.0.
+Dieser prüft die in HA registrierte Aktion `get_p2_receive_timing`
+anhand von Beispieldaten, ohne die Aktion auszuführen. Die Eintragskennung
+allein muss bei allen fünf Starts gültig sein. Die beiden neuen Optionen
+müssen beim ersten Start und beim Rückweg auch mit `false` abgewiesen
+werden. Im neuen Stand müssen beide Optionen jeweils mit `true` und
+`false` zulässig sein.
 
 | Ausgangspunkt | Geprüfter Verlauf |
 |---|---|
+| 0.19.0 mit beiden Geräten | Der Wechsel auf den neuen Stand, zurück auf 0.19.0 und erneut auf den neuen Stand behält die P2-Gerätebindung und die abgeschlossenen Aufträge. Von sieben T300-Rechten bleibt nach der Einschränkung nur BOOST aktiv, auch beim Rückweg. Der offene T300-Auftrag bleibt gesperrt. Der abschließende Neustart prüft zusätzlich einen offenen P2-Auftrag. |
 | 0.17.6 mit Basisprofil | Ein deaktiviertes Raumgerät und der Lesebetrieb bleiben beim Upgrade, Rückweg und erneuten Upgrade erhalten. Ein anschließend vorgemerkter Uhrenauftrag bleibt beim Neustart gesperrt. |
 | 0.18.1 mit erweitertem Profil | Die P2 gibt nur Eco-Stufe und Intensivlüftung frei. Sieben T300-Rechte werden auf BOOST eingeschränkt. Beim Rückweg gilt nur Lesen, beim erneuten Upgrade wieder die Einzelauswahl. Ein offener T300-Auftrag bleibt über alle Schritte gesperrt. Ein später vorgemerkter Eco-Auftrag bleibt beim Neustart offen. |
 | 0.18.1 mit vier Heizräumen | Keine P2-Bedienrechte und alle sieben T300-Rechte. Vier verschiedene Leistungssignale prüfen die Zuordnung zu Geräten und Bereichen. Die 118 aktiven Entitäten und elf vom Benutzer deaktivierten Einträge bleiben beim Upgrade, Rückweg, erneuten Upgrade und Neustart erhalten. Neue Entitäten bleiben deaktiviert. |
@@ -266,6 +406,16 @@ Umbenennungen, Markierungen, Aufnahmedateien und Journale. Für jeden bereits
 in der Ausgangsversion aktiven Sensor prüft er, ob HA ihn unter der
 bisherigen Kennung lädt. Ein nur aus dem Speicher wiederhergestellter
 Zustand genügt nicht.
+
+Jeder der vier Heizräume verweist auf ein eigenes Thermostat. Beim
+ersten Upgrade wird eines umbenannt und ein zweites entfernt. Unter
+beiden bisherigen Namen werden andere Thermostate angelegt. Alle vier
+Entitäten je Raum müssen dem umbenannten Thermostat folgen, die entfernte
+Quelle als fehlend behandeln und die beiden übrigen Zuordnungen erhalten.
+Der Test prüft auch die Kennungen und Solltemperaturen der fremden Geräte
+und erfasst Aufrufe von Thermostat- und Schalterdiensten. Weitere
+[Zuordnungstests](../tests/test_room_source_identity.py) prüfen gleichnamige
+Messquellen und die Wiederkehr deaktivierter Quellen.
 
 Im Test mit vier Heizräumen liefert der Simulator für die Bits 8, 9 und
 28 nacheinander einzelne und kombinierte Muster. Der Test prüft bei jedem
@@ -292,6 +442,12 @@ Rechteänderung sperrt. Bei jedem Schritt nach 0.18.1 vergleicht der
 Test außerdem das aktuelle T300-Journal mit einer unabhängigen Kopie des
 Ausgangsstands. Der offene Auftrag muss unverändert als `pending` erkennbar sein.
 
+Im Basisprofil und im erweiterten Profil erzeugt der Simulator vor dem
+Upgrade zwei aufeinanderfolgende T300-Aufnahmen. Nach jedem Wechsel
+prüft der Test beide Dateien gegen die gesicherte Kopie. Auch die erste
+Aufnahme muss vollständig lesbar bleiben. HA darf die Aufzeichnung nach
+dem Start nicht von selbst fortsetzen.
+
 Im Basisprofil und im erweiterten Profil simuliert der Test vor dem
 Rückweg einen vor dem Versand abgebrochenen
 P2-Uhrenauftrag, beim erweiterten Profil zusätzlich einen solchen Eco-Auftrag.
@@ -303,10 +459,26 @@ Kopie muss auch nach dem Neustart denselben offenen Auftrag ausweisen.
 Die P2 erhält keine Befehle.
 Der Test belegt keinen sicheren Rückweg mit einem offenen P2-Auftrag.
 
-In der SQLite-Datenbank prüft der Test bei jedem Wechsel alle bisherigen
-Verlaufszeilen für den P2-Zähler `02D4`, die angeforderte Luftstufe und die
-mittlere Speichertemperatur. Er vergleicht Kennungen, Zustände
-und Aktualisierungszeitpunkte einschließlich „Nicht verfügbar“ und „Unbekannt“.
+In der SQLite-Datenbank vergleicht der Test bei jedem Wechsel alle bisherigen
+Zustandszeilen der registrierten PROXON-Entitäten und der zuvor erfassten
+Verläufe. Er prüft sämtliche Spalten und die verknüpften Attribute, darunter
+Einheiten, Zeitstempel und die Herkunft eines Wertes. Auch nach Entzug einer
+Freigabe müssen frühere Einträge erhalten bleiben. Das umfasst „Nicht verfügbar“
+und „Unbekannt“.
+
+Für die Raumtemperatur der P2 und die mittlere Speichertemperatur der T300
+legt der Test einmalig pro Testinstallation zwei Stunden mit simulierten
+Temperaturen im Recorder an. Je vorhandenem Gerät vergleicht er bei jedem
+Wechsel 24 Fünf-Minuten-Werte und zwei Stundenwerte samt Kennungen,
+Einheiten und weiteren Metadaten. Neue Zeilen dürfen hinzukommen. Alle
+bisherigen Zeilen müssen unverändert bleiben. Diese Stichprobe prüft den
+Erhalt vorhandener Statistiken in der Testinstallation. Die automatische
+Bildung der Stundenwerte und die produktive Datenbank bleiben ungeprüft.
+
+Für den P2-Zähler `02D4`, die angeforderte Luftstufe und die mittlere
+Speichertemperatur prüft der Test außerdem neue Werte je nach Geräteauswahl.
+Jeder neue Messwert muss zum simulierten Zustand der jeweiligen Phase
+passen. Ein späterer korrekter Wert verdeckt so keinen falschen Zwischenwert.
 Im Basisprofil und im erweiterten Profil kommt der Verlauf des unteren
 Speicherfühlers hinzu. Beim ersten Upgrade liefert er absichtlich einen ungültigen
 Messwert. Die Lücke muss im Verlauf erhalten bleiben, während beim Rückweg
@@ -316,7 +488,7 @@ Version und einer isolierten Installationssicherung steht aus.
 
 ### Neuinstallation und Einzelgeräte
 
-Die Projektprüfung führt mit `--all` alle drei gemeinsamen Wechseltests, eine
+Die Projektprüfung führt mit `--all` alle vier gemeinsamen Wechseltests, eine
 gemeinsame Neuinstallation und vier Einzelfälle aus. Ohne Zusatz laufen nur
 das Basisprofil und das erweiterte Profil.
 
@@ -337,7 +509,11 @@ die gespeicherten Rechte, die Geräte- und Entitätskennungen sowie die
 Fortsetzung des bisherigen Verlaufs im Recorder.
 
 - **P2** erhält zunächst nur die Freigabe für Intensivlüftung. Eine
-  laufende Aufnahme sperrt den Wechsel. Nach dem Stopp fragt HA nach
+  Umbenennung verschiebt den Schalter auf eine neue Entitäts-ID. Ein
+  anderer Schalter erhält den bisherigen Namen. Auch nach dem Wechsel
+  und Neustart bleibt dieser Schalter unverändert und die umbenannte
+  Intensivlüftung gesperrt. Eine laufende Aufnahme sperrt den Wechsel
+  des Anschlusses. Nach dem Stopp fragt HA nach
   der Sicherung. Die Markierung bleibt bis zur Bestätigung erhalten
   und darf am neuen Anschluss nicht erscheinen. Beim
   Wechsel des Anschlusses auf einen zweiten lokalen Simulator muss HA

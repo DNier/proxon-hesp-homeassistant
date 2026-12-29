@@ -3,6 +3,7 @@
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import DeviceInfo, Entity
 
 from .const import (
@@ -13,16 +14,32 @@ from .const import (
     PROFILE,
 )
 from .endpoint import owns_endpoint
-from .hesp.bde_feedback import room_in_range
+from .hesp.bde_feedback import NORMAL_VALVES, room_in_range
 from .p2_binding import binding_matches
 
+# Shared prerequisites of bde_current_value. Access can also change without
+# a matching reading (another entry can take the same gateway).
+_COMMON_INPUTS = frozenset(
+    {
+        "raw_006c",
+        "compressor_rpm",
+        "target_temperature",
+        "operating_mode",
+        "intensive_ventilation",
+        "fan_level",
+    }
+)
+_EXTRA_INPUTS = {
+    "target": "room_temperature",
+    "eco_level": "bde_eco_selection",
+    "boost": "bde_boost_timer",
+}
 
-def bde_permissions(entry) -> frozenset[str]:
-    """The device selection alone never grants control."""
+
+def _selected_controls(entry) -> frozenset[str]:
     if (
         entry.data.get(CONF_PROFILE) != PROFILE
         or entry.options.get(CONF_P2_REFERENCE_DISPLAY) is not True
-        or not binding_matches(entry)
     ):
         return frozenset()
     return frozenset(
@@ -32,14 +49,37 @@ def bde_permissions(entry) -> frozenset[str]:
     )
 
 
+def bde_permissions(entry) -> frozenset[str]:
+    """The device selection alone never grants control."""
+    selected = _selected_controls(entry)
+    return selected if selected and binding_matches(entry) else frozenset()
+
+
+def visible_controls(runtime, entry) -> frozenset[str]:
+    """Recheck the panel, grants and gateway before reporting HA controls."""
+    if (
+        entry is None
+        or not runtime.bde_permissions
+        or runtime._bde_session.blocked
+        or runtime.clock.journal.blocked
+        or getattr(entry, "runtime_data", None) is not runtime
+        or (runtime.host, runtime.port)
+        != (entry.data.get(CONF_HOST), entry.data.get(CONF_PORT))
+        or not owns_endpoint(runtime.hass, entry)
+    ):
+        return frozenset()
+    # owns_endpoint already verifies the saved binding on a P2 entry.
+    return runtime.bde_permissions & _selected_controls(entry)
+
+
 def bde_operating_conditions(runtime, key: str) -> bool:
-    """All recorded changes used this full word with both valves off."""
-    valves = runtime.validated_input("raw_006c")
-    if valves is None or valves.value != "25000000":
+    """Require the qualified starting word even after a known mode transition."""
+    valves = runtime.control_input("raw_006c")
+    if valves is None or valves.value != NORMAL_VALVES.hex():
         return False
     if key != "target":
         return True
-    room = runtime.validated_input("room_temperature")
+    room = runtime.control_input("room_temperature")
     return room is not None and room_in_range(room.value)
 
 
@@ -55,7 +95,7 @@ def bde_current_value(runtime, key: str) -> str | int | float | bool | None:
         return None
 
     def value(name: str):
-        reading = runtime.validated_input(name)
+        reading = runtime.control_input(name)
         return reading.value if reading is not None else None
 
     if not bde_operating_conditions(runtime, key):
@@ -76,6 +116,8 @@ def bde_current_value(runtime, key: str) -> str | int | float | bool | None:
         or target not in (20.5, 21.0)
         or (key != "target" and target != 21.0)
     ):
+        return None
+    if key in ("boost", "target") and not runtime._bde_session.comfort_target_ready:
         return None
     if key == "boost":
         if mode == "comfort" and level == (4 if boost else 3):
@@ -130,7 +172,12 @@ class BdeControl(Entity):
         await super().async_added_to_hass()
         # HA can re-add the same instance after an entity ID change.
         self._retired = False
-        self.async_on_remove(self._runtime.listen(self.async_write_ha_state))
+        inputs = _COMMON_INPUTS | {self._attr_translation_key}
+        if extra := _EXTRA_INPUTS.get(self._key):
+            inputs = inputs | {extra}
+        self.async_on_remove(
+            self._runtime.listen(self.async_write_ha_state, source=inputs)
+        )
         self.async_on_remove(self._retire_control)
 
     @callback
@@ -148,14 +195,7 @@ class BdeControl(Entity):
         if (
             self._retired
             or not self.enabled
-            or runtime._bde_session.blocked
-            or runtime.clock.journal.blocked
-            or self._key not in runtime.bde_permissions
-            or self._key not in bde_permissions(self._entry)
-            or getattr(self._entry, "runtime_data", None) is not runtime
-            or not owns_endpoint(runtime.hass, self._entry)
-            or (runtime.host, runtime.port)
-            != (self._entry.data[CONF_HOST], self._entry.data[CONF_PORT])
+            or self._key not in visible_controls(runtime, self._entry)
         ):
             return None
         return bde_current_value(runtime, self._key)
@@ -172,7 +212,14 @@ class BdeControl(Entity):
                 translation_domain=DOMAIN, translation_key="bde_control_blocked"
             )
         current = self._current_value()
-        if current is None:
+        # A queued call can still hold the previous entity instance before
+        # HA delivers the registry events for a disable and a re-enable.
+        if (
+            current is None
+            or self.registry_entry is None
+            or er.async_get(self._runtime.hass).async_get(self.entity_id)
+            is not self.registry_entry
+        ):
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="bde_control_unavailable"
             )

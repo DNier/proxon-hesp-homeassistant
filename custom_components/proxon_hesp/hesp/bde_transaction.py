@@ -2,7 +2,8 @@
 
 import math
 import struct
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 
 from .bde_feedback import (
     CONTROL_MODES,
@@ -12,14 +13,23 @@ from .bde_feedback import (
     operating_context,
     room_sample,
 )
-from .bde_window import MIN_CLOSING_MS, MIN_ROTATION_MS, REQUIRED_GAPS, DeliveryWindow
+from .bde_window import (
+    CONFIRMATION_SECONDS,
+    CYCLE_START,
+    MAX_ROTATION_MS,
+    MIN_CLOSING_MS,
+    MIN_ROTATION_MS,
+    READBACK_SECONDS,
+    REQUIRED_GAPS,
+    SEND_BUDGET,
+    DeliveryWindow,
+    handoff_timing,
+)
 from .checksum import checksum
 from .decoder import BDE_BOOST_MINUTES
 
 TIMEOUT = 90
 _PRESET = bytes([BDE_BOOST_MINUTES])
-_CONFIRMATION = 22
-_READBACK = 50
 _PREREQUISITE = 30
 _BASELINE = 11
 # Exhaustive transitions. A desired value also pins the only allowed initial
@@ -48,25 +58,23 @@ class _Step:
     address: int
     payload: bytes
     write: bool = False
+    request: bytes = field(init=False, repr=False)
+    reply: bytes = field(init=False, repr=False)
 
-    def _address(self) -> bytes:
-        return self.address.to_bytes(4, "little")
-
-    def request(self) -> bytes:
+    def __post_init__(self) -> None:
+        # Prepare only the immutable bytes here. Permission, timing and live
+        # feedback must still be checked in the actual delivery window.
+        address = self.address.to_bytes(4, "little")
         route = b"\x31\x40\0" if self.write else b"\x10\x40\0"
         body = self.payload if self.write else b"\x01\0"
-        data = route + self._address() + bytes([2 * len(body)]) + body
-        return data + checksum(data).to_bytes(2, "little")
-
-    def reply(self) -> bytes:
-        if self.write:
-            return b"\x13\xc0\0" + self._address() + b"\0"
-        return (
-            b"\x12\x40\0"
-            + self._address()
-            + bytes([2 * len(self.payload)])
-            + self.payload
+        data = route + address + bytes([2 * len(body)]) + body
+        reply = (
+            b"\x13\xc0\0" + address + b"\0"
+            if self.write
+            else b"\x12\x40\0" + address + bytes([2 * len(self.payload)]) + self.payload
         )
+        object.__setattr__(self, "request", data + checksum(data).to_bytes(2, "little"))
+        object.__setattr__(self, "reply", reply)
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,10 +126,12 @@ class BdeTransaction:
         self._response = None
         self._preset_minutes = None
         self._starting_boost = key == "boost" and value is True
+        self.waiting_for_baseline = False
         self._boost_replies: list[float] = []
         self._first_boost_flag: float | None = None
         self._echoed = False
         self.write_attempted = False
+        self.handoff_budget: dict | None = None
         self.confirmed = False
         self._failed = False
 
@@ -130,32 +140,79 @@ class BdeTransaction:
         """A missing frame fails even if the TCP connection stays open."""
         return self._gate.silence_deadline_ns
 
-    def has_send_budget(self, now: float) -> bool:
-        """Reject impossible steps, including after the socket check."""
-        if not self._steps or not now < self.deadline:
-            return False
+    def _send_limit(self) -> float | None:
+        """Inclusive step limit. The delivery and operation deadlines are strict."""
+        if not self._steps:
+            return None
         if self._steps[0].write:
-            return (
-                self._pre_read is not None
-                and now <= self._pre_read + _BASELINE
-                and now <= self._first + _PREREQUISITE
-                and self.deadline - now >= _CONFIRMATION
+            if self._pre_read is None or self._first is None:
+                return None
+            return min(
+                self._pre_read + _BASELINE,
+                self._first + _PREREQUISITE,
+                self.deadline - CONFIRMATION_SECONDS,
             )
         # Both intervals start at the trigger, not at the later socket check.
         if self.write_attempted:
             closing = self._previous + MIN_CLOSING_MS / 1000
-            return (
+            possible = (
                 closing < self.deadline
-                and closing <= self._sent_at + _READBACK
-                and (self._echoed or closing < self._sent_at + _CONFIRMATION)
+                and closing <= self._sent_at + READBACK_SECONDS
+                and (self._echoed or closing < self._sent_at + CONFIRMATION_SECONDS)
             )
+            return math.inf if possible else None
         # Each remaining pre-read needs its own rotation before SET. This
         # lower bound cannot grant a slot or replace the actual timing checks.
         pre_reads = len(self._steps) - 2  # Exclude SET and its readback.
         earliest = self._previous + pre_reads * MIN_ROTATION_MS / 1000
-        return self.deadline - earliest >= _CONFIRMATION and (
+        possible = self.deadline - earliest >= CONFIRMATION_SECONDS and (
             self._first is None or earliest <= self._first + _PREREQUISITE
         )
+        return math.inf if possible else None
+
+    def dispatch_time(
+        self,
+        earliest: float,
+        evaluated: float,
+        clock: Callable[[], float],
+        *,
+        delivered_at: float | None = None,
+    ) -> float | None:
+        """Sample the final timestamp only after all budget calculations."""
+        limit = self._send_limit()
+        if limit is None:
+            self.handoff_budget = {"limits": ["step_unavailable"]}
+            return None
+        self._gate.limit_reply(earliest)
+        end = min(earliest + SEND_BUDGET, self.deadline)
+        now = clock()
+        if earliest <= evaluated <= now < end and now <= limit:
+            return now
+        # Only account for a denied handoff. No extra clock read or analysis
+        # between a successful check and the synchronous transport write.
+        if delivered_at is not None:
+            self.handoff_budget = self._missed_limits(
+                earliest, delivered_at, evaluated, now, limit
+            )
+        return None
+
+    def _missed_limits(self, empty, delivery, evaluated, checked, limit) -> dict:
+        stage, elapsed = handoff_timing(empty, delivery, evaluated, checked)
+        if elapsed is None:
+            return {"limits": ["invalid_order"]}
+        limits = [] if stage == "within_budget" else [stage]
+        if checked >= self.deadline:
+            limits.append("operation_deadline")
+        # A finite step limit belongs to SET. Equality still permits the
+        # write for these three limits, unlike the exclusive local budget.
+        if checked > limit:
+            if checked > self._pre_read + _BASELINE:
+                limits.append("baseline_expired")
+            if checked > self._first + _PREREQUISITE:
+                limits.append("prerequisite_expired")
+            if checked > self.deadline - CONFIRMATION_SECONDS:
+                limits.append("confirmation_reserve")
+        return {"limits": limits, "elapsed_us": elapsed}
 
     @property
     def confirmed_boost(self) -> tuple[float, float, int] | None:
@@ -203,6 +260,15 @@ class BdeTransaction:
             readback,
             self._previous,
         )
+
+    @property
+    def prepared_step(self) -> str:
+        """Name the prepared frame. This does not imply a transport handoff."""
+        if self._steps[0].write:
+            return "set"
+        if self.write_attempted:
+            return "readback"
+        return "prerequisite" if len(self._steps) > 3 else "baseline"
 
     @property
     def missing_confirmation(self) -> str | None:
@@ -295,7 +361,12 @@ class BdeTransaction:
             self._counts[name] += 1
 
     def feed(
-        self, data: bytes, now: float, *, delivered_at: float | None = None
+        self,
+        data: bytes,
+        now: float,
+        *,
+        delivered_at: float | None = None,
+        queued_past_slot: bool = False,
     ) -> bytes | None:
         """Consume one receive. Return at most one frame for this exact instant."""
         try:
@@ -313,8 +384,8 @@ class BdeTransaction:
             # The panel can reply to a later single read only if a complete
             # cyclic echo was already seen within the original time limit.
             if self._sent_at is not None and (
-                now - self._sent_at > _READBACK
-                or (now - self._sent_at > _CONFIRMATION and not self._echoed)
+                now - self._sent_at > READBACK_SECONDS
+                or (now - self._sent_at > CONFIRMATION_SECONDS and not self._echoed)
             ):
                 raise ValueError("No timely independent confirmation")
             if (
@@ -329,13 +400,22 @@ class BdeTransaction:
                 and now - self._pre_read > _BASELINE
             ):
                 raise ValueError("BDE pre-read expired")
-            return self._receive(data, now, delivered_at)
+            return self._receive(data, now, delivered_at, queued_past_slot)
         except ValueError:
             self._failed = True
             raise
 
-    def _receive(self, data: bytes, now: float, delivered_at: float) -> bytes | None:
+    def _receive(
+        self, data: bytes, now: float, delivered_at: float, queued_past_slot: bool
+    ) -> bytes | None:
         frames = self._gate.feed(data, now, delivered_at)
+        if self.waiting_for_baseline and (
+            len(frames) != 1
+            or frames[0] != data
+            or self._gate.irregular_close
+            or (data.startswith(CYCLE_START) and not self._gate.ready)
+        ):
+            raise ValueError("No clean next rotation for the boost baseline")
         if self._response is not None:
             if self._gate.pending:
                 if len(frames) != 1 or frames[0][:8] != self._response[:8]:
@@ -392,8 +472,26 @@ class BdeTransaction:
         if now - min(self._observed.values()) > 5.5:
             raise ValueError("Stale cyclic reports")
         step = self._steps[0]
-        if not self.has_send_budget(now):
+        limit = self._send_limit()
+        if limit is None or not now <= limit:
             raise ValueError("No time left for confirmation")
+        if (
+            queued_past_slot
+            and self.key == "boost"
+            and self.prepared_step == "baseline"
+            and self._preset_minutes is not None
+            and not self.waiting_for_baseline
+        ):
+            # Nothing reserved or sent for 019A yet. Allow exactly the next
+            # rotation, preserving the original 0195 and overall deadlines.
+            # Leave room for both the read and SET even at the slowest cadence.
+            latest_set = now + 2 * MAX_ROTATION_MS / 1000 + SEND_BUDGET
+            if latest_set <= min(
+                self._first + _PREREQUISITE, self.deadline - CONFIRMATION_SECONDS
+            ):
+                self.waiting_for_baseline = True
+                return None
+        self.waiting_for_baseline = False
         if step.write:
             self._observed.clear()
             self._sent_at = now
@@ -401,9 +499,9 @@ class BdeTransaction:
         if self._first is None:
             self._first = now
         self._last = now
-        self._response = step.reply()
+        self._response = step.reply
         self._gate.expect(self._response[:8])
-        return step.request()
+        return step.request
 
     def _converged(self, now: float) -> bool:
         return (

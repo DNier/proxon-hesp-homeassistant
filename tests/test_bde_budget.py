@@ -87,6 +87,9 @@ async def test_socket_readiness_cannot_outlive_the_preset(change, monkeypatch, o
     await change.receive(first + 6 * period, TRIGGER)
     if overrun:
         await change.rejected()
+        budget = change.session.diagnostics()["handoff_budget"]
+        assert budget["limits"] == ["prerequisite_expired"]
+        assert budget["elapsed_us"]["total"] < 1500
     else:
         change.expected.append(call(change.command))
         change.session.abort()

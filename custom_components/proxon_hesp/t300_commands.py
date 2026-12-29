@@ -207,6 +207,45 @@ def validate_register_expectation(previous: CommandResult, expected_raw: int) ->
         raise CommandRejected("invalid_expected_reconciliation_value")
 
 
+def readback_source_check(port, check_current, *, clock=False):
+    """Keep the menu or both D06 copies on one connection and firmware proof."""
+    return _source_check(
+        port,
+        "t300_clock_reconciliation_read_failed"
+        if clock
+        else "t300_reconciliation_read_failed",
+        check_current,
+    )
+
+
+def _source_check(port, failure, check_current=None):
+    """Bind the full operation, including its wait, to a single source.
+
+    The native SDK does not expose a firmware epoch. The strict port may
+    establish its first proof with the explicit I81 read. Once observed,
+    even a replacement by another 0038 proof invalidates this comparison.
+    """
+    generation = getattr(port, "generation", None)
+    missing = object()
+    firmware = getattr(port, "clock_firmware_epoch", missing)
+
+    def check(*, before_firmware=False):
+        nonlocal firmware
+        if check_current is not None:
+            check_current()
+        current = getattr(port, "clock_firmware_epoch", missing)
+        if firmware is None:
+            firmware = current
+        if (
+            getattr(port, "generation", None) != generation
+            or (firmware is None and not before_firmware)
+            or current is not firmware
+        ):
+            raise CommandRejected(failure)
+
+    return check
+
+
 async def reconcile_register_readback(
     previous: CommandResult, expected_raw: int, after: int, guard: T300WriteGuard | None
 ) -> CommandResult:
@@ -267,6 +306,7 @@ class T300Commands:
         on_result: Callable[[CommandResult | ClockMinuteResult], None] | None = None,
         on_uncertain_register: Callable[[str], None] | None = None,
         on_before_change: Callable[[str, int | None], None] | None = None,
+        on_shared_setting: Callable[[str, int | None], None] | None = None,
         require_control: bool = False,
     ) -> None:
         if not isinstance(policy, WritePolicy):
@@ -280,8 +320,10 @@ class T300Commands:
         self._on_result = on_result
         self._on_uncertain_register = on_uncertain_register
         self._on_before_change = on_before_change
+        self._on_shared_setting = on_shared_setting
         self._require_control = require_control
         self._controls: dict[str, Callable[[], bool]] = {}
+        self._observations: dict[str, tuple[int, bool | float | None]] = {}
         self._closed = False
         self._generation = 0
         self.policy = policy
@@ -319,6 +361,13 @@ class T300Commands:
     def revoke_intents(self) -> None:
         """Discard queued requests without changing policy or write uncertainty."""
         self._generation += 1
+
+    def observe_setting(self, capability: str, value: bool | float | None) -> None:
+        """Invalidate only requests queued before a change, including A → B → A."""
+        previous = self._observations.get(capability)
+        if previous is None or previous[1] != value:
+            revision = 1 if previous is None else previous[0] + 1
+            self._observations[capability] = (revision, value)
 
     def bind_control(
         self, capability: str, current: Callable[[], bool]
@@ -413,7 +462,9 @@ class T300Commands:
         if pending is not None and pending["operation_id"] != own_operation_id:
             raise CommandRejected("t300_write_outcome_unconfirmed")
 
-    async def _read_target(self, capability: str) -> int:
+    async def _read_target(
+        self, capability: str, generation: int, check_source: Callable[[], None]
+    ) -> int:
         setting = SETTINGS[capability]
         # Combined and reference modes read the regular block even when
         # reconciling an intent from a different profile. Legacy Menu B also
@@ -423,11 +474,30 @@ class T300Commands:
             start, count = setting.block
         else:
             start, count = setting.address, 1
-        word = _word(
-            await self.port.read_holding_registers(start, count),
-            count=count,
-            offset=setting.address - start,
-        )
+        words = await self.port.read_holding_registers(start, count)
+        check_source()
+        if (
+            count > 1
+            and isinstance(words, list)
+            and len(words) == count
+            and not self._closed
+            and generation == self._generation
+            and self._is_current()
+        ):
+            # H0–H3 and H9–H10 are shared even when a narrower profile
+            # reconciles a previous command. A panel edit supersedes requests
+            # for that word, even if the next block shows the old value again.
+            # Only the addressed word can confirm the active operation.
+            for key, other in SETTINGS.items():
+                offset = other.address - start
+                if key == capability or not 0 <= offset < count:
+                    continue
+                raw = words[offset] if other.valid_read(words[offset]) else None
+                observed = other.decode(raw) if raw is not None else None
+                self.observe_setting(key, observed)
+                if self._on_shared_setting is not None:
+                    self._on_shared_setting(key, raw)
+        word = _word(words, count=count, offset=setting.address - start)
         if not setting.valid_read(word):
             raise ValueError("invalid_command_readback")
         return word
@@ -440,18 +510,28 @@ class T300Commands:
             raise CommandRejected("t300_modbus_write_not_enabled")
         recheck()
 
-    async def _read_observation(self, capability: str, generation: int) -> int:
+    def _report_interrupted_observation(
+        self, capability: str, generation: int, observed: int | None
+    ) -> None:
+        """Publish only to the original owner without replacing the failure."""
+        if (
+            self._on_before_change is not None
+            and not self._closed
+            and self._generation == generation
+            and self._is_current()
+        ):
+            self._on_before_change(capability, observed)
+
+    async def _read_observation(
+        self, capability: str, generation: int, check_source: Callable[[], None]
+    ) -> int:
         """Invalidate only a failed target read during preflight or reconciliation."""
         try:
-            return await self._read_target(capability)
+            return await self._read_target(capability, generation, check_source)
+        except CommandRejected:
+            raise
         except Exception, asyncio.CancelledError:
-            if (
-                self._on_before_change is not None
-                and not self._closed
-                and self._generation == generation
-                and self._is_current()
-            ):
-                self._on_before_change(capability, None)
+            self._report_interrupted_observation(capability, generation, None)
             raise
 
     def _unresolved(
@@ -527,6 +607,8 @@ class T300Commands:
         # Snapshot before waiting. A replacement entity must never inherit
         # the previous entity's requests. Readback after dispatch stays active.
         control = self._controls.get(intent.capability)
+        observation = self._observations.get(intent.capability)
+        check_source = _source_check(self.port, "t300_command_source_changed")
         combined = self._reference_control == "combined"
         requested = time.monotonic_ns()
         if combined:
@@ -542,9 +624,6 @@ class T300Commands:
             raise CommandRejected("invalid_expected_before_value")
         async with self.operation_lock:
             intent = self._intent(intent)
-            self._gate(intent, generation, control)
-            if self._require_control and expected_before_raw is None:
-                raise CommandRejected("invalid_expected_before_value")
             operation_id = None
             window = _WriteWindow(
                 {"legionella_config": "d04", "target_temperature": "h0"}.get(
@@ -555,14 +634,24 @@ class T300Commands:
             )
             target_read_ns = None
 
-            def recheck() -> None:
+            def recheck(*, before_firmware=False) -> None:
                 self._gate(intent, generation, control, own_operation_id=operation_id)
+                check_source(before_firmware=before_firmware)
+                if self._observations.get(intent.capability) != observation:
+                    raise CommandRejected("t300_before_value_changed")
                 window.check(target_read_ns)
+
+            def received_baseline() -> None:
+                nonlocal target_read_ns
+                target_read_ns = time.monotonic_ns()
+                check_source()
 
             before = None
             changed_before = False
             try:
-                window.check()
+                recheck(before_firmware=True)
+                if self._require_control and expected_before_raw is None:
+                    raise CommandRejected("invalid_expected_before_value")
                 await self._preflight(recheck)
                 # HA has an observed baseline. Reserve it before the final
                 # FC03 so a panel change during disk I/O wins. Unchanged
@@ -570,8 +659,9 @@ class T300Commands:
                 if self._require_control and expected_before_raw != intent.raw_value:
                     operation_id = await self._arm(intent, expected_before_raw)
                     recheck()
-                before = await self._read_observation(intent.capability, generation)
-                target_read_ns = time.monotonic_ns()
+                before = await self._read_observation(
+                    intent.capability, generation, received_baseline
+                )
                 # The read can still belong to this receiver after HA disables
                 # just its control. Keep the observation but give revocation
                 # precedence over a competing value in the error response.
@@ -589,7 +679,16 @@ class T300Commands:
                     intent.write_range.raw_value(before / 10)
             except CommandRejected:
                 if operation_id is not None and before is not None:
-                    await self._close_unsent(operation_id, before)
+                    try:
+                        await self._close_unsent(operation_id, before)
+                    except CommandRejected, asyncio.CancelledError:
+                        # The panel edit was observed even if the durable
+                        # reservation could not close. Never settle or retry it.
+                        if changed_before:
+                            self._report_interrupted_observation(
+                                intent.capability, generation, before
+                            )
+                        raise
                 # Notify after closing the reservation. Otherwise HA would
                 # see all seven controls as inhibited until the next poll.
                 if changed_before and self._on_before_change is not None:
@@ -667,7 +766,10 @@ class T300Commands:
             acknowledged = error is None
             try:
                 self._lifecycle_gate(generation)
-                after = await self._read_target(intent.capability)
+                check_source()
+                after = await self._read_target(
+                    intent.capability, generation, check_source
+                )
                 self._lifecycle_gate(generation)
             except CommandRejected as rejected:
                 raise CommandUnconfirmed(
@@ -804,16 +906,21 @@ class T300Commands:
             if previous.operation_id != expected_operation_id:
                 raise CommandRejected("t300_reconciliation_operation_changed")
             validate_register_expectation(previous, expected_raw)
+            check_source = readback_source_check(
+                self.port, lambda: self._lifecycle_gate(generation)
+            )
             try:
                 if _word(await self.port.read_input_registers(81, 1)) != 38:
                     raise CommandRejected("unsupported_t300_firmware")
-                self._lifecycle_gate(generation)
-                after = await self._read_observation(previous.capability, generation)
+                check_source()
+                after = await self._read_observation(
+                    previous.capability, generation, check_source
+                )
             except CommandRejected:
                 raise
             except Exception:
                 raise CommandRejected("t300_reconciliation_read_failed") from None
-            self._lifecycle_gate(generation)
+            check_source()
             try:
                 result = await reconcile_register_readback(
                     previous,
@@ -848,21 +955,21 @@ class T300Commands:
             self._unconfirmed = None
             return self._confirmed(result)
 
-    async def _clock_observation(self, deadline, generation, trace: ClockCheck):
+    async def _clock_observation(self, deadline, check_source, trace: ClockCheck):
         self.last_clock_check = trace
         control = getattr(getattr(self.port, "config", None), "reference_control", None)
         if control:
             return await read_block_calendar(
                 self.port,
                 deadline,
-                lambda: self._lifecycle_gate(generation),
+                check_source,
                 before_dispatch=self._check_clock_request,
                 trace=trace,
             )
         return await read_calendar(
             self.port,
             deadline,
-            check_current=lambda: self._lifecycle_gate(generation),
+            check_current=check_source,
             trace=trace,
         )
 
@@ -881,13 +988,14 @@ class T300Commands:
 
         async def observe(deadline, trace):
             self._check_clock_request()
+            check_source = readback_source_check(self.port, check_current, clock=True)
             firmware = _word(
                 await before_deadline(self.port.read_input_registers(81, 1), deadline)
             )
             if firmware != 38:
                 raise CommandRejected("unsupported_t300_firmware")
-            self._lifecycle_gate(generation)
-            return await self._clock_observation(deadline, generation, trace)
+            check_source()
+            return await self._clock_observation(deadline, check_source, trace)
 
         def on_confirmed(result):
             self._unconfirmed = None

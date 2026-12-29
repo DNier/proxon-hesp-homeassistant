@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import stat
 import threading
 import time
@@ -148,6 +149,82 @@ async def test_append_failure_stops_and_prevents_replacing_unflushed_evidence(
     assert len(list(tmp_path.rglob("*.jsonl"))) == 1
 
 
+@pytest.mark.parametrize("when", ["receipt", "footer", "replace"])
+@pytest.mark.parametrize(
+    "change", ["rotated", "deleted", "shortened", "extended", "link", "hardlink"]
+)
+async def test_changed_journal_never_accepts_another_batch_or_loses_memory(
+    acquisition, tmp_path, change, when
+):
+    summary = await acquisition.start(60, [])
+    path = journal_path(tmp_path, summary)
+    assert record(acquisition, words=[1440])
+    if when != "receipt":
+        await acquisition.flush()
+    if when == "replace":
+        await acquisition.stop()
+    old = tmp_path / "saved"
+    if change == "rotated":
+        path.rename(old)
+        path.write_bytes(old.read_bytes())
+        path.chmod(0o600)
+    elif change == "deleted":
+        path.unlink()
+    elif change == "shortened":
+        path.write_bytes(path.read_bytes()[:-1])
+    elif change == "extended":
+        with path.open("ab") as stream:
+            stream.write(b"{}\n")
+    elif change == "link":
+        path.rename(old)
+        path.symlink_to(old)
+    else:
+        os.link(path, old)
+    before = {p: p.read_bytes() for p in (path, old) if p.exists()}
+    if when == "receipt":
+        await acquisition.flush()
+    if when == "footer":
+        await acquisition.stop()
+    with pytest.raises(ValueError, match="t300_journal_failed"):
+        await acquisition.start(60, [], replace=True)
+    failure = acquisition.summary()
+    assert (
+        failure["journal_error"]
+        == {
+            "receipt": "journal_append_failed",
+            "footer": "journal_footer_failed",
+            "replace": "journal_changed",
+        }[when]
+    )
+    assert failure["capture_id"] == summary["capture_id"]
+    assert failure["journal_last_sequence"] == int(when != "receipt")
+    assert not acquisition.recording and not acquisition.due()
+    assert acquisition.recorder.records_since(0)["records"][0]["words"] == [1440]
+    assert before == {p: p.read_bytes() for p in (path, old) if p.exists()}
+    assert not set(tmp_path.rglob("*.jsonl")) - {path}
+
+
+async def test_new_header_failure_keeps_previous_receipts(
+    acquisition, tmp_path, monkeypatch
+):
+    summary = await acquisition.start(60, [])
+    assert record(acquisition, words=[1440])
+    await acquisition.stop()
+    path = journal_path(tmp_path, summary)
+    original = path.read_bytes()
+
+    def failed(*args, **kwargs):
+        raise OSError("no space")
+
+    monkeypatch.setattr(acquisition_module, "_append", failed)
+    with pytest.raises(ValueError, match="t300_journal_failed"):
+        await acquisition.start(60, ["clock"], replace=True)
+    assert acquisition.summary()["capture_id"] == summary["capture_id"]
+    assert acquisition.summary()["journal_error"] == "journal_create_failed"
+    assert acquisition.recorder.export()["records"][0]["words"] == [1440]
+    assert path.read_bytes() == original
+
+
 async def test_old_deadline_waiter_and_callback_cannot_stop_new_capture(
     acquisition, hass
 ):
@@ -170,6 +247,91 @@ async def test_old_deadline_waiter_and_callback_cannot_stop_new_capture(
     assert not new_timer.cancelled()
 
 
+@pytest.mark.parametrize("stage", ["open", "sync"])
+async def test_journal_swapped_inside_append_is_never_acknowledged(
+    acquisition, tmp_path, monkeypatch, stage
+):
+    info = await acquisition.start(60, [])
+    path = journal_path(tmp_path, info)
+    assert record(acquisition, words=[1440])
+    saved = tmp_path / "saved"
+    original = path.read_bytes()
+    open_file, sync = os.open, os.fsync
+
+    def rotate():
+        path.rename(saved)
+        path.write_bytes(original)
+
+    def replace_before_open(name, *args, **kwargs):
+        if name == path:
+            rotate()
+        return open_file(name, *args, **kwargs)
+
+    def replace_after_sync(fd):
+        sync(fd)
+        if os.fstat(fd).st_ino == path.stat().st_ino:
+            rotate()
+
+    with monkeypatch.context() as patch:
+        if stage == "open":
+            patch.setattr(os, "open", replace_before_open)
+        else:
+            patch.setattr(os, "fsync", replace_after_sync)
+        await acquisition.flush()
+    assert not acquisition.recording
+    assert acquisition.summary()["journal_error"] == "journal_append_failed"
+    assert acquisition.summary()["journal_last_sequence"] == 0
+    assert acquisition.recorder.export()["records"][0]["words"] == [1440]
+    assert path.read_bytes() == original
+    assert len(rows(saved)) == (1 if stage == "open" else 2)
+
+
+@pytest.mark.parametrize("stage", ["session_start", "session_stop"])
+async def test_cancel_at_session_boundary_leaves_one_complete_journal(
+    acquisition, tmp_path, monkeypatch, stage
+):
+    saved, release = threading.Event(), threading.Event()
+    append = acquisition_module._append
+
+    def hold_boundary(path, batch, previous, *, create=False):
+        result = append(path, batch, previous, create=create)
+        if batch[0]["kind"] == stage:
+            saved.set()
+            if not release.wait(5):
+                raise TimeoutError("synthetic writer was not released")
+        return result
+
+    monkeypatch.setattr(acquisition_module, "_append", hold_boundary)
+    if stage == "session_start":
+        task = asyncio.create_task(acquisition.start(60, []))
+    else:
+        await acquisition.start(60, [])
+        assert record(acquisition, words=[1440])
+        task = asyncio.create_task(acquisition.stop())
+    try:
+        assert await asyncio.to_thread(saved.wait, 5)
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not task.done()
+    finally:
+        release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, 5)
+    info = acquisition.summary()
+    assert info["journal_error"] is None
+    assert not acquisition.recording and acquisition._timer is None
+    path = journal_path(tmp_path, info)
+    expected = ["session_start", "session_stop"]
+    if stage == "session_stop":
+        expected.insert(1, "receipt")
+    else:
+        assert info["stop_reason"] == "start_cancelled"
+    assert [row["kind"] for row in rows(path)] == expected
+    before = path.read_bytes()
+    await acquisition.stop("entry_unload")
+    assert path.read_bytes() == before
+
+
 async def test_cancel_after_durable_append_commits_cursor_before_propagating(
     acquisition, tmp_path, monkeypatch
 ):
@@ -180,14 +342,15 @@ async def test_cancel_after_durable_append_commits_cursor_before_propagating(
     appended, release = threading.Event(), threading.Event()
     held = False
 
-    def hold_after_append(path, batch, *, create=False):
+    def hold_after_append(path, batch, previous, *, create=False):
         nonlocal held
-        append(path, batch, create=create)
+        saved = append(path, batch, previous, create=create)
         if not held and any(row["kind"] == "receipt" for row in batch):
             held = True
             appended.set()
             if not release.wait(5):
                 raise TimeoutError("synthetic writer was not released")
+        return saved
 
     monkeypatch.setattr(acquisition_module, "_append", hold_after_append)
     flushing = asyncio.create_task(acquisition.flush())

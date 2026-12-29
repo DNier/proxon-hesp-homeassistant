@@ -47,6 +47,24 @@ class BdeBoost(BdeControl, SwitchEntity):
     def is_on(self):
         return self._current_value()
 
+    @property
+    def extra_state_attributes(self):
+        """Share the existing countdown, even when the timer sensors are disabled."""
+        active = self.is_on
+        if active is None:
+            return {}
+        timer = self._runtime.boost_status()
+        if not timer or (timer["status"] == "off") != (not active):
+            return {}
+        return {
+            "time_status": timer["status"],
+            **{
+                key: value
+                for key, value in timer.items()
+                if key != "status" and value is not None
+            },
+        }
+
     async def async_turn_on(self, **kwargs):
         await self._async_command(True)
 
@@ -100,6 +118,7 @@ class AutomaticClockSyncSwitch(SwitchEntity):
     async def async_turn_on(self, **kwargs):
         if self.is_on:
             return
+        self._runtime.clock.require_trigger("initial", self)
         enabled_at = dt_util.utcnow()
         self._enabled_after = enabled_at
         self._set_enabled(True)
@@ -112,6 +131,7 @@ class AutomaticClockSyncSwitch(SwitchEntity):
 
     async def async_turn_off(self, **kwargs):
         if self.is_on:
+            self._runtime.clock.require_trigger("initial", self)
             self._set_enabled(False)
 
     def _set_enabled(self, enabled: bool) -> None:
@@ -166,8 +186,10 @@ class AutomaticClockSyncSwitch(SwitchEntity):
         await self._async_align(local.date(), "dst")
 
     async def _async_align(self, day: date, source: str) -> None:
-        self._last_attempt = day
         try:
+            if source == "dst":
+                self._runtime.clock.require_trigger(source, self)
+            self._last_attempt = day
             await self._runtime.sync_clock(source=source)
         except HomeAssistantError as err:
             _LOGGER.warning("Automatic device time correction failed: %s", err)
@@ -212,6 +234,7 @@ class ReconnectClockSyncSwitch(SwitchEntity):
     def _set(self, enabled):
         if self.is_on is enabled:
             return
+        self._clock.require_trigger("reconnect", self)
         self.hass.config_entries.async_update_entry(
             self._entry,
             options={**self._entry.options, CONF_RECONNECT_CLOCK_SYNC: enabled},

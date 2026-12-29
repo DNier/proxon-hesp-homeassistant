@@ -22,6 +22,76 @@ from tests.test_t300_individual_setup import peer as peer
 from tests.test_t300_setup_flow import T300_PROBE
 
 
+@pytest.mark.parametrize("change", ["reopen", "lost_firmware", "new_firmware"])
+@pytest.mark.parametrize(
+    "phase", ["queued", "firmware", "baseline", "dispatch", "echo", "readback"]
+)
+async def test_command_requires_one_continuous_source(
+    entry, peer, monkeypatch, change, phase
+):
+    runtime = entry.runtime_data
+    unit = runtime.unit
+    read_input = unit.read_input_registers
+    read = unit.read_holding_registers
+    write = unit.write_register_once
+    written = False
+
+    def interrupt():
+        if change == "reopen":
+            unit.generation += 1
+        else:
+            unit._clock_firmware_epoch = None if change == "lost_firmware" else object()
+
+    async def firmware(*args):
+        reply = await read_input(*args)
+        if phase == "firmware":
+            interrupt()
+        return reply
+
+    async def block(*args):
+        reply = await read(*args)
+        if args == (9, 2) and phase == ("readback" if written else "baseline"):
+            interrupt()
+            reply[1] = 1  # H10 from the untrusted response must not be published.
+        return reply
+
+    async def dispatch(*args, before_dispatch):
+        nonlocal written
+
+        def verify():
+            if phase == "dispatch":
+                interrupt()
+            before_dispatch()
+
+        await write(*args, before_dispatch=verify)
+        written = True
+        if phase == "echo":
+            interrupt()
+
+    monkeypatch.setattr(unit, "read_input_registers", firmware)
+    monkeypatch.setattr(unit, "read_holding_registers", block)
+    monkeypatch.setattr(unit, "write_register_once", dispatch)
+    async with runtime.operation_lock:
+        task = asyncio.create_task(_request(runtime, "display_standby"))
+        await asyncio.sleep(0)
+        assert not task.done()
+        if phase == "queued":
+            interrupt()
+    if phase in ("echo", "readback"):
+        with pytest.raises(CommandUnconfirmed) as error:
+            await task
+        assert error.value.result.error_code == "t300_command_source_changed"
+        assert runtime.reported_values["display_standby"] is None
+    else:
+        with pytest.raises(CommandRejected, match="t300_command_source_changed"):
+            await task
+    expected = [(4, 81, 1), (3, 39, 1), (3, 9, 2), (6, 9, 12), (3, 9, 2)]
+    count = dict(queued=0, firmware=1, baseline=3, dispatch=3, echo=4, readback=5)
+    assert peer.calls == expected[: count[phase]]
+    assert runtime.reported_values["pv_priority_configured"] is False
+    assert bool(runtime.reference_guard.pending) == (count[phase] >= 3)
+
+
 def _disable_and_enable(hass, entity_id):
     registry = er.async_get(hass)
     registry.async_update_entity(entity_id, disabled_by=er.RegistryEntryDisabler.USER)

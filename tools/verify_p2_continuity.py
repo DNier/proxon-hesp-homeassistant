@@ -7,12 +7,14 @@ The files store only the latest operation. Different IDs cannot be ordered.
 
 import argparse
 import json
+import os
 import re
 import stat
 from dataclasses import replace
 from pathlib import Path
 
 from custom_components.proxon_hesp import bde_journal, clock_journal, p2_journal
+from custom_components.proxon_hesp.endpoint import endpoint_key, unambiguous
 
 _DIRECTORY = re.compile(r"(bde|clock)-([A-Za-z0-9_-]{1,128})")
 type _Record = bde_journal.Intent | clock_journal.ClockRecord
@@ -22,8 +24,7 @@ class _Stop(Exception):
     """Fixed public reason only. Never include a path or a device identifier."""
 
 
-def _stamp(path: Path, *, marker: bool = False) -> tuple:
-    info = path.lstat()
+def _stamp(info: os.stat_result, *, marker: bool = False) -> tuple:
     if (
         not stat.S_ISREG(info.st_mode)
         or not 1 <= info.st_size <= p2_journal._MAX_BYTES
@@ -41,18 +42,29 @@ def _inventory(root: Path) -> tuple[dict, dict]:
     records = {}
     markers = {}
     for folder in root.iterdir():
-        if folder.name.startswith(("p2-bde-", "p2-clock-")):
+        # Backups may cross case-sensitive and case-insensitive filesystems.
+        # Detect potential journals broadly, then require their exact names.
+        name = folder.name.lower()
+        if name.startswith(("p2-bde-", "p2-clock-")):
             match = p2_journal.MARKER.fullmatch(folder.name)
             if not match:
                 raise _Stop("marker_mismatch")
-            markers[match.groups()] = _stamp(folder, marker=True)
+            markers[match.groups()] = _stamp(folder.lstat(), marker=True)
             continue
-        if not folder.name.startswith(("bde-", "clock-")):
+        if not name.startswith(("bde-", "clock-")):
             continue
         match = _DIRECTORY.fullmatch(folder.name)
         if not match or not stat.S_ISDIR(folder.lstat().st_mode):
             raise _Stop("invalid_directory")
-        records[match.groups()] = _stamp(folder / "latest.json")
+        latest = [p.name for p in folder.iterdir() if p.name.lower() == "latest.json"]
+        if latest != ["latest.json"]:
+            raise _Stop("invalid_file")
+        records[match.groups()] = _stamp((folder / "latest.json").lstat())
+    # BDE and clock share one HA entry. A case-only variant can hide the
+    # other journal after a restore to a case-insensitive filesystem.
+    owners = {owner for _, owner in records.keys() | markers.keys()}
+    if len({owner.casefold() for owner in owners}) != len(owners):
+        raise _Stop("ambiguous_entry")
     if markers.keys() - records.keys():
         raise _Stop("orphan_marker")
     if not records:
@@ -60,38 +72,40 @@ def _inventory(root: Path) -> tuple[dict, dict]:
     return records, markers
 
 
-def _snapshot(root: Path, kind: str, owner: str) -> tuple[bytes, _Record]:
+def _read_snapshot(path: Path, expected: tuple) -> bytes:
+    """Bind the bounded read to the inventory even across directory rotation."""
+    if not hasattr(os, "O_NOFOLLOW"):
+        raise _Stop("unsupported_filesystem")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0))
+    try:
+        before = os.fstat(fd)
+        if _stamp(before) != expected or before.st_nlink != 1:
+            raise _Stop("snapshot_changed")
+        raw = os.read(fd, before.st_size + 1)
+        if len(raw) != before.st_size or _stamp(os.fstat(fd)) != expected:
+            raise _Stop("snapshot_changed")
+        return raw
+    finally:
+        os.close(fd)
+
+
+def _snapshot(
+    root: Path, kind: str, owner: str, expected: tuple, marker: tuple | None
+) -> tuple[bytes, _Record]:
     """Use the integration's typed parsers and check identity without HA."""
     path = root / f"{kind}-{owner}" / "latest.json"
-    raw = p2_journal._read(path, p2_journal._MAX_BYTES)
-    data = json.loads(raw)
-    if not isinstance(data, dict):
-        raise _Stop("invalid_history")
-    marker = p2_journal.marker_path(path)
-    if "operation_marker" in data:
-        version = data["operation_marker"]
-        operation = data.get("operation_id")
-        if (
-            type(version) is not int
-            or version != 1
-            or not isinstance(operation, str)
-            or not marker.is_file()
-            or p2_journal._read(marker, 32) != operation.encode("ascii")
-        ):
-            raise _Stop("marker_mismatch")
-    elif marker.exists():
-        raise _Stop("marker_mismatch")
+    raw = _read_snapshot(path, expected)
+    saved = _read_snapshot(p2_journal.marker_path(path), marker) if marker else None
+    try:
+        data = p2_journal.decode_record(raw, saved)
+    except p2_journal.MarkerMismatch:
+        raise _Stop("marker_mismatch") from None
     module = bde_journal if kind == "bde" else clock_journal
-    record = module._load(path)
+    record = module.parse_record(data)
     if (
-        record is None
-        or record.entry_id != owner
+        record.entry_id != owner
         or not isinstance(record.unique_id, str)
         or not record.unique_id.strip()
-        or not isinstance(record.host, str)
-        or not record.host.strip()
-        or type(record.port) is not int
-        or not 1 <= record.port <= 65535
     ):
         raise _Stop("invalid_binding")
     return raw, record
@@ -137,13 +151,22 @@ def _compare(reference: Path, candidate: Path) -> dict:
     before = after = resolved = 0
     bindings = {}
     for kind, owner in sorted(first):
-        prior_bytes, prior = _snapshot(reference, kind, owner)
-        new_bytes, new = _snapshot(candidate, kind, owner)
+        key = kind, owner
+        prior_bytes, prior = _snapshot(
+            reference, kind, owner, first[key], first_markers.get(key)
+        )
+        new_bytes, new = _snapshot(
+            candidate, kind, owner, second[key], second_markers.get(key)
+        )
         binding = (prior.unique_id, prior.host, prior.port)
         if binding != (new.unique_id, new.host, new.port):
             raise _Stop("binding_changed")
-        if bindings.setdefault(owner, binding) != binding:
-            # A completed panel record can predate an endpoint change.
+        endpoint = endpoint_key({"host": prior.host, "port": prior.port})
+        if endpoint is None:
+            raise _Stop("invalid_binding")
+        # A completed record may predate a move. Even identical spellings
+        # can refer to different gateways when old numeric formats are used.
+        if bindings.setdefault(owner, binding) != binding or not unambiguous(endpoint):
             reasons.add("binding_review")
         before += prior.unresolved
         after += new.unresolved

@@ -530,7 +530,14 @@ def _reconcile(header, receipts, footer, line, issue):
                     issue("capture_stop_clock_discontinuity", line)
 
 
-def load_journal(path: str | Path) -> Journal:
+def source_stamp(info: os.stat_result) -> tuple[int, ...]:
+    """Bind the contents read to the regular file seen in the directory."""
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def load_journal(
+    path: str | Path, *, expected_stamp: tuple[int, ...] | None = None
+) -> Journal:
     """Read and hash one bounded regular-file snapshot; never modify its source."""
     issues, receipts = [], []
     header = footer = None
@@ -549,8 +556,12 @@ def load_journal(path: str | Path) -> Journal:
         )
 
     flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
+    if expected_stamp is not None:
+        flags |= getattr(os, "O_NOFOLLOW", 0)
     with os.fdopen(os.open(path, flags), "rb") as handle:
         initial = os.fstat(handle.fileno())
+        if expected_stamp is not None and source_stamp(initial) != expected_stamp:
+            raise JournalError("snapshot_changed")
         if not stat.S_ISREG(initial.st_mode):
             raise JournalError("not_regular_file")
         if initial.st_size > MAX_SOURCE_BYTES:
@@ -615,6 +626,8 @@ def load_journal(path: str | Path) -> Journal:
             else:
                 raise JournalError("unsupported_row_kind", number)
         final = os.fstat(handle.fileno())
+        if expected_stamp is not None and source_stamp(final) != expected_stamp:
+            raise JournalError("snapshot_changed")
         if (final.st_size, final.st_mtime_ns) != (initial.st_size, initial.st_mtime_ns):
             issue("source_changed_during_read")
     if header is None:

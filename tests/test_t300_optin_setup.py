@@ -14,7 +14,7 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.proxon_hesp import t300
+from custom_components.proxon_hesp import async_remove_entry, t300
 from custom_components.proxon_hesp.const import (
     CONF_PROFILE,
     CONF_T300_LEGIONELLA_CONTROL,
@@ -22,6 +22,7 @@ from custom_components.proxon_hesp.const import (
     DOMAIN,
     PROFILE_T300,
 )
+from custom_components.proxon_hesp.t300_acquisition import T300Acquisition
 from custom_components.proxon_hesp.t300_commands import (
     CommandRejected,
     CommandUnconfirmed,
@@ -223,6 +224,99 @@ async def test_title_only_reconfigure_preserves_running_acquisition(
     assert runtime.unit.writes == 0
     probe.assert_not_called()
     reload_entry.assert_not_called()
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_failed_recording_survives_reload_for_paged_recovery(
+    hass, setup_state, tmp_path, enabled
+):
+    hass.config.config_dir = str(tmp_path)
+    entry = setup_state.entry(enabled=enabled)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    runtime = entry.runtime_data
+    acquired = runtime.acquisition
+    summary = await acquired.start(60, [])
+    journal = tmp_path / DOMAIN / summary["journal_file"]
+    journal.rename(tmp_path / "original-header")
+    await runtime.async_refresh()
+    assert acquired.summary()["journal_error"] == "journal_append_failed"
+    expected = acquired.recorder.export()["records"]
+    assert len(expected) >= 17
+    for _ in range(2):
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        active = entry.runtime_data
+        assert active is not runtime
+        assert active.acquisition.summary()["journal_error"] == "journal_append_failed"
+        assert not active.acquisition.recording
+        reads = len(active.unit.calls)
+        recovered = []
+        cursor = 0
+        while len(recovered) < len(expected):
+            page = await hass.services.async_call(
+                DOMAIN,
+                "read_t300_acquisition",
+                {
+                    "config_entry_id": entry.entry_id,
+                    "capture_id": summary["capture_id"],
+                    "after_sequence": cursor,
+                    "limit": 4,
+                },
+                blocking=True,
+                return_response=True,
+            )
+            assert page["next_sequence"] > cursor
+            cursor = page["next_sequence"]
+            recovered.extend(page["records"])
+        assert recovered == expected
+        assert not page["has_more"]
+        assert len(active.unit.calls) == reads
+        assert not journal.exists()
+        with pytest.raises(ValueError, match="t300_journal_failed"):
+            await active.acquisition.start(60, [], replace=True)
+    assert not any(port.writes for port in setup_state.ports)
+
+
+async def test_closed_recording_removed_before_reload_is_bound_to_original_device(
+    hass, setup_state, tmp_path
+):
+    hass.config.config_dir = str(tmp_path)
+    entry = setup_state.entry(enabled=False)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    runtime = entry.runtime_data
+    acquired = runtime.acquisition
+    info = await acquired.start(60, [])
+    await runtime.async_refresh()
+    assert (await acquired.stop())["journal_error"] is None
+    expected = acquired.recorder.export()["records"]
+    assert expected
+    moved = (tmp_path / DOMAIN / info["journal_file"]).rename(tmp_path / "saved")
+    original = moved.read_bytes()
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    recovered = entry.runtime_data.acquisition
+    assert recovered.summary()["journal_error"] == "journal_changed"
+    assert recovered.recorder.export()["records"] == expected
+    assert not recovered.recording and not recovered.due()
+    binding = command_guard_binding(entry)
+    for key in ("entry_unique_id", "endpoint_sha256", "unit_id", "entry_id"):
+        other = T300Acquisition(hass)
+        if key == "entry_id":
+            other.bind("another-entry", binding)
+        else:
+            other.bind(entry.entry_id, {**binding, key: "different"})
+        assert other.summary()["status"] == "idle"
+        assert not other.recorder.export()["records"]
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await async_remove_entry(hass, entry)
+    fresh = T300Acquisition(hass)
+    fresh.bind(entry.entry_id, binding)
+    assert fresh.summary()["status"] == "idle"
+    assert not fresh.recorder.export()["records"]
+    assert moved.read_bytes() == original
+    assert not any(port.writes for port in setup_state.ports)
 
 
 async def test_reload_waits_for_native_disconnect_before_starting_strict(

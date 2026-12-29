@@ -9,6 +9,7 @@ Discard this instance on disconnect, timeout or ValueError.
 import hashlib
 import math
 from collections import deque
+from collections.abc import Iterable
 
 from .checksum import checksum
 
@@ -17,13 +18,17 @@ from .checksum import checksum
 _CYCLE_SIZE = 98
 REQUIRED_GAPS = 3
 MIN_LEAD_MS = 14
+MAX_LEAD_MS = 24
 MIN_ROTATION_MS = 4750
 MAX_ROTATION_MS = 5050
 MIN_STREAM_MS = 16000
 MAX_REGULAR_CLOSE_MS = 95
 MAX_GAP_MS = 350
 MIN_CLOSING_MS = 66
-SEND_BUDGET = 0.0015  # seconds from the HA transport delivery, including queueing
+SEND_BUDGET = 0.0015  # local seconds, including queueing and the final check
+# Upper bounds for one setting transaction, also used to review its receipt.
+CONFIRMATION_SECONDS = 22
+READBACK_SECONDS = 50
 # Every split or bundled receive resets all gaps. From the first isolated
 # trigger to the fourth takes three full rotations plus the final trigger.
 MIN_ISOLATED_RECEIVES = REQUIRED_GAPS * _CYCLE_SIZE + 1
@@ -66,6 +71,64 @@ _REPLY_LIMIT = 60 * _MS
 _MAX_CLOSING = 100 * _MS
 
 
+def handoff_timing(
+    empty: float, delivery: float, dispatch: float, checked: float
+) -> tuple[str, dict[str, float] | None]:
+    """Describe one local interval. Never use rounded times to grant a slot."""
+    if not empty <= delivery <= dispatch <= checked or not (
+        math.isfinite(empty) and math.isfinite(checked)
+    ):
+        return "invalid_order", None
+    end = empty + SEND_BUDGET
+    if delivery >= end:
+        stage = "late_at_delivery"
+    elif dispatch >= end:
+        stage = "late_at_dispatch"
+    elif checked >= end:
+        stage = "late_at_check"
+    else:
+        stage = "within_budget"
+    start, tcp, read, done = (
+        round(t * 1e9) for t in (empty, delivery, dispatch, checked)
+    )
+    return stage, {
+        "before_delivery": (tcp - start) / 1000,
+        "queue": (read - tcp) / 1000,
+        "check": (done - read) / 1000,
+        "total": (done - start) / 1000,
+    }
+
+
+def valid_cooling_timing(times: Iterable[float], *, units_per_second: int) -> bool:
+    """Bracket a direct cooling reply with two neighbouring 020A/022C pairs.
+
+    Use original units and subtract before comparing, including on UTC clocks.
+    The reference mode-to-report offsets were below 0.19 s. The cycle
+    bounds match the passive BDE recovery comparison.
+    """
+    before, first, reply, after, last = times
+    pair = 0.5 * units_per_second
+    minimum = 3.5 * units_per_second
+    maximum = 6.5 * units_per_second
+    return (
+        0 <= first - before <= pair
+        and 0 <= last - after <= pair
+        and first < reply < after
+        and minimum <= after - before <= maximum
+        and minimum <= last - first <= maximum
+    )
+
+
+def rotation_in_time(elapsed_ns: int) -> bool:
+    """Compare two consecutive 02D9 starts on the same connection."""
+    return MIN_ROTATION_MS * _MS <= elapsed_ns <= MAX_ROTATION_MS * _MS
+
+
+def possible_rotation_end(elapsed_ns: int) -> bool:
+    """Can the final packet still precede a valid start by a positive gap?"""
+    return (MIN_ROTATION_MS - MAX_GAP_MS) * _MS <= elapsed_ns < MAX_ROTATION_MS * _MS
+
+
 def regular_close(frame: bytes, elapsed_ns: int) -> bool:
     """Check the ordinary request that ends an unused P2 slot."""
     return (
@@ -79,11 +142,20 @@ def reply_in_time(elapsed_ns: int) -> bool:
 
 
 def reply_close(frame: bytes, elapsed_ns: int, since_reply_ns: int) -> bool:
+    return frame[:-2] == _NEXT and reply_close_in_time(elapsed_ns, since_reply_ns)
+
+
+def reply_close_in_time(elapsed_ns: int, since_reply_ns: int) -> bool:
+    """Timing only. The receiver separately checks the closing request."""
     return (
-        frame[:-2] == _NEXT
-        and since_reply_ns >= 12 * _MS
+        since_reply_ns >= 12 * _MS
         and MIN_CLOSING_MS * _MS <= elapsed_ns <= _MAX_CLOSING
     )
+
+
+def is_lead_request(data: bytes) -> bool:
+    """Only after validation, recognize the isolated request preceding 02D9."""
+    return data[:-2] == _REQUEST
 
 
 def _identity(frame: bytes) -> bytes:
@@ -208,6 +280,11 @@ class BdeWindow(P2Sequence):
 
     def feed(self, data: bytes, now: float) -> list[bytes]:
         """Accept one raw TCP receive and its monotonic timestamp in seconds."""
+        return self._feed(data, now, None)
+
+    def _feed(
+        self, data: bytes, now: float, checked: list[bytes] | None
+    ) -> list[bytes]:
         self._ready = False
         self._irregular_close = False
         try:
@@ -219,13 +296,13 @@ class BdeWindow(P2Sequence):
             self._last = at
             if self._start is None:
                 self._start = at
-            return self._parse(data, at)
+            frames = checked if checked is not None else self._split(data)
+            return self._parse(data, at, frames)
         except ValueError:
             self._failed = True
             raise
 
-    def _parse(self, data: bytes, at: int) -> list[bytes]:
-        frames = self._split(data)
+    def _parse(self, data: bytes, at: int, frames: list[bytes]) -> list[bytes]:
         isolated = len(frames) == 1 and frames[0] == data
         if not isolated:
             if self.pending:
@@ -251,17 +328,12 @@ class BdeWindow(P2Sequence):
             pristine = (
                 len(recent) == 4
                 and self._cycle[(self._count - 2) % _CYCLE_SIZE] == _REQUEST
-                and MIN_LEAD_MS * _MS <= at - recent[-1] <= 24 * _MS
+                and MIN_LEAD_MS * _MS <= at - recent[-1] <= MAX_LEAD_MS * _MS
                 and 90 * _MS <= at - recent[-2] <= 110 * _MS
                 and 190 * _MS <= at - recent[-4] <= 220 * _MS
                 and 71 * _MS <= recent[-1] - recent[-2] <= 91 * _MS
             )
-            if (
-                self._trigger is None
-                or not MIN_ROTATION_MS * _MS
-                <= at - self._trigger
-                <= MAX_ROTATION_MS * _MS
-            ):
+            if self._trigger is None or not rotation_in_time(at - self._trigger):
                 self._clean = self._pristine = 0
             self._trigger = at
             self._pristine = self._pristine + 1 if pristine else 0
@@ -313,6 +385,8 @@ class DeliveryWindow:
     def __init__(self) -> None:
         self._delivery = BdeWindow()
         self._dispatch = BdeWindow()
+        self._trigger_at: float | None = None
+        self._margin_ns = 0
 
     @property
     def ready(self) -> bool:
@@ -330,7 +404,7 @@ class DeliveryWindow:
     def silence_deadline_ns(self) -> int:
         # A delivered packet may still be queued for dispatch. Both checks
         # still apply to every actual receive, including the queued one.
-        return self._dispatch.silence_deadline_ns
+        return self._dispatch.silence_deadline_ns - self._margin_ns
 
     @property
     def at_frame_boundary(self) -> bool:
@@ -340,11 +414,39 @@ class DeliveryWindow:
         self._delivery.expect(header)
         self._dispatch.expect(header)
 
+    def limit_reply(self, earliest: float) -> None:
+        """Charge both clocks only for the delay before transport delivery."""
+        if self._trigger_at is None or not earliest <= self._trigger_at:
+            raise ValueError("Invalid trigger timing")
+        self._margin_ns = round(self._trigger_at * 1e9) - round(earliest * 1e9)
+
     def feed(self, data: bytes, now: float, delivered_at: float) -> list[bytes]:
         if not delivered_at <= now:
             raise ValueError("Invalid delivery time")
-        self._delivery.feed(data, delivered_at)
-        frames = self._dispatch.feed(data, now)
+        # A queued reply still has its own arrival and processing instants.
+        # Only tighten the maximum intervals, never move the minimums.
+        if self._margin_ns and (
+            round(delivered_at * 1e9) + self._margin_ns
+            >= self._delivery.silence_deadline_ns
+            or round(now * 1e9) >= self.silence_deadline_ns
+        ):
+            raise ValueError("BDE reply window expired")
+        checked = self._delivery.feed(data, delivered_at)
+        # Only the framing and integrity of this one immutable receive are
+        # common. Each clock checks cycle order, timing and pending replies.
+        # Keep independent buffers for fragments and mixed receives.
+        if (
+            type(data) is not bytes
+            or len(checked) != 1
+            or checked[0] != data
+            or not self.at_frame_boundary
+        ):
+            checked = None
+        frames = self._dispatch._feed(data, now, checked)
         if self._delivery.ready != self._dispatch.ready:
             raise ValueError("Ambiguous BDE timing at reader dispatch")
+        if self._delivery.ready:
+            self._trigger_at = delivered_at
+        if not self.pending:
+            self._margin_ns = 0
         return frames

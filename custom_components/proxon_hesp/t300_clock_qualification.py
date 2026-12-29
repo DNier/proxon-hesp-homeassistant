@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
 from .t300_clock import ClockDisplayError, decode_clock
+from .t300_clock_pair import HostTimeline
 
 CAPABILITY = "clock_minute_qualification"
 SOURCE_ID = "direct-H201-minute-qualification-v1;calendar-procedure-unverified"
@@ -134,17 +135,63 @@ class CalendarObservation:
     requests: tuple[ClockReadBracket | ClockBlockBracket, ...]
 
     @property
-    def complete(self):
+    def complete(self) -> bool:
+        """Require two matching calendars and a continuous acquisition timeline."""
+        try:
+            calendar_words(self.words)
+        except ValueError:
+            return False
         if len(self.requests) == 2:
-            return all(
+            matching = all(
                 isinstance(r, ClockBlockBracket)
                 and r.address == 200
                 and r.words == self.words
+                and all(type(word) is int for word in r.words)
                 for r in self.requests
             )
-        return len(self.requests) == 14 and all(
-            isinstance(r, ClockReadBracket) for r in self.requests
-        )
+        else:
+            matching = len(self.requests) == 14 and all(
+                isinstance(r, ClockReadBracket)
+                and r.address == 200 + i % 7
+                and type(r.word) is int
+                and r.word == self.words[i % 7]
+                for i, r in enumerate(self.requests)
+            )
+        return matching and self._continuous()
+
+    def _continuous(self) -> bool:
+        # A temporary host-clock adjustment can disappear before the final
+        # reply. Include both edges of every request in the same comparison.
+        timeline = None
+        previous = None
+        for request in self.requests:
+            for stamp, wall in (
+                (request.start_monotonic_ns, request.start_utc),
+                (request.end_monotonic_ns, request.end_utc),
+            ):
+                if type(stamp) is not int or (
+                    previous is not None and stamp < previous
+                ):
+                    return False
+                previous = stamp
+                try:
+                    utc = datetime.fromisoformat(wall)
+                except TypeError, ValueError:
+                    return False
+                if utc.utcoffset() is None:
+                    return False
+                if timeline is None:
+                    timeline = HostTimeline(stamp / 1e9, utc)
+                elif not timeline.observe(stamp / 1e9, utc):
+                    return False
+        return True
+
+
+def _checked_observation(words, requests) -> CalendarObservation:
+    observation = CalendarObservation(words, tuple(requests))
+    if not observation.complete:
+        raise ValueError("invalid_clock_response")
+    return observation
 
 
 async def before_deadline(awaitable, deadline):
@@ -198,7 +245,7 @@ async def read_block_calendar(
             trace.copies.append((utc.isoformat(), finished, words))
     if requests[0].words != requests[1].words:
         raise ValueError("clock_changed_during_read")
-    return CalendarObservation(requests[0].words, tuple(requests))
+    return _checked_observation(requests[0].words, requests)
 
 
 async def read_calendar(
@@ -251,7 +298,7 @@ async def read_calendar(
         raise ValueError("clock_changed_during_read")
     if not 0 <= time.monotonic_ns() - start < 60_000_000_000:
         raise ValueError("clock_changed_during_read")
-    return CalendarObservation(calendar_words(first), tuple(reads))
+    return _checked_observation(calendar_words(first), reads)
 
 
 @dataclass(frozen=True, slots=True)

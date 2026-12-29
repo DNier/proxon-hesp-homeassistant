@@ -27,7 +27,7 @@ vorübergehend auch am Gerät nicht bedienbar. Vor der Einrichtung die
 
 ## Versionsstand
 
-Diese Anleitung beschreibt die Vorabversion **0.19.0**.
+Diese Anleitung beschreibt den Stand für die Vorabversion **0.19.1**.
 Für den normalen Betrieb empfehlen wir die
 [aktuelle stabile Version](https://github.com/DNier/proxon-hesp-homeassistant/releases/latest).
 Für die **Vorabversion 0.18.1** gilt die
@@ -178,7 +178,11 @@ und kann keine anderen Zugänge koordinieren.
 1. Unter **Einstellungen → Geräte & Dienste → PROXON HESP** den HESP-Eintrag
    konfigurieren. Die T300 hat eigene Einstellungen.
 2. **BDE-Anzeige für P2-Referenzgerät** und **BDE-Bedienung konfigurieren**
-   wählen. Die Anzeige allein gibt keine Bedienfunktion frei.
+   wählen. Die Geräteauswahl allein gibt keine der vier BDE-Funktionen frei.
+   Prüfe auch vorhandene Automationen für **Gerätezeit abgleichen**.
+   Eine bereits aktivierte Schaltfläche für den [Uhrabgleich](CLOCK_SYNC.md)
+   kann nach erneuter Auswahl der P2 wieder funktionieren. Die beiden
+   Uhrenautomatiken der Integration bleiben ausgeschaltet.
 3. Nur die benötigten Funktionen auswählen. Prüfe vorher deine Automationen.
    Auch sie können über freigegebene Entitäten eine Änderung auslösen.
 4. Speichern. Die Verbindung und die Aufnahmen bleiben bestehen. Das Speichern
@@ -186,7 +190,7 @@ und kann keine anderen Zugänge koordinieren.
 
 | Funktion | Auswahl | Voraussetzung |
 | --- | --- | --- |
-| Betriebsart | Komfort oder Eco Winter anzeigen | Stufe 3 angefordert. Wechsel im Entwicklungsstand [nur am BDE](DIAGNOSTICS.md#betriebsart-und-freigaben) |
+| Betriebsart | Komfort oder Eco Winter anzeigen | Stufe 3 angefordert. Wechsel ab 0.19.0 [nur am BDE](DIAGNOSTICS.md#betriebsart-und-freigaben) |
 | Luftstufe | 2 ↔ 3 | Eco Winter mit fester Stufe 2 oder 3 |
 | Zentraler Sollwert | 20,5 ↔ 21,0 °C | Komfort, Stufe 3 angefordert, gemessene Raumtemperatur 20,5 bis 22 °C |
 | Intensivlüftung | Ein ↔ Aus | Komfort, am BDE bereits 30 Minuten eingestellt, angeforderte Stufe 3 bei Aus oder 4 bei Ein |
@@ -231,7 +235,7 @@ oder Port ändert, entfernt damit alle vier Freigaben und schaltet die beiden
 
 ### Luftstufen vergleichen
 
-Im Entwicklungsstand kannst du am P2-Referenzgerät unter **Entitäten** zwei
+Ab 0.19.0 kannst du am P2-Referenzgerät unter **Entitäten** zwei
 weitere Sensoren einschalten. Beide sind zunächst deaktiviert und brauchen
 keine Bedienfreigabe.
 
@@ -245,6 +249,15 @@ keine Bedienfreigabe.
   während der Regler 3 meldet. Bei Intensivlüftung kann die Rückmeldung
   kurz hinterherlaufen. HA regelt in beiden Fällen nichts nach.
 
+Öffne in Eco Winter die Details des **Luftstufenvergleichs**. Bei einer
+frischen Bestätigung durch das Bedienteil siehst du dort auch die
+**Gespeicherte Eco-Stufe** und den **Abgleich mit der Eco-Auswahl**.
+Ein Beispiel für den Unterschied ist eine gespeicherte 2, während
+Anforderung und Regler beide 3 melden. Die beiden Meldungen stimmen
+überein, weichen aber von deiner Auswahl ab. Fehlt die Bestätigung,
+verschwinden diese beiden Zusatzangaben. Ob das Wochenprogramm aktiv
+ist, lässt sich aus den Stufen allein nicht erkennen.
+
 Das Bedienfeld **Angeforderte BDE-Stufe in Eco Winter** zeigt wie bisher die
 Anforderung. So beziehen sich „nächste“ und „vorherige“ auf die richtige
 Stufe. Die gespeicherte Wahl erscheint zusätzlich als Attribut, wenn sie
@@ -254,6 +267,13 @@ weist HA den Auftrag ohne Abfrage zurück.
 [Gültigkeit der Werte](DIAGNOSTICS.md#luftstufen-am-bedienteil)
 
 ### Zeit der Intensivlüftung anzeigen
+
+Öffne in Home Assistant die Details von **BDE-Intensivlüftung** und
+klappe die Attribute auf. Bei einem bestätigten Start siehst du die
+Startdauer und die geschätzten Restminuten direkt am Schalter.
+Eine frisch zurückgelesene Vorwahl wird getrennt angezeigt. Bei
+unbekannter Restzeit fehlt die Minutenangabe. Bei Aus steht dort 0.
+Die Anzeige nutzt den vorhandenen Empfang und ändert die Vorwahl nicht.
 
 Am P2-Referenzgerät lassen sich unter **Entitäten** die beiden zunächst
 deaktivierten Sensoren **Intensivlüftung · Zeitstatus** und
@@ -343,7 +363,13 @@ Name kannst du über **Neu konfigurieren** ändern. Vor dem Anschlusswechsel
 [P2-Aufnahmen exportieren](CONTROL_UPGRADE.md#p2-aufnahmen-beim-neuladen).
 Die Bestätigung im Dialog ersetzt keine Sicherung.
 
-**Beim Wechsel von 0.18.1 auf 0.19.0** bleiben die Freigaben
+**Beim Wechsel von 0.19.0 auf 0.19.1** bleiben die bisherigen Aufrufe der
+[passiven Empfangsdiagnose](DIAGNOSTICS.md#empfangszeiten-der-p2) gültig.
+Die beiden neuen Messungen sind optional. Für den
+[Rückweg auf 0.19.0](CONTROL_UPGRADE.md#zurück-auf-0190) die neuen Felder
+entfernen. Nach jedem Wechsel geöffnete Dashboards vollständig neu laden.
+
+**Beim Wechsel von 0.18.1 auf 0.19.x** bleiben die Freigaben
 der sieben T300-Einstellungen erhalten. Die frühere D06-Minutenaktion
 entfällt. Prüfe Automationen, die diese Aktion oder einen P2-Betriebsartwechsel
 aufrufen. Beim [Rückweg zu 0.18.1](CONTROL_UPGRADE.md#rückweg-vorbereiten)

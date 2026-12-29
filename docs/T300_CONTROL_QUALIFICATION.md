@@ -26,6 +26,24 @@ aus allen sieben bleiben die übrigen sechs unter denselben Kennungen erhalten.
 Ein wartender Auftrag und ein Auftrag kurz vor dem Versand werden beim
 Entzug abgewiesen. Eine bereits gespeicherte offene Änderung bleibt gesperrt.
 
+Bei älteren Profilen prüft die Integration vor dem Verbindungsaufbau auch
+die gespeicherten Schalter, die das aktuelle Profil nicht verwendet. Ein
+Text wie `"false"` anstelle des Wahrheitswerts `false` stoppt die Einrichtung.
+Im [HA-Test mit einem offenen D06-Auftrag](../tests/test_t300_rollback_options.py)
+bleibt das Journal auch nach dem Laden der gültigen Optionen bytegleich.
+Die bisherige Auftragssperre gilt weiterhin. Eine [zwischenzeitlich gesetzte
+Lesesperre](../tests/test_t300_control_setup.py) verhindert auch bei einem schon
+vorbereiteten D04-Zugriff das Öffnen und Wiederverbinden.
+
+Beim früheren D06-Einzelprofil prüfen die [Tests der Uhraktionen](../tests/test_t300_clock_action.py)
+auch Änderungen an der Wiederverbindung, die Vergabe mit anschließendem
+Entzug eines Rechts und die Reparatur eines Mischprofils. Der alte
+Minutenauftrag bleibt offen. Der manuelle Abruf der Zählerwörter I47 bis
+I56 bleibt sowohl über die HA-Aktion als auch am Leser gesperrt. Die
+[Profilwechsel](../tests/test_t300_rollback_options.py) decken zusätzlich
+den Weg über das Basisprofil ab. Für einen Rückweg auf 0.18.1 gilt der
+[gesonderte Hinweis zur alten Zähleraktion](T300.md#rohwerte-der-möglichen-betriebszähler).
+
 Ein [bereits geöffneter Dialog](../tests/test_t300_options_revision.py)
 kann zwischenzeitlich geänderte Rechte auch dann nicht überschreiben,
 wenn später wieder die ursprüngliche Auswahl erscheint. Für eine neue
@@ -40,6 +58,14 @@ zwischenzeitlich geändert hat und beim Abschluss des Starts wieder
 übereinstimmt. Scheitert das Schließen der erweiterten Verbindung,
 bleibt der Eintrag gesperrt. Beim Entzug und der erneuten Vergabe aller
 Rechte bleiben ein offener Auftrag und seine Kennung erhalten.
+
+Das gilt auch für eine [bestätigte Änderung während der Journalprüfung](../tests/test_t300_grant_transitions.py).
+Der veraltete Start öffnet dann keine Verbindung. Beim nächsten Start
+gilt die zuletzt bestätigte Auswahl. Auch nach dem Wechsel vom Basisprofil
+zu „Alle freigeben“ bleiben es sieben Bedienrechte. Die Uhr ist davon
+ausgenommen. Beim Wechsel zurück zum Basisprofil bleiben ungenutzte
+Altfreigaben für D04 und D06 deaktiviert. Ein tatsächlicher Journalfehler
+stoppt den erweiterten Leser weiterhin.
 
 Ein HA-Auftrag benötigt bis zum Versand die zugehörige aktive Entität.
 Wird sie deaktiviert, kann auch der interne Auftragsweg die Freigabe nicht
@@ -60,6 +86,15 @@ einem inzwischen geänderten Gerätewert ab. Im Test wechselte D03 von 10
 auf 11. Die weiterhin aktive Anzeige übernahm 11 nach Abschluss des
 ungesendeten Auftrags. Wechselt während der Sicherung der zuständige
 Empfänger, erhält der neue Empfänger keinen Wert aus der alten Sitzung.
+
+Für [alle sieben Einstellungen](../tests/test_t300_unsent_observation.py)
+prüft der Simulator auch eine Unterbrechung beim Speichern des Abschlusses.
+Hat der Speicher einen geänderten Wert gemeldet, zeigt der zuständige
+Sensor ihn auch bei einem Speicherfehler an. Der Zeitstempel des letzten
+vollständigen Lesezyklus bleibt erhalten. Ist der Auftrag noch offen,
+bleibt die Bedienung gesperrt. Hat HA den Abschluss vor dem Abbruch
+gesichert, bleibt dieser gültig. In beiden Fällen endet der Vorgang
+ohne Stellbefehl.
 
 Fehlt nach der Sicherung die gültige Vorablesung oder scheitert der
 Abschluss des Eintrags, bleibt die Bedienung bis zum Abgleich gesperrt.
@@ -111,6 +146,55 @@ bis zum ausdrücklichen Abgleich gesperrt. Die [Tests der Übergabe](../tests/te
 verlangen genau eine erfolgreiche Freigabe. Fehlt sie oder wird sie zweimal
 angefordert, kann auch eine passende Antwort den Auftrag nicht bestätigen.
 Nach Abschluss des Aufrufs ist die Freigabe verfallen.
+
+**Änderung während der Wartezeit.** Wartet ein HA-Auftrag auf das Ende
+einer laufenden Abfrage, zählt jede beobachtete Änderung seiner Einstellung.
+Kehrt der Wert vor der nächsten Prüfung zum Ausgangswert zurück, verwirft
+HA den Auftrag trotzdem. Das gilt auch bei einer zwischenzeitlich
+ungültigen Rückmeldung. Wiederholte identische Werte und Änderungen
+anderer Einstellungen lösen diesen Abbruch nicht aus.
+Die [Simulationen für alle sieben Einstellungen](../tests/test_t300_panel_override.py)
+prüfen auch die Fehlermeldung der Schalter und Zahlenfelder. Der wartende
+Auftrag löst in diesem Fall keine weitere Abfrage oder Änderung aus.
+
+### Änderungen in gemeinsamen Leseblöcken
+
+Im erweiterten Bedienprofil liest die T300-Integration für Menü B, C, A
+und D01 immer H0 bis H3 zusammen. D03 und D05 teilen H9 und H10.
+D04 hat mit H25 eine eigene Abfrage. Für den laufenden Auftrag zählt
+jeweils nur sein Zielregister. Die weiteren Werte desselben Blocks
+aktualisieren die zugehörigen Anzeigen. Sie ersetzen keinen vollständigen
+Messzyklus und schließen keinen anderen offenen Auftrag ab.
+
+Auch beim [Abgleich eines offenen Auftrags nach einem Profilwechsel](../tests/test_t300_combined_commands.py)
+zählt jeder vollständig empfangene Block. Liest die Integration etwa für
+einen alten D01-Auftrag H0 bis H3, übernimmt sie eine inzwischen am
+Display geänderte Warmwasser-Solltemperatur aus H0. Bei ungültigem H0
+verwirft sie den alten Sollwert. Für die Bestätigung von D01 zählt nur
+H3. Die Bedienrechte des neuen Profils bleiben unverändert. Unvollständige
+Blöcke liefern keine neuen Werte.
+
+Die [Tests mit gemeinsam gelesenen Werten](../tests/test_t300_panel_override.py)
+prüfen alle 14 gerichteten Paare der beiden Blöcke. Eine Änderung oder ein
+ungültiger Wert während der Vorprüfung oder beim Rücklesen verwirft nur
+ältere Aufträge für die betroffene Einstellung. Das ergibt 56 simulierte
+Fälle. Auch nach Ablauf der Vorprüfung erhält HA die mitgelesene Änderung.
+Unveränderte Nachbarwerte lassen den wartenden Auftrag zu.
+
+Die [Prüfung der Datenquelle](../tests/test_t300_inflight_permissions.py)
+simuliert bei D03 eine neue Verbindung sowie den Verlust oder die
+Erneuerung des Nachweises für Software 0038. Vor der Übergabe unterbleibt
+der Schreibversuch. Nach der Übergabe bleibt das Ergebnis unbestätigt.
+Eine bereits gesicherte Reservierung erfordert dann einen Abgleich am
+selben Gerät. Die Simulation prüft sechs Zeitpunkte vom Warten auf die
+Verbindung bis zur Rücklesung. Sie löst keine zusätzliche Geräteabfrage aus.
+
+Bei einer abweichenden I81-Antwort bleibt die ursprüngliche Softwareprüfung
+in der Diagnose erhalten. Die [aktuelle Versionsanzeige](../tests/test_t300_clock_firmware.py)
+wartet auf eine erneute Bestätigung. Der [manuelle Zählerabruf](../tests/test_t300_clock_action.py)
+verlangt denselben gültigen Nachweis vor dem Abruf, bei der Übergabe
+und nach der Antwort. Ein unterbrochener Abruf ersetzt die frühere
+erfolgreiche Messung nicht.
 
 **Grenze bei gleichzeitiger Bedienung.** Im simulierten Ablauf las HA
 für D03 zunächst 10 Minuten. Noch vor dem Senden wechselte der Wert am
@@ -355,9 +439,72 @@ manueller Uhrenvergleich lässt den Auftrag offen. Erst der ausdrückliche
 Leseabgleich mit passender Vorgangs-ID löst die Sperre.
 Die [Porttests](../tests/test_t300_clock_dispatch.py) prüfen die Sperre aller
 sieben Kalenderregister auch bei einem früher gültigen Minutenwert.
+
+Der [Abgleich eines alten D06-Auftrags](../tests/test_t300_calendar_integrity.py)
+benötigt zwei gleiche, vollständige Kalendersätze. Im Basisprofil müssen
+beide Reihen H200 bis H206 in der richtigen Reihenfolge enthalten. Im
+Blockprofil müssen beide Blöcke bei H200 beginnen. An jedem Anfragebeginn
+und -ende vergleicht die Integration die verstrichene HA-Zeit mit der
+monotonen Laufzeit. Weichen die Zeitverläufe um mehr als eine Sekunde
+voneinander ab, bleibt der Auftrag offen. Das gilt auch, wenn die HA-Uhr
+vor der letzten Antwort wieder zurückspringt.
+
+In 0.19.1 bleibt ein früherer Minutenauftrag offen,
+wenn sich beim Leseabgleich die Verbindung oder der Nachweis der
+Software 0038 ändert. Das gilt auch bei zwei identischen D06-Antworten.
+Der strikte Anschluss führt dafür eine Verbindungsnummer und eine
+Kennung für den Firmware-Nachweis. Der einfache SDK-Leser stellt diese
+Merkmale nicht bereit. Dort bleiben die Prüfung der zuständigen Instanz,
+die Abfrage von I81 und der doppelte Kalendervergleich maßgeblich.
+[Tests für zwei Blöcke](../tests/test_t300_clock_action.py) und
+[für Einzelregister](../tests/test_t300_clock_qualification.py) simulieren
+den Wechsel auch während der letzten Antwort. Die Auftragsdatei bleibt
+in diesen Fällen unverändert.
+
 Die [Tests für das Basisprofil](../tests/test_t300_clock_native.py) prüfen
 den lesenden Abgleich bei gesperrtem F17 und die Weiterverwendung der
 bestehenden Verbindung.
+
+### Fortschritt über mehrere manuelle Kalenderabrufe
+
+Für die [beiden D06-Blöcke](../tests/test_t300_calendar_integrity.py)
+und die [14 Einzelabrufe](../tests/test_t300_clock_native.py) prüft
+die Integration auch die zeitliche Reihenfolge auf dem HA-Rechner.
+Gleiche UTC-Zeitstempel sind zulässig. Springt die Uhr innerhalb eines
+Abrufs oder zwischen zwei Abrufen zurück, verwirft die Prüfung den
+Vergleich. Die Tests erfassen auch einen Rücksprung um 0,25 Sekunden,
+der innerhalb der sonst zulässigen Abweichung von einer Sekunde liegt.
+Eine wiederholte Ortszeit bei der Zeitumstellung ist davon unabhängig.
+Ein offener Auftrag bleibt bei ungültigem Vergleich ungeklärt.
+
+Zwei Ablesungen im Abstand von sechs Sekunden dürfen dieselbe Minute
+zeigen. Wiederholt sich diese Situation, kann jedes einzelne Paar
+plausibel wirken, obwohl die Anzeige bereits zu lange gleich bleibt.
+Die [Prüfung des Verlaufs](../tests/test_t300_clock_progress.py)
+berücksichtigt die Zeitspanne jedes D06-Abrufs.
+
+- Liegen zwischen der ersten Antwort und dem Beginn eines weiteren Abrufs
+  derselben Kalenderminute mindestens 60 Sekunden, lautet der Befund
+  `stalled_calendar`.
+- Für zwei aufeinanderfolgende Minutenwechsel müssen mehr als 60 Sekunden
+  möglich sein. Maßgeblich sind der Beginn des letzten Abrufs vor dem
+  ersten Wechsel und das Ende des Abrufs nach dem zweiten Wechsel.
+  Andernfalls lautet der Befund `inconsistent_samples`.
+
+Die Prüfung führt die möglichen Grenzen des Minutenbeginns über die
+gesamte vergleichbare Folge mit. Drei Wechsel in 116 Sekunden scheiden
+ebenso aus wie ein einziger in 120 Sekunden. Auch wenn eine Minute
+zwischen den Abrufen fehlt, bleiben ältere Grenzen wirksam, sofern der
+Sprung für sich zeitlich möglich ist. Die Tests variieren Sende- und
+Antwortzeit getrennt. Bei drei Wechseln in genau 120 Sekunden kann
+eine um 0,25 Sekunden spätere letzte Antwort den Unterschied ausmachen.
+
+Die älteren Zeitgrenzen können ein Paar ausschließen. Sie ersetzen
+keine der beiden frischen Ablesungen. Ein Wechsel der Verbindung, ein
+erkannter Zeitsprung oder ein Neuladen trennt die Folgen. Die Prüfung
+deckt auch den Jahreswechsel und eine feststehende Anzeige in beiden
+Umstellungsrichtungen ab. Sie prüft die empfangenen Angaben, ohne daraus
+eine Ursache für einen Stillstand abzuleiten.
 
 ### Kalender beim Jahreswechsel und gleichzeitiger Betrieb mit der P2
 
@@ -384,9 +531,28 @@ Die [Zeitprüfung](../tests/test_t300_clock_continuity.py) vergleicht den
 Fortschritt der HA-Uhr mit der verstrichenen Zeit über alle gemessenen
 Zeitpunkte. Mehr als eine Sekunde Unterschied zwischen den Abweichungen
 zweier Zeitpunkte macht die Messreihe unbrauchbar. Das gilt auch, wenn
-der Fehler bis zur zweiten Antwort wieder kleiner wird. Eine vorübergehend
+der Fehler bis zur zweiten Antwort wieder kleiner wird.
+
+Bei der [Rückkehr nach einer Pause](../tests/test_t300_clock_return.py)
+zählen der letzte Abschluss vor der Pause, jeder erfasste Fehlversuch,
+Beginn und Ende der Blöcke auch in abgebrochenen Lesezyklen, die
+vollständigen Rückkehrzyklen und die beiden D06-Abrufe. Scheitert
+bereits der Verbindungsaufbau, zählt der Fehlerzeitpunkt. Für die
+Zeitprüfung genügen der Ausgangspunkt, die letzte Beobachtung und die
+Extremwerte der Abweichung. Ein Zeitsprung bleibt deshalb auch dann
+erkennbar, wenn der zugehörige Fehler aus den letzten acht Einträgen
+der Diagnose gefallen ist. Jede neue Pause wird getrennt geprüft.
+Läuft ein Zeitstempel rückwärts, endet die
+Beobachtung auch bei weniger als einer Sekunde Unterschied. Nur ein
+vollständiger Lesezyklus erneuert die Frist. Eine vorübergehend
 widersprüchliche Softwarekennung beendet die Rückkehrbeobachtung auch
 vor der ersten D06-Ablesung.
+
+Die [Diagnose zur letzten Uhrprüfung](../tests/test_t300_clock_observation.py)
+unterscheidet den letzten Versuch vom letzten gültigen Anzeigenvergleich.
+Auch die erste fehlgeschlagene Prüfung hat einen eigenen Status.
+Bei verschiedenen UTC-Versätzen zeigt die Diagnose `offset_transition`.
+Die Differenz in angezeigten Minuten allein belegt dann keine Gangabweichung.
 
 **Vor einer späteren Freigabe zur Synchronisierung**
 

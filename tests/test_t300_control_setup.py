@@ -19,8 +19,10 @@ from custom_components.proxon_hesp.const import (
 )
 from custom_components.proxon_hesp.const import (
     CONF_T300_READ_STRATEGY,
+    CONF_T300_REFERENCE_STOPPED,
     T300_READ_ESPHOME_TARGET,
 )
+from custom_components.proxon_hesp.endpoint_history import async_foreign_history
 from custom_components.proxon_hesp.t300_commands import WritePolicy
 from custom_components.proxon_hesp.t300_write_guard import WriteGuardError
 from custom_components.proxon_hesp.t300_write_plan import WriteRange
@@ -143,6 +145,29 @@ async def test_reload_and_disabled_mode_retain_pending_and_every_original_byte(c
     assert reloaded.guard.pending["intent"] == INTENT
     assert original == (ledger.read_bytes(), marker.read_bytes())
     assert reloaded.port.started == 0
+
+
+@pytest.mark.parametrize("renamed", ["marker", "ledger", "both"])
+async def test_renamed_history_is_not_a_fresh_owner(context, renamed):
+    hass, entry, ledger, marker = context
+    owner = await prepare(context)
+    await owner.guard.arm(INTENT)
+    # Simulate the crash between creating the files and saving the entry flag.
+    hass.config_entries.async_update_entry(entry, options={D04: True})
+    for kind, path in (("marker", marker), ("ledger", ledger)):
+        if renamed in (kind, "both"):
+            path.rename(path.with_suffix(path.suffix.upper()))
+    root = ledger.parent
+    saved = {p.name: p.read_bytes() for p in root.iterdir()}
+    assert not await async_foreign_history(hass, ("other.test", 4197), None)
+    with pytest.raises(module.ControlSetupError, match="invalid_t300_control_marker"):
+        await module.async_load_control_guard(hass, entry)
+    with pytest.raises(module.ControlSetupError, match="invalid_t300_control_marker"):
+        await prepare(context)
+    assert CREATED not in entry.options
+    await hass.config_entries.async_remove(entry.entry_id)
+    assert await async_foreign_history(hass, ("synthetic.test", 4196), None)
+    assert {p.name: p.read_bytes() for p in root.iterdir()} == saved
 
 
 async def test_saved_marker_is_authoritative_if_entry_flag_save_was_interrupted(
@@ -303,6 +328,27 @@ async def test_start_rechecks_explicit_opt_in_and_frozen_endpoint(context, chang
     with pytest.raises(module.ControlSetupError):
         await owner.async_start()
     assert owner.port.started == 0
+
+
+async def test_legacy_stop_after_preparation_keeps_pending_journal(context):
+    """A later stop must supersede a prepared legacy D04 grant before connect."""
+    hass, entry, ledger, marker = context
+    pending = await prepare(context)
+    token = await pending.guard.arm(INTENT)
+    await pending.async_close()
+    original = ledger.read_bytes(), marker.read_bytes()
+    reloaded = await prepare(context)
+    assert reloaded.guard.pending["operation_id"] == token
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, CONF_T300_REFERENCE_STOPPED: True}
+    )
+    with pytest.raises(module.ControlSetupError, match="invalid_t300_control_policy"):
+        await reloaded.async_start()
+    with pytest.raises(module.ControlSetupError, match="invalid_t300_control_policy"):
+        await reloaded.async_reconnect_for_read(lambda: True)
+    assert reloaded.port.started == 0
+    assert (ledger.read_bytes(), marker.read_bytes()) == original
+    assert entry.options[CONF_T300_REFERENCE_STOPPED] is True
 
 
 async def test_start_cancellation_closes_only_the_prepared_port(context):

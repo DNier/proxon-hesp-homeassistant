@@ -48,6 +48,28 @@ oder eine bestätigte manuelle Korrektur lösen die Sperre. Bei
 `journal_error` zuerst das Journal prüfen.
 [Gerätezeit abgleichen](CLOCK_SYNC.md)
 
+## Letzte Uhrprüfung
+
+Die optionale Diagnose **Letzte Uhrprüfung** nennt das Ergebnis der
+letzten Prüfung. Bei der P2 stammt es aus dem laufenden Empfang, bei
+der T300 aus dem letzten manuellen Abruf von D06. Bei einer Störung
+bleiben die Daten des letzten gültigen Vergleichs getrennt lesbar.
+
+| Attribut | Bedeutung |
+|---|---|
+| `last_attempt_utc` | Zeitpunkt der letzten Prüfung, auch wenn sie scheiterte |
+| `last_comparison_utc` | Zeitpunkt des letzten gültigen Vergleichs |
+| `last_device_local` | Damals angezeigte Gerätezeit mit Datum |
+| `last_device_minus_ha_minutes` | Damalige Differenz der Anzeigen in Minuten. Positive Werte bedeuten, dass die Geräteanzeige vorauslag. |
+| `assumed_timezone` | Damals verwendete Zeitzone von Home Assistant |
+
+Vor dem ersten gültigen Vergleich sind die vier zugehörigen Angaben leer.
+Nach dem Neuladen beginnt die Beobachtung neu. Im P2-Export enthält
+`clock.last_observation` das Ergebnis und den Zeitpunkt der letzten
+Kalenderprüfung. `clock.last_comparison` enthält den letzten verwendbaren
+Vergleich. `clock.last_check` beschreibt die Prüfung einer möglichen
+Uhrkorrektur. Eine abweichende Anzeige löst allein keinen Auftrag aus.
+
 ## Gespeicherte Uhrenoptionen
 
 `clock.reference_selected` zeigt die aktuelle Auswahl der P2-Referenz.
@@ -126,6 +148,20 @@ der Rechte und bei unterbrochenem Empfang lesbar. Das Attribut
 **Einstellung** nennt die betroffene Funktion. Den gegenwärtigen
 Anlagenzustand zeigen weiterhin die jeweiligen Messwerte.
 
+Je nach Ergebnis zeigt der Sensor weitere Angaben zum selben Auftrag.
+
+| Attribut | Was es erklärt |
+| --- | --- |
+| Grund der Ablehnung (`refusal_reason`) | Was vor dem Stellversuch unklar war, etwa die gespeicherte Eco-Stufe oder der Erhalt der Freigaben beim Wechsel. |
+| Nicht gesendeter Schritt (`abort_step`) | Ob HA eine Vorabfrage, den Stellbefehl oder die Rückfrage zurückgehalten hat. |
+| Abbruchgrund (`abort_reason`) | Warum ein vorbereitetes Telegramm lokal zurückgehalten wurde. |
+| Fehlende Bestätigung im ursprünglichen Auftrag (`missing_confirmation`) | Ob die Quittung, die direkte Rücklesung oder passende Folgemeldungen fehlten. Bei unklarem Verlauf bleibt der Bestätigungsstand unbekannt. |
+| Quelle des Abgleichs (`resolution`) | Wie der aktuelle Zustand später geklärt wurde, etwa durch regelmäßige Anlagenmeldungen. |
+
+Fehlte etwa die Rücklesung, bleibt das auch nach einem erfolgreichen
+Abgleich sichtbar. Die späteren Messwerte belegen den aktuellen Zustand.
+Ob der damalige Stellversuch die Änderung bewirkt hat, bleibt offen.
+
 Wenn eine geprüfte Rückmeldung den Auftrag stoppt, nennt das Attribut
 **Abweichung bei** (`conflict`) den ersten betroffenen Wert. Wechselt
 etwa in Eco Winter die Betriebsart auf Komfort, bevor HA Stufe 2 setzt,
@@ -159,8 +195,18 @@ gleichlautende Ergebnisse tragen jeweils den Kontext ihres Aufrufs.
 
 Bei einer Ablehnung vor Auftragsbeginn kann im Diagnoseexport unter
 `bde_controls.panel_conflict` der widersprüchliche Wert stehen, etwa
-`operating_mode` für die Betriebsart. `pending_input` bedeutet, dass HA
-noch Daten verarbeiten muss und „Bereits eingestellt“ nicht bestätigen kann.
+`operating_mode` für die Betriebsart. Auch eine beschädigte Rückmeldung
+der betreffenden Quelle kann den Eintrag auslösen. Er allein belegt
+keine Bedienung am Display. Nach erneuter Auswahl des Referenz-BDE
+wartet die Bedienung auf frische Eingangswerte, auch wenn die bisherigen
+Messwerte noch zu sehen sind. Bei `pending_input` kann HA den letzten
+Stand noch nicht sicher verwenden. Der Decoder kann mitten in einem
+Telegramm sein, der Empfangspuffer noch Daten enthalten oder die Verbindung
+kann gerade enden. Auch ein Fehler bei der lokalen Anschlussprüfung
+sperrt die Entscheidung. Die Prüfung liest keine Bytes aus dem Anschluss.
+Sie gilt vor einer neuen Reservierung, vor „Bereits eingestellt“ und
+vor der Freigabe einer Folgeaktion. Im letzten Fall erhält die Automation
+`bde_result_missing`.
 Die Ablehnung löst weder eine Abfrage noch eine automatische Wiederholung
 aus. Die Angabe gilt für diese Vorprüfung. Ein früherer Eintrag `conflict`
 im gespeicherten Auftrag bleibt erhalten.
@@ -188,12 +234,23 @@ einer Bedienung. Die Zähler gelten für die laufende Instanz. Ein bereits
 passender Wert startet keine neue Aktion und lässt den bisherigen Status
 stehen. Bei einem Abbruch gibt es keine automatische Wiederholung.
 
+Wird der HA-Aufruf erst nach der letzten rechtzeitig geprüften Rückmeldung
+abgebrochen, bleibt die bestätigte Änderung im Journal erhalten, sofern
+die Speicherung erfolgreich war. Die aufrufende Automation erhält trotzdem
+keine Freigabe für eine Folgeaktion.
+
+Bis zum Abschluss der Speicherung zeigt der Export `pending`. Scheitert
+das Speichern des Ergebnisses, bleibt die Reservierung `unconfirmed`,
+auch wenn die Rückmeldungen rechtzeitig eingetroffen sind. Scheitert
+schon die Reservierung, erscheint keine Kennung eines früheren Auftrags.
+In beiden Fällen sperrt `storage_error` die weitere Bedienung.
+
 ## Betriebsart und Freigaben
 
-Im Entwicklungsstand bleibt die Auswahl für Komfort und Eco Winter
-erhalten. Bei einem Wechsel prüft HA zuerst, ob die gespeicherten Freigaben
-für die Wärmeelemente und die aktive Kühlung erhalten bleiben. Das ist
-derzeit für keine Richtung gesichert. Deshalb lehnt HA den Wechsel auch
+In 0.19.x zeigt die Auswahl weiterhin Komfort und Eco Winter an.
+Für keine der beiden Richtungen ist gesichert, dass die Freigaben
+für die Wärmeelemente und die aktive Kühlung erhalten bleiben.
+Deshalb lehnt HA den Wechsel auch
 aus Automationen vor der ersten Abfrage ab. Bitte am BDE umstellen.
 Die Auswahl der bereits gemeldeten Betriebsart bleibt folgenlos.
 
@@ -206,12 +263,145 @@ Auftrag im Journal behält sein eigenes Ergebnis. Der Ablehnungshinweis
 gilt bis zur nächsten Vorprüfung, einer Änderung der Berechtigungen
 oder einer Trennung der Verbindung.
 
+**Menü am Bedienteil ab 0.19.1.** Bei der
+Referenz-P2 enthält `bde_controls.panel_options` die frische Betriebsart
+aus `020A` und unter `choices` nur die dazugehörigen Fragen. Fehlt eine
+eindeutige Betriebsart oder widerspricht die direkte BDE-Antwort, ist
+`panel_options` insgesamt `null`. Widersprechen sich zwei Direktantworten
+zur Betriebsart, bleibt das Menü bis zu einer neuen eindeutigen regulären
+Meldung `020A` leer. Auch nach einem Gatewaywechsel oder
+erneuter Auswahl der Referenzanzeige muss zuerst eine neue Meldung eintreffen.
+
+| Betriebsart | `choices` | Bedeutung am BDE |
+|---|---|---|
+| Komfort | `{"ptc": null, "cooling": null}` | Beide Fragen |
+| Eco Winter und Ofenbetrieb | `{"ptc": null}` | Nur Wärmeelemente |
+| Eco Sommer | `{"cooling": null}` | Nur aktiver Kühlbetrieb |
+| Aus | `{}` | Keine der beiden Fragen |
+
+Ein fehlender Schlüssel bedeutet „entfällt“. Ein vorhandener Schlüssel
+mit `null` bedeutet „gespeicherte Wahl unbekannt“. Nur ein belegtes Nein
+dürfte als `false` erscheinen. Die Integration leitet hier keine gespeicherte
+Auswahl aus dem Betriebszustand ab. Die Kühlantwort am Messzeitpunkt wird
+separat ausgewertet. Das Menü erteilt keine HA-Bedienrechte.
+
+Wenn bereits neue Daten im Empfangspuffer warten, zeigt die Diagnose
+für `bde_ptc_pair`, `bde_cooling` und `bde_permission_comparison`
+vorübergehend `null`. Erst nach
+der Auswertung ist ein weiterhin gültiger Vergleich wieder sichtbar.
+Das ursprüngliche Alter bleibt erhalten. Bei Verbindungsende oder
+Empfangsfehler blendet die Diagnose alle drei Vergleiche sofort aus.
+
+Für die Referenz-P2 zeigt `bde_ptc_pair` eine Momentaufnahme der
+Wärmeelementfreigabe. Dazu müssen `023F` und danach `028F` in zwei
+aufeinanderfolgenden vollständigen Umläufen denselben Wert liefern.
+Es gilt der [geprüfte Komfortbetrieb](P2_CONTROL_QUALIFICATION.md#wärmeelementfreigabe-in-komfort).
+`value_at_readback` beschreibt die Wahl zum Messzeitpunkt. Die Felder
+`023f_age_seconds` und `028f_age_seconds` geben das Alter beider Antworten an.
+Nach spätestens 30 Sekunden ab der ersten Antwort, bei Empfangsverlust
+oder einem widersprüchlichen Paar steht hier `null`. Während dieser Zeit
+prüft die Diagnose weiter die Reihenfolge der Telegramme und die elf
+Betriebswerte des Vergleichs. Eine neue Quittung, ein geteilter oder
+gebündelter Empfang, ein abweichender Betriebswert oder ein Zeitfehler
+verwirft das alte Ergebnis. Erst ein neues vollständiges Paar liefert
+wieder einen Wert. HA fragt dafür nichts ab.
+Der Vergleich lässt die gespeicherte Menüauswahl in der Steuerung offen
+und sagt nichts darüber aus, ob gerade ein Wärmeelement heizt.
+
+### Gemeinsamer Vergleich der Freigaben
+
+`bde_permission_comparison` zeigt, ob die Referenz-P2 die Betriebsart
+und beide Freigaben in einer zusammenhängenden Messfolge gemeldet hat.
+Im bisher geprüften Betriebskontext müssen vier direkte Antworten in
+aufeinanderfolgenden vollständigen Umläufen vorliegen.
+
+| Feld | Quelle und Bedeutung |
+|---|---|
+| `mode` | `0191` meldete Komfort. |
+| `cooling` | `022A` meldete Ja. Die benachbarten Meldungen `020A` und `022C` bestätigen den Kontext. |
+| `ptc` | `023F` und `028F` meldeten übereinstimmend Ja oder Nein. |
+| `0191_age_seconds`, `022a_age_seconds`, `023f_age_seconds`, `028f_age_seconds` | Alter jeder Antwort in ganzen Sekunden beim Export. Die vier Werte wurden nacheinander gelesen. |
+
+Der Vergleich erscheint frühestens mit dem nächsten Umlaufstart nach
+`028F`. Er endet spätestens 30 Sekunden nach der ersten Antwort.
+Ein fehlender Umlauf, andere Betriebswerte, ein neuer Direktzugriff
+oder eine unklare Empfangsfolge verwerfen den Vergleich. `null` bedeutet,
+dass der gemeinsame Nachweis fehlt. Die Einzelvergleiche können trotzdem
+gültig sein. Die Diagnose fordert keine Daten an und bestätigt keinen
+Schaltauftrag. Die [vollständige Folge](P2_CONTROL_QUALIFICATION.md#gemeinsame-prüfung-der-freigaben-in-komfort)
+ist bisher nur im Simulator belegt.
+
 Bei ausgewählter Referenz-P2 zeigt `bde_mode_readback` eine empfangene
 Direktantwort auf `124000/0191/2` mit Betriebsart und Alter für weniger
 als 30 Sekunden. Bestätigt sind 2 für Eco Winter und 3 für Komfort.
 `statistics.bde_mode_replies` zählt diese Antworten separat. Die laufende
 Betriebsart folgt weiterhin `020A`. Der Rohwert `118007/0191` stammt
 von einer anderen Adresse. [Auswertung und offene Gerätevergleiche](P2_CONTROL_QUALIFICATION.md#betriebsart-und-zentrale-freigaben)
+
+### Kühlfreigabe in Komfort
+
+**Ab 0.19.1.** Bei ausgewählter Referenz-P2
+enthält `bde_cooling` zwei getrennte Beobachtungen,
+sobald passende Daten eintreffen. Der Diagnosedownload löst keine Abfrage aus.
+
+| Feld | Aussage |
+|---|---|
+| `readback` | Direktantwort `124000/022A/2` mit `value` (0 oder 1) und `age_seconds` |
+| `reply_window_confirmed` | `true` bei vollständig und rechtzeitig empfangener Antwortfolge, `false` bei fehlendem Nachweis, `null` ohne aktuelle Direktantwort |
+| `report` | Regelmäßige Meldung `118000/022C/2` mit eigenem Wert und Alter |
+| `comparison` | Zeitlich zusammengehörige Folge aus `mode`, `report_before`, `readback` und `report_after`. Ohne vollständige Folge steht hier `null`. |
+| `comfort_selection_at_readback` | Am Zeitpunkt der Antwort belegte Komfort-Auswahl. `true` für Ja, `false` für Nein, sonst `null` |
+
+Jedes Wort verfällt nach 30 Sekunden. Ohne frische Wörter oder nach
+Verbindungsverlust ist `bde_cooling` leer. Die Zähler
+`statistics.bde_cooling_replies` und `statistics.bde_cooling_reports`
+erfassen gültige Telegramme getrennt. Keines verlängert die Empfangsfrist.
+
+In 0.19.1 beginnt der Vergleich beim erneuten
+Auswählen der Referenz-P2 mit frischen Daten. Schon wartende Telegramme
+und Eingänge genau zum Auswahlzeitpunkt zählen weder für den Vergleich
+noch für die Bestätigung der Direktantwort. Maßgeblich ist der Empfang
+vor der Verarbeitung in Home Assistant. Die Frist endet genau bei
+30 Sekunden. Die [Grenztests](../tests/test_bde_cooling_observation.py)
+prüfen Ja und Nein sowie die Erholung mit einem neuen vollständigen Empfang.
+
+Für den Vergleich müssen zwei Runden mit derselben Betriebsart die Antwort
+zeitlich einschließen. In jeder Runde folgt `022C` innerhalb von 0,5 Sekunden
+auf `020A`. Beide dürfen zusammen eintreffen. Die Direktantwort braucht
+einen eigenen Empfangszeitpunkt. Die beiden Meldungen je Kennung müssen
+3,5 bis 6,5 Sekunden auseinanderliegen. Der Vergleich zeigt auch voneinander
+abweichende Werte.
+
+Für eine bestätigte Auswahl müssen zusätzlich drei einzelne Empfangsblöcke
+mit gültiger Prüfsumme unmittelbar aufeinanderfolgen. Auf die reguläre
+Antwort `02D9` folgt die Direktantwort `022A` nach weniger als 60 ms.
+Die nächste Anfrage muss `02DF` sein, 66 bis 100 ms nach dem Auslöser
+und mindestens 12 ms nach der Direktantwort. Ein erneut angefragtes
+`02D9` unterbricht diese Folge. Bei fehlendem Abschluss bleiben die
+Beobachtungen sichtbar und `comfort_selection_at_readback` bleibt `null`.
+Nur in Komfort, mit bestätigter Folge und drei übereinstimmenden Werten
+zeigt das Feld die Auswahl zum Zeitpunkt der Antwort. Die Prüfung
+wertet vorhandenen Empfang aus und gibt keinen Schreibzugriff frei.
+
+In 0.19.1 muss die gesamte Antwortfolge zwischen
+den beiden Meldungspaaren liegen. Der Beginn `02D9` darf frühestens
+beim vorherigen `022C` liegen, der Abschluss `02DF` spätestens beim
+folgenden `020A`. Bei grober Zeitauflösung dürfen die Zeitstempel an
+der jeweiligen Grenze gleich sein. Liegt nur die Direktantwort dazwischen,
+kann `reply_window_confirmed` weiterhin `true` sein. Die Zuordnung zur
+Komfort-Auswahl bleibt dann offen. Bei Exporten mit zwei Uhren prüft
+die [Archivauswertung](../tools/audit_bde_modes.py) beide Zeitfolgen.
+
+Der Vergleich verfällt 30 Sekunden nach dem ersten `020A`. Spätere identische
+Meldungen verlängern diese Frist nicht. Eine neue Direktantwort, eine
+abweichende Folgemeldung, ein Wechsel der Betriebsart oder ein erkanntes
+fehlerhaftes Telegramm der beteiligten Datenpunkte beendet den Vergleich.
+Die einzeln angezeigten Rohwerte haben jeweils ihre eigene Empfangszeit.
+
+Ein Wert von 0 in Eco Winter lässt die gespeicherte Kühlfreigabe offen.
+Der Vergleich beschreibt weder einen laufenden Kühlbetrieb noch die
+Freigabe der Wärmeelemente. Die Sperre für Betriebsartwechsel bleibt
+bestehen. [Vergleich am BDE](P2_CONTROL_QUALIFICATION.md#kühlfreigabe-in-komfort)
 
 ## Empfangszeiten der P2
 
@@ -226,7 +416,8 @@ Uhrenabgleichs pausiert sie und beginnt danach eine neue Folge.
 Für einen kurzen Vergleich in **Entwicklerwerkzeuge → Aktionen** als
 Administrator `proxon_hesp.get_p2_receive_timing` aufrufen. Unter
 `config_entry_id` den geladenen P2-Eintrag mit ausgewählter Referenzanzeige
-wählen. Die Aktion liest ausschließlich den lokalen Empfangsbericht aus dem Arbeitsspeicher.
+wählen. Die Aktion liefert standardmäßig den lokalen Empfangsbericht aus
+dem Arbeitsspeicher.
 Sie lädt keine Aufnahmen, sendet keine Anfrage an die Anlage und ändert
 keine Berechtigungen.
 
@@ -251,13 +442,188 @@ zwischen zwei Abrufen bilden, wenn beide dieselbe zufällige Kennung
 `recent.series` enthalten. Sie gilt nur für einen ununterbrochenen Abschnitt.
 Höchstwerte gelten für die gesamte Verbindung und sind keine Zähler.
 
+**Optionaler Kurzvergleich ab 0.19.1.** Bei
+stabilem Empfang kann ein Administrator in derselben Aktion **Lokale
+Wartezeit messen** (`observe_readiness: true`) wählen. Die Antwort kommt
+nach etwa 15 Sekunden. Währenddessen beobachtet ein Hintergrundthread
+die Lesebereitschaft der bestehenden Verbindung. Allein der normale
+HA-Empfänger holt die Daten ab. Die Messung öffnet keine weitere
+Verbindung. Der [längere Vergleich](#vier-zeitfenster-für-die-intensivlüftung)
+enthält dieselben Messwerte für 45 Sekunden. Ohne eine der beiden Optionen
+gibt es keine zusätzliche Beobachtung.
+
+`readiness.all` zählt alle während der Beobachtung ausgewerteten Blöcke.
+`readiness.bundles` ist die Teilmenge mit mehreren vollständigen
+Telegrammen. Beide enthalten dieselben Felder.
+
+| Feld | Bedeutung |
+|---|---|
+| `blocks` | Anzahl der Blöcke im Vergleich |
+| `one_callback` | Davon vollständig aus einer einzigen TCP-Übergabe |
+| `ready_first` | Davon Fälle mit beobachteter Lesebereitschaft vor der Übergabe an HA |
+| `at_least_14ms` | Davon Fälle mit mindestens 14 ms zwischen beiden Beobachtungen |
+| `max_wait_ms` | Größter beobachteter Abstand, ohne vergleichbares Paar `null` |
+
+Ein großer Abstand bei einem Mehrfachblock zeigt, dass der Rechner schon
+vor der Übergabe an HA Daten hätte abholen können. Der Beobachter kann zu
+spät aufwachen. Ein fehlender Vergleich beweist weder eine schnelle
+Verarbeitung noch eine Verzögerung am Gateway. Die Messung liefert keine
+Ankunftszeit einzelner Telegramme und gibt kein Schaltfenster frei.
+Bei Trennung, Wechsel der Messreihe, Bedienung oder Uhrabgleich wird
+kein Teilresultat übernommen. Pro Empfänger ist ein Vergleich möglich.
+
+**Waren bei einer langen Pause schon Daten lesbar?** `readiness.delivery_gaps`
+vergleicht zwei aufeinanderfolgende TCP-Übergaben innerhalb der Messdauer.
+Das zählt auch Übergaben, die HA später gemeinsam ausliest.
+
+| Feld | Bedeutung |
+|---|---|
+| `over_350ms` | Pausen von mehr als 350 ms zwischen den Übergaben |
+| `ready_by_350ms` | Davon war die Verbindung spätestens 350 ms nach der ersten Übergabe nachweislich lesbar |
+| `ready_later` | Lesebereitschaft erst später, aber noch vor der zweiten Übergabe beobachtet |
+| `unobserved` | Kein eindeutig dazwischenliegender Messpunkt |
+| `longest_ms` | Längste solche Pause (`total`), aufgeteilt in Zeit bis zur beobachteten Lesebereitschaft (`ready_after`) und bis zur nächsten Übergabe (`until_delivery`) |
+
+Ohne lange Pause ist `longest_ms` gleich `null`. Fehlt der Messpunkt
+für die längste Pause, bleiben beide Teilzeiten `null`. Ein früher
+Messpunkt belegt lokale Wartezeit. Ein später oder fehlender Messpunkt
+lässt offen, wann die ersten Daten ankamen.
+
+**Wann sind die 1,5 ms bereits verbraucht?** Im selben Kurzvergleich
+beobachtet `readiness.lead` die reguläre Anfrage zu `02D9` und die
+unmittelbar folgende Antwort. Wie bei einem Auftrag prüft HA zwischen
+14 und 24 ms nach der Anfrage kurz, ob der Eingang leer ist. Die letzte
+erfolgreiche Prüfung begrenzt, wie lange die Daten schon gewartet haben
+könnten. Sie bestimmt keine genaue Ankunftszeit.
+
+| Feld | Bedeutung |
+|---|---|
+| `requests`, `pairs` | Einzeln empfangene gültige Anfragen und davon die mit direkt folgender, einzeln empfangener gültiger Antwort im Vergleichszeitraum |
+| `no_empty_sample`, `invalid_order` | Paare ohne belegten leeren Eingang bzw. mit widersprüchlicher Zeitfolge |
+| `late_at_delivery` | Bereits bei der TCP-Übergabe sind seit der letzten Leerprüfung mindestens 1,5 ms vergangen. |
+| `late_at_dispatch` | Die Grenze wurde erst beim Warten auf die Auswertung erreicht. |
+| `late_at_check` | Die Grenze wurde erst während der passiven Telegramm- und Zeitprüfung erreicht. |
+| `within_budget` | Die passive Prüfung endete vor der Grenze. |
+| `fast_candidates`, `fast_within_budget` | Paare mit schnellem Kandidaten nach der bisherigen Zeitprüfung ab TCP-Übergabe und davon die auch ab Leerprüfung rechtzeitigen Paare |
+| `slowest_us` | Längster vollständig gemessener Fall in Mikrosekunden. `before_delivery`, `queue` und `check` sind die drei Anteile von `total` für genau dieses Paar. Ohne Messung bleibt das Feld leer. |
+
+Je Paar zählt nur die erste überschrittene Grenze. Selbst bei
+`within_budget` können die erforderlichen Umläufe oder der passende
+Anlagenzustand fehlen. Ein echter Auftrag muss zusätzlich Rechte,
+Zustand und Anschluss unmittelbar vor der Ausgabe prüfen. Kein Auftrag
+übernimmt die Zeitstempel dieser Beobachtung.
+
+### Vier Zeitfenster für die Intensivlüftung
+
+Ab 0.19.1 kannst du bei derselben Aktion
+**Zeitfenster für Intensivlüftung vergleichen** (`observe_boost_sequence: true`)
+wählen. Die Messung dauert 45 Sekunden. Bei beiden aktivierten Optionen
+läuft nur diese eine Messung. Lass die Einstellungen am BDE unverändert.
+Auch die Vorwahl der Dauer wird dabei nicht abgefragt.
+
+Unter `readiness.boost_sequence` stehen die Dauer in `seconds` und die
+längsten Folgen je Ausgangszustand. `turn_on` setzt Intensivlüftung Aus
+und Stufe 3 voraus, `turn_off` Intensivlüftung Ein und Stufe 4. Beide
+verlangen die [passenden weiteren Werte](#zeitfenster-und-ausgangszustand-der-intensivlüftung).
+Die Prüfung beginnt ohne frühere Treffer und braucht zuerst mindestens
+16 Sekunden Empfang und drei vollständige Umläufe. Gezählt wird erst,
+wenn das nächste reguläre Telegramm das Fenster rechtzeitig schließt.
+
+| Zähler | Beginn des Zeitbudgets von weniger als 1,5 ms |
+|---|---|
+| `from_delivery` | Übergabe an den Lesepuffer von HA |
+| `from_empty` | Zusätzlich ab der letzten Beobachtung des leeren Eingangs vor dieser Übergabe |
+
+Beide Zähler verwenden dieselben Telegramme und denselben Endzeitpunkt
+der passiven Prüfung. Bei genau 1,5 ms ist das Zeitbudget aufgebraucht.
+Eine Verzögerung während der Auswertung kann daher beide Folgen beenden,
+auch wenn der frühere Zähler `lead.fast_candidates` das Paar noch erfasst.
+Ein fehlender oder verspäteter Leerbefund unterbricht die strengere
+Folge. Zwei getrennte
+Paare ergeben höchstens zwei Treffer in Folge. Bei ausgeschalteter
+Intensivlüftung können etwa `from_delivery.turn_on = 5` und
+`from_empty.turn_on = 2` erscheinen. Das kann auf eine Verzögerung
+vor der Übergabe hinweisen. Prüfe dazu `readiness.lead.no_empty_sample` und die drei
+`late_at_…`-Zähler. Bei zweimal null zuerst den Betriebszustand unter
+`recent.boost`, die Empfangspausen und mögliche Mehrfachblöcke prüfen.
+
+Die Höchstwerte bleiben auch dann erhalten, wenn der Verdichter später
+anläuft. Für die letzten zusammenhängenden Fenster zählt
+`readiness.boost_sequence.at_end`. Die beiden Vergleiche `from_delivery`
+und `from_empty` zeigen dort jeweils den Zustand am Ende der 45 Sekunden,
+die Richtung und die Anzahl zusammenhängender, geschlossener Fenster.
+Bei `mismatch` nennt `mismatch_field` den abweichenden Betriebswert.
+
+Der Messzeitraum endet unmittelbar vor der 45-Sekunden-Marke. Kommen
+alle Teile eines gebündelten Blocks erst ab dieser Grenze an, bleibt
+das Ergebnis unverändert. Liegt der Beginn des Blocks noch im Zeitraum,
+kann die Prüfung die Telegramme keinem eindeutigen Zeitpunkt zuordnen.
+Dann unterbricht der Block die Folge.
+
+`at_end.four_closed_for` nennt `turn_on` oder `turn_off` nur, wenn beide
+Vergleiche bei Messende in derselben Richtung mindestens vier Fenster
+in Folge mit `matched` zeigen. Andernfalls bleibt das Feld leer. So kann
+nach fünf Fenstern der Zähler noch fünf anzeigen, während ein weiteres
+Fenster auf seinen Abschluss wartet (`awaiting_close`). Auch dann bleibt
+`four_closed_for` leer. Vor der weiteren Prüfung den aktuellen Empfang
+und `recent.boost` erneut vergleichen.
+
+Vier Treffer entsprechen der Zahl der Schritte eines Auftrags für
+Vorwahl, Ausgangswert, Schaltung und Rücklesen. Das Ergebnis belegt
+lediglich ungenutzte Zeitfenster bei gleichbleibendem Ausgangszustand.
+Ein echter Auftrag verändert die Telegrammfolge und muss alle Prüfungen
+erneut durchlaufen. Die Messung gibt keinen Befehl frei.
+
+#### Gespeicherte Messung offline prüfen
+
+Speichere die vollständige Antwort der 45-Sekunden-Aktion lokal als
+JSON-Objekt mit `connected`, `readiness`, `timing`, `recent` und beiden
+Unterbrechungsmerkmalen. Für die Auswertung im Projektverzeichnis genügt
+Python. Das [Prüfwerkzeug](../tools/verify_p2_reception.py) liest nur diese
+Datei und benötigt keinen Zugang zu Home Assistant.
+
+```sh
+python -m tools.verify_p2_reception empfang.json
+```
+
+| Ergebnis unter `observation` | Bedeutung für den ersten begleiteten Versuch |
+|---|---|
+| `switch_on_baseline_observed` | Beide Messungen endeten mit mindestens vier geschlossenen Fenstern für Aus → Ein. Auch die Momentaufnahme bei Rückgabe der Antwort passte dazu. |
+| `switch_off_baseline_only` | Die beobachtete Ausgangslage passt nur zum Ausschalten. |
+| `no_closed_sequence_at_end` | Mindestens eine der beiden Folgen war am Messende zu kurz, noch offen oder bereits unterbrochen. |
+| `recent_does_not_confirm` | Die Messung endete mit passenden Fenstern. Die Momentaufnahme bei Rückgabe bestätigt diese Folge nicht mehr. |
+
+`peaks_delivery_empty` nennt pro Richtung zuerst den Höchstwert ab Übergabe,
+dann den ab der letzten Beobachtung des leeren Eingangs. Vergleiche diese
+Werte mit `from_delivery` und `from_empty` am Messende und mit `recent` bei
+Rückgabe. Die Anzahlen können verschieden sein. Unter `missed_pairs` stehen
+die Gründe für verpasste Paare über die gesamten 45 Sekunden. Daraus lässt
+sich die Ursache für ein einzelnes verpasstes Fenster nicht sicher ablesen.
+
+Nur das erste Ergebnis hat Rückgabecode 0. Die anderen Ergebnisse sowie
+`incomplete` bei unterbrochenem Empfang oder widersprüchlichen Zählern
+haben Code 1. Bei unlesbarer Datei, fehlenden Pflichtfeldern oder
+doppelten Schlüsseln erscheint `invalid_response` mit Code 2. Die Ausgabe
+beschreibt den gespeicherten Zeitpunkt. Prüfe vor einem Versuch die
+aktuellen Werte und die 30-Minuten-Vorwahl gesondert.
+
+Die Auswertung prüft für jede Zeitbasis, ob die Folgen in 45 Sekunden
+passen. Bei einem Richtungswechsel beginnt der Vorlauf erneut. Vier
+Treffer in einer Richtung und einer in der anderen brauchen mindestens
+46,25 Sekunden. Eine solche Kombination ist widersprüchlich.
+
+### Zähler der laufenden Verbindung
+
+Die folgenden Zähler unter `timing` bleiben davon unabhängig.
+
 | Feld | Was lässt sich daraus ablesen? |
 |---|---|
 | `receives`, `non_single_length` | Empfangsblöcke insgesamt und Blöcke, deren Länge bereits ein einzelnes vollständiges Telegramm ausschließt |
 | `delivery_samples`, `ambiguous_deliveries` | Lesevorgänge mit eindeutigem Zeitpunkt der Übergabe an HA und solche ohne eindeutige Zuordnung, etwa nach mehreren Übergaben oder einem geteilten Lesevorgang |
 | `max_dispatch_delay_ms` | Längste gemessene Wartezeit von der Übergabe durch die lokale TCP-Verarbeitung an HA bis zum Aufruf der BDE-Auswertung. Ohne eindeutige Messung bleibt der Wert leer. |
 | `longest_possible_isolated_run`, `required_isolated_run` | Längste mögliche Folge nach Länge und erforderliches Minimum. Unter 295 ist das erste Zeitfenster ausgeschlossen. Auch eine längere Folge muss weitere Prüfungen bestehen. |
-| `gaps_over_350ms`, `max_gap_ms` | Zahl längerer Empfangspausen und größte Pause |
+| `gaps_over_350ms`, `max_gap_ms` | Zahl der Abstände über 350 ms zwischen zwei Auswertungsstarts und größter Abstand |
+| `delivery_only_gaps_over_350ms` | Zusätzliche Abstände über 350 ms zwischen zwei eindeutig zugeordneten TCP-Übergaben, wenn die Auswertungen höchstens 350 ms auseinanderlagen |
 | `gaps_with_timer_monitor` | Empfangspausen über 350 ms, während derer ein lokaler HA-Timer mitlief |
 | `gaps_with_timer_pause_over_350ms` | Davon Pausen, in denen der Timer länger als 350 ms nicht ausgeführt wurde |
 | `max_timer_interval_in_gap_ms` | Längster Abstand ohne Timeraufruf in einer solchen Empfangspause, einschließlich der Abschnitte bis zu den beiden Empfangszeitpunkten. Ohne Messung bleibt das Feld leer. |
@@ -271,6 +637,8 @@ Höchstwerte gelten für die gesamte Verbindung und sind keine Zähler.
 | `longest_candidate_run` | Höchste Zahl direkt aufeinanderfolgender Umläufe mit je einem zeitlich passenden Starttelegramm |
 | `longest_fast_candidate_run` | Längste solche Folge, bei der die beiden lokalen Zeitgrenzen eingehalten wurden |
 | `complete_bundles`, `frames_in_complete_bundles`, `largest_bundle_frames` | Blöcke mit mindestens zwei vollständigen Telegrammen, Gesamtzahl dieser Telegramme und Größe des größten Blocks in Telegrammen |
+| `bundles_one_callback`, `bundles_multiple_callbacks`, `bundles_unknown_callbacks` | Vollständige Mehrfachblöcke aus einer, aus mehreren oder ohne eindeutig zuordenbare TCP-Übergabe. Die Summe entspricht `complete_bundles`. |
+| `short_bundles_with_timer_monitor`, `max_timer_interval_in_short_bundle_ms` | Mehrfachblöcke nach höchstens 350 ms mit laufender Timerbeobachtung in derselben Messreihe und größter Timerabstand darin. Ohne Messung bleibt der Höchstwert leer. |
 | `bundled_triggers`, `bundles_after_gap`, `bundled_triggers_after_gap` | In solchen Blöcken enthaltene Starttelegramme, Blöcke nach mehr als 350 ms Pause und darin enthaltene Starttelegramme |
 | `processing_samples_before_bundle`, `processing_at_least_14ms_before_bundle`, `max_processing_before_bundle_ms` | Anzahl der unmittelbar vorher gemessenen Durchläufe, davon mindestens 14 ms und längste Dauer. Fehlt die Messung, bleibt die Dauer leer. |
 | `processing_samples`, `processing_over_350ms`, `max_processing_ms` | Anzahl, lange Durchläufe und Höchstdauer der lokalen Verarbeitung einschließlich Decoder und synchroner HA-Rückmeldungen |
@@ -288,6 +656,17 @@ Ein solcher Block hat genau einen Eingangszeitpunkt. Sind umgekehrt mehrere
 Zeitpunkt. In beiden Fällen verarbeitet HA die Messwerte und Aufnahmen
 weiter. Eine uneindeutige Übergabe unterbricht die Zeitprüfung und den
 Abgleich eines offenen Auftrags. Alte Aufnahmen enthalten nur die Lesezeit.
+
+Ein Beispiel für `delivery_only_gaps_over_350ms` sind zwei TCP-Übergaben
+im Abstand von 360 ms. Beginnt die erste Auswertung 20 ms verspätet und
+die zweite sofort, misst HA zwischen den Auswertungen nur 340 ms. Die
+Zeitprüfung verwirft die Folge. Der zusätzliche Zähler erhöht sich um
+eins. In `recent.delivery_only_gaps` stehen dann 360 ms unter
+`callback_gap_ms`, 20 ms unter `previous_queue_ms`, 0 ms unter
+`queue_ms` und 340 ms unter `gap_ms`. Liegen beide Abstände über 350 ms,
+zählt die Pause nur unter `gaps_over_350ms`. Der zusätzliche Zähler
+setzt zwei aufeinanderfolgende eindeutige Übergaben ohne Unterbrechung
+der Beobachtung voraus.
 
 Für jeden BDE-Befehl müssen die Zeitabstände sowohl beim Eingang in HA
 als auch beim Aufruf der Auswertung passen. Auch bei einer schnellen
@@ -329,6 +708,12 @@ in HA vergangen ist. Die Messung kann einen Schaltversuch weder auslösen noch
 freigeben. Jeder neue Auftrag prüft seine eigenen frischen Zeitfenster.
 [Vergleich mit vorhandenen Aufnahmen](P2_CONTROL_QUALIFICATION.md#weshalb-die-ha-aufnahmen-kein-sendefenster-ergeben)
 
+Die passiven Zeitangaben beginnen mit der lokalen TCP-Übergabe an HA.
+Bei einem Bedienauftrag prüft die Integration zusätzlich, wie lange
+der [letzte leere Eingang](P2_CONTROL_QUALIFICATION.md#lokale-wartezeit-vor-dem-empfang)
+zurückliegt. Deshalb kann ein zeitlich passender Kandidat bei der
+Bedienung ausscheiden.
+
 ### Eine einzelne Lesepause untersuchen
 
 Die Aktion `proxon_hesp.get_p2_receive_timing` liefert zu jeder längeren
@@ -337,14 +722,21 @@ Verarbeitung und eine Pause an anderer Stelle desselben Mitschnitts
 auseinanderhalten.
 
 - `recent.gaps` enthält Leseabstände über 350 ms, auch bei nur einem Telegramm.
+- `recent.delivery_only_gaps` enthält Abstände über 350 ms zwischen zwei
+  eindeutigen TCP-Übergaben, wenn die Auswertungen höchstens 350 ms
+  auseinanderliegen. Mehrere Übergaben in einem Lesevorgang oder ein in
+  Teilen geleerter Puffer erlauben diesen Vergleich nicht.
 - `recent.bundles` enthält bei Abständen bis einschließlich 350 ms nur
-  Leseblöcke mit mehreren vollständigen Telegrammen.
+  Leseblöcke mit mehreren vollständigen Telegrammen. Kommen sie in einer
+  einzigen Übergabe an, kann derselbe Block auch in `delivery_only_gaps`
+  stehen. Die Listen daher nicht addieren.
 
-Beide Listen enthalten höchstens acht Einträge aus den letzten zehn Minuten
+Jede Liste enthält höchstens acht Einträge aus den letzten zehn Minuten
 dieser Messreihe, den neuesten jeweils am Ende. Bei einem Uhrsprung oder
 ab 60 Sekunden Lesepause beginnt eine neue Reihe mit leeren Listen. Enthält
 der erste Leseblock mehrere Telegramme, erscheint er unter `bundles`.
 Abstände und Verarbeitungszeiten aus der alten Reihe bleiben dabei leer.
+Die Zeitgrenze wird vor dem Runden auf 0,001 ms geprüft.
 Die Listen enthalten keine Telegramme, Messwerte,
 Gerätekennungen oder absoluten Zeitstempel.
 
@@ -352,19 +744,45 @@ Gerätekennungen oder absoluten Zeitstempel.
 |---|---|
 | `age_s` | Alter beim Abruf in Sekunden |
 | `gap_ms` | Abstand zwischen den Auswertungsstarts der beiden Leseblöcke |
+| `previous_gap_ms`, `next_gap_ms` | Leseabstand vor dem vorherigen Block und bis zum nächsten Block |
 | `frames` | Anzahl vollständiger, geprüfter Telegramme im aktuellen Block. Bei Restbytes oder ungültigen Daten leer |
+| `previous_frames`, `next_frames` | Entsprechende Anzahl im unmittelbar vorherigen und im unmittelbar folgenden Block |
 | `callbacks` | Anzahl der HA-Übergaben an den Lesepuffer für diesen Block |
 | `callback_gap_ms` | Abstand von der letzten Übergabe des vorherigen Blocks bis zur ersten des aktuellen |
 | `span_ms` | Abstand zwischen erster und letzter Übergabe des aktuellen Blocks. Bei einer einzigen Übergabe null Millisekunden |
 | `queue_ms` | Zeit von der ersten Übergabe bis zum Auswertungsstart. Enthält `span_ms` |
-| `timer_ms` | Längster Abstand des 100-ms-Timers während der Lesepause einschließlich der Randabschnitte. Nur für überwachte Pausen |
+| `previous_queue_ms` | Zeit von der vorherigen Übergabe bis zu deren Auswertungsstart. Nur in `delivery_only_gaps` enthalten |
+| `timer_ms` | Längster Abstand des 100-ms-Timers zwischen den beiden Lesevorgängen einschließlich der Randabschnitte. Auch für kurze Abstände in `bundles`, sofern die Messreihe durchgängig ist |
+| `timer_overdue_ms` | Größte im aktuellen Leseabstand beobachtete Überschreitung des 100-ms-Takts seit dem letzten tatsächlichen Timeraufruf. Leer, wenn keine volle Periode messbar war |
+| `previous_timer_overdue_ms` | Dieselbe Messung für den Leseabstand vor dem vorherigen Block |
 | `previous_processing_ms` | Verarbeitungszeit des unmittelbar vorherigen Blocks einschließlich synchroner HA-Rückmeldungen |
+
+Beim ersten Abruf kann der nächste Block noch fehlen. Ein späterer Abruf
+ergänzt die Angaben, sobald er in derselben Messreihe eingetroffen ist.
+Eine frühere Antwort bleibt unverändert. Auch zwei benachbarte
+Mehrfachblöcke lassen sich so erkennen.
+
+Liegt der letzte Timeraufruf beim vorigen Lesen schon 80 ms zurück
+und verstreichen weitere 40 ms ohne Aufruf, meldet `timer_ms` nur die
+40 ms zwischen den Lesevorgängen. `timer_overdue_ms` zeigt die bereits
+erkennbaren 20 ms Verspätung. Läuft der Timer erst danach, kann dieselbe
+Verspätung beim nächsten Block nochmals auftauchen. Die Werte daher
+einzeln betrachten und nicht addieren. Ein leeres Feld schließt eine
+verzögerte Ausführung in HA nicht aus.
 
 Wird ein großer Puffer in mehreren Teilen gelesen, bleiben Anzahl und
 Zeitangaben zu den Übergaben bis einschließlich des letzten Teils leer.
 Fehlt eine eindeutige Eingangszeit, erhält der Block weiterhin keine
 Berechtigung für ein Zeitfenster. `callbacks` zählt Aufrufe in HA. Die
 Anzahl der Netzwerkpakete auf dem Weg zum Rechner ist unbekannt.
+
+Ein einzelner Aufruf mit mehreren Telegrammen zeigt, dass sie bereits
+zusammen an den HA-Lesepuffer übergeben wurden. Mehrere Aufrufe zeigen,
+dass der Leser mehrere Übergaben zusammen abgerufen hat. Der erste Block
+nach Beginn einer Messreihe hat keinen Vorgänger. Bei einem kürzeren
+Abstand als 100 ms kann der Timer regulär noch gar nicht fällig gewesen
+sein. Auch die Wartezeit vor dem ersten Aufruf bleibt dann ungeklärt.
+[Vergleich mit kurzen Verzögerungen](P2_CONTROL_QUALIFICATION.md#kurze-verzögerungen-in-home-assistant)
 
 **Beispiel.** Bei 24 Übergaben, rund 1.100 ms Spanne und einem Timerabstand
 von etwa 100 ms kamen während der Pause weitere Daten in HA an. Bei einer
@@ -376,7 +794,9 @@ Verarbeitungszeit hilft, die Suche weiter einzugrenzen.
 ### Zeitfenster und Ausgangszustand der Intensivlüftung
 
 Bei ungelesenen Daten, Empfangsfehler oder beendetem Empfang bleibt
-`recent` leer. Die passiven Messungen erfassen die gemeinsame Zeitprüfung.
+`recent` leer. Dazu zählen auch bereits am Anschluss wartende Daten,
+ein gemeldetes Verbindungsende und unvollständige Telegramme im Decoder.
+Der Aufruf verbraucht diese Daten nicht. Die passiven Messungen erfassen die gemeinsame Zeitprüfung.
 Ein aktiver Auftrag hat anschließend weitere Prüfungen, etwa ob der
 Anschluss unmittelbar schreibbereit ist.
 
@@ -384,6 +804,15 @@ Im selben Aufruf zeigt `recent.boost`, ob die **zuletzt abgeschlossenen**
 Zeitfenster zum Ausgangszustand einer bestimmten Schaltrichtung passten.
 Der Wert ist eine Momentaufnahme. Er kann bereits wieder null sein, obwohl
 `timing.longest_fast_candidate_run` für die Verbindung einen Höchstwert zeigt.
+
+In 0.19.1 muss für `recent.boost` und beide
+Vergleiche am Messende jeder gewertete
+Umlauf eine eigene Meldung `00C9` mit zwei gültigen Lüfterdrehzahlen
+über 0 und bis einschließlich 10.000 U/min enthalten. Die Stellwerte
+aus `00D7` allein belegen keinen laufenden Lüfter. Bei Stillstand oder
+ungültiger Drehzahl nennt `mismatch_field` den betroffenen Lüfter
+(`fan_supply_rpm` oder `fan_extract_rpm`). Die reinen Zeitmessungen
+bleiben davon unabhängig.
 
 | Feld | Bedeutung |
 |---|---|
@@ -399,10 +828,14 @@ Der Wert ist eine Momentaufnahme. Er kann bereits wieder null sein, obwohl
   bzw. eine unterbrochene Folge.
 - `timing` bedeutet, dass die zeitlichen Voraussetzungen fehlen. Bei
   `local_delay` fehlte die lokale Zeitmessung oder eine Frist war verstrichen.
+  So führt ein verspäteter Abschluss der lokalen Prüfung ab 1,5 ms
+  bei passender Telegrammfolge in beiden Vergleichen zu `local_delay`.
 - Bei `awaiting_close` zählt das aktuelle Fenster erst, wenn die nächste
   reguläre Anfrage rechtzeitig eintrifft. `irregular_close` unterbricht die
   Folge. `matched` bedeutet, dass das letzte Fenster vollständig passte.
   `stale` blendet veraltete Treffer aus, auch bei weiter offener Verbindung.
+  Nach mehr als 350 ms ohne Empfang gilt das auch für die letzte
+  abweichende Messung. `mismatch_field` bleibt dann leer.
 
 Unter `recent.peak_closed_slots.boost` stehen die höchsten Zählerstände für
 `turn_on` und `turn_off` getrennt. Es zählen nur abgeschlossene Fenster
@@ -410,7 +843,10 @@ aus den letzten zehn Minuten der aktuellen Messreihe. Eine Unterbrechung
 der Telegrammfolge beendet die laufende Zählung. Der bisherige Höchstwert
 bleibt sichtbar, bis die Fenster aus dem Zeitraum fallen. Zwei getrennte
 Folgen mit je zwei Treffern ergeben höchstens zwei. Bei einer neuen
-Messreihe beginnen beide Werte wieder bei null.
+Messreihe beginnen beide Werte wieder bei null. Bei einem Sprung der
+Systemzeit verwirft HA für alle Vergleiche auch das gerade offene Fenster
+und die laufende Folge. Die Zeitprüfung eines Bedienauftrags nutzt weiterhin
+die monotone Uhr.
 
 Ein Beispiel mit `turn_on` und dem Zählerstand 4 bedeutet, dass vier
 unbenutzte Fenster bei gleichbleibendem Ausgangszustand beobachtet wurden.
@@ -439,14 +875,64 @@ Anfrage und setzt kein Bedienrecht voraus. Bestätigt ist eine Änderung erst
 mit passender Rücklesung und regelmäßiger Sollwertmeldung `0227`.
 [Offline-Nachweis](P2_CONTROL_QUALIFICATION.md#zentraler-sollwert)
 
+#### Sollwertwechsel mit drei vorhandenen Diagnosen prüfen
+
+Für den Referenzfall in Komfort mit Stufe 3 und stehendem Verdichter gibt
+es einen [lokalen Vergleich](../tools/verify_bde_target.py). Er benötigt
+die HA-Diagnose vor dem ersten Auftrag bei 21,0 °C, nach der bestätigten
+Absenkung auf 20,5 °C und nach der bestätigten Rückkehr auf 21,0 °C.
+Die freiwillige Ereignisaufnahme muss bereits aktiv gewesen sein. Die
+Empfangspuffer zweier aufeinanderfolgender Exporte müssen sich überlappen.
+Jeder Puffer umfasst höchstens drei Minuten. Die Dateien enthalten
+Rohdaten und sollten lokal bleiben.
+
+```sh
+python3 -m tools.verify_bde_target vorher.json abgesenkt.json zurueck.json
+```
+
+Der Vergleich liest die Dateien im Projektverzeichnis ohne Verbindung
+zu HA oder zur Anlage. Für beide Richtungen prüft er getrennte Aufträge,
+Zähler, die Antwort vor der Änderung, die Quittung, den neuen Sollwert
+in `0227` und die direkte Rücklesung von `0194`. Die Raumtemperatur
+`0226` bleibt ein eigener Messwert.
+
+| Ausgabe | Bedeutung |
+|---|---|
+| `consistent_measurements panel_check_separate` | Die empfangenen Werte passen zu beiden HA-Aufträgen. Anzeige am BDE und tatsächliche Sendezeitpunkte sind separat zu prüfen. |
+| `incomplete` mit Prüfgrund | Der Nachweis ist unvollständig oder widersprüchlich. Das kann auch an einem fehlenden Ausschnitt liegen. |
+| `invalid_export` | Mindestens eine Datei ließ sich nicht als HA-Diagnose einlesen. |
+
+### Zeitfenster für Eco Winter
+
+`recent.eco_level` unterscheidet zwei Ausgangslagen. Unter
+`recent.peak_closed_slots.eco_level` stehen die jeweiligen Höchstwerte der
+letzten zehn Minuten derselben Messreihe.
+
+| Ausgangslage | Anforderung und Reglerstufe | Ansteuerung beider Lüfter |
+|---|---:|---:|
+| `from_request_2` | 2 | jeweils 40 % |
+| `from_request_3` | 3 | jeweils 52 % |
+
+Zusätzlich müssen Eco Winter, 21,0 °C Solltemperatur, Intensivlüftung Aus,
+Verdichterstillstand und das geprüfte Ventilmuster im selben Umlauf vorliegen.
+Weicht die Reglerstufe von der Anforderung ab, endet die laufende Zählung.
+Auch ein Wechsel zwischen 2 und 3 erfordert eine neue vollständige Folge.
+
+Der Vergleich kann die im BDE gespeicherte Wahl zwischen Feststufe und
+Automatik nicht feststellen. Hierfür braucht HA eine eigene Bestätigung
+von `0196`. Es gibt keine automatische Abfrage und keine Bedienfreigabe.
+[Eco-Auswahl und Luftstufenvergleich](P2_CONTROL_QUALIFICATION.md#eco-auswahl-und-luftstufenvergleich)
+
 ### Offene P2-Aufträge ab 0.19
 
 `bde_controls.rejected_inputs` benennt bei Bedarf die Messwerte, deren
 letzte reguläre Meldung ungültig war. Das betrifft Betriebsart, angeforderte
-Stufe, Intensivlüftung, Verdichterdrehzahl, Sollwert und Raumtemperatur. Ein früherer Messwert
-kann als Sensor noch sichtbar sein. Für die Bedienung muss jedes betroffene
-Feld erneut gültig eintreffen. Auch eine direkte Antwort auf `0194` ersetzt
-hier keine gültige `0227`-Meldung.
+Stufe, Intensivlüftung, Verdichterdrehzahl, Sollwert und Raumtemperatur.
+Bei Lüfterdrehzahlen (`00C9`) und Stellwerten (`00D7`) erfasst HA Zuluft
+und Abluft getrennt. Ein früherer Messwert kann als Sensor noch sichtbar
+sein und in `fresh_keys` stehen. Braucht ein Auftrag oder eine Prüfung
+dieses Feld, muss es erneut gültig eintreffen. Auch eine direkte Antwort
+auf `0194` ersetzt hier keine gültige `0227`-Meldung.
 
 Bei `118000/01F8` mit dem Wert `FFFFFFFF` bleibt das Rohwort einsehbar.
 HA wertet es weder als Ein noch als Aus. Auch für die Auftragsbestätigung
@@ -462,6 +948,63 @@ ein neuer Auftrag startet oder der Eintrag neu geladen wird. `operation_id`,
 Rücklesung, `cyclic_values` für die regelmäßigen Meldungen einschließlich
 Reglerstufe. Bei `unknown` ist etwa nach einem abrupten Neustart unklar,
 wie weit der Auftrag gekommen ist.
+
+Wenn HA ein vorbereitetes Telegramm unmittelbar vor der lokalen Übergabe
+zurückhält, zeigen der **BDE-Auftragsstatus** und die Diagnose zwei
+zusätzliche Angaben zum betreffenden Auftrag.
+
+| Feld | Bedeutung |
+|---|---|
+| `abort_step` | `prerequisite` für die zusätzliche Vorabfrage, `baseline` für das Lesen des Ausgangswerts, `set` für den Stellbefehl oder `readback` für die Rückfrage |
+| `abort_reason` | `previous_processing` für verspätete Verarbeitung, `no_empty_sample` für eine fehlende Prüfung mit leerem Eingang, `timing_order` für widersprüchliche Zeitstempel, `pending_input` für wartende Daten, `transport_not_ready` für fehlende Sendebereitschaft oder `time_budget` für eine verletzte Zeitgrenze |
+
+Bei `abort_step: set` hat HA den Stellbefehl zurückgehalten. Bei
+`abort_step: readback` hat HA den Stellbefehl bereits übergeben. Die
+Wirkung bleibt bis zum Abgleich offen. Auch eine ausgebliebene Antwort
+kann zu `missing_confirmation: readback` führen. In diesem Fall fehlt
+ein Beleg für eine lokal zurückgehaltene Rückfrage.
+
+Die beiden Angaben gehören zur gespeicherten Auftragskennung. Beim
+passiven Abgleich bleiben sie erhalten. Der Status einer bereits
+erfüllten Anforderung zeigt sie nicht mehr. Der Diagnosedownload
+beschreibt weiter den letzten gespeicherten Auftrag. Unter
+`bde_controls.handoff_rejections` zählt HA die zurückgehaltenen
+Telegramme je Schritt und Grund. Beim Neuladen des Eintrags entfallen
+diese Zusatzangaben und Zähler. Die gespeicherte Auftragssperre bleibt
+erhalten.
+
+**Welche Frist hat HA verpasst?** In 0.19.1
+enthält der Diagnosedownload bei `time_budget` zusätzlich
+`bde_controls.handoff_budget`. Ältere Exporte lassen die Ursache offen.
+In `limits` können mehrere Grenzen desselben Schritts stehen.
+
+| Eintrag | Bedeutung |
+|---|---|
+| `late_at_delivery` | Bereits bei der TCP-Übergabe an HA waren seit der letzten Prüfung mit leerem Eingang mindestens 1,5 ms vergangen. |
+| `late_at_dispatch` | Die 1,5 ms waren beim Fortsetzen der Verarbeitung erreicht. |
+| `late_at_check` | Erst bei der abschließenden Prüfung war die Zeit aufgebraucht. |
+| `prerequisite_expired`, `baseline_expired` | Beim Stellschritt lag der Beginn aller Vorabfragen über 30 s oder die letzte Vorabfrage über 11 s zurück. |
+| `confirmation_reserve` | Für die Bestätigung nach dem Stellschritt blieben weniger als 22 s. |
+| `operation_deadline` | Die Gesamtfrist des Auftrags war abgelaufen. |
+| `invalid_order`, `step_unavailable` | Die Zeitfolge war unbrauchbar oder es gab keine gültige Frist mehr für diesen Schritt. Die Einzelzeiten fehlen. |
+
+`elapsed_us` enthält die Zeiten **in Mikrosekunden** für diesen einen
+Versuch. `before_delivery` reicht von der letzten Prüfung mit leerem
+Eingang bis zur Übergabe an HA, `queue` bis zum Beginn der Auswertung
+und `check` bis zur letzten Prüfung. `total` ist die Summe. Der erste
+Abschnitt ist eine Obergrenze für die lokale Wartezeit. Die Messung
+bestimmt weder die Laufzeit am Bus noch die Ursache einer Verzögerung.
+Die Zeitgrenzen gelten vor der Rundung.
+
+Beim Abbruch vor dem Ausschaltbefehl kann die Intensivlüftung weiterlaufen.
+Den Zustand am BDE prüfen und die Lüftung bei Bedarf dort beenden.
+Bei einer erkannten Gegenbedienung gilt die Auswahl am BDE.
+
+`bde_controls.reservations_started` zählt seit dem Laden des Eintrags
+jeden begonnenen Versuch, einen BDE-Auftrag im Journal zu sichern. Dazu
+gehören ein Speicherfehler und ein Abbruch vor der ersten Vorabfrage.
+Bereits erfüllte Wünsche und Ablehnungen vor diesem Schritt erhöhen
+den Zähler nicht. Der Zähler allein belegt keine Übertragung.
 
 Bei `blocked: true` bleiben Bedienung und Uhrenabgleich der P2 gesperrt.
 Die normalen Sensoren und Aufnahmen laufen weiter. Hinweise stehen unter
@@ -529,7 +1072,7 @@ Wechsel der Geräteauswahl entfällt die Beobachtung. `null` bedeutet, dass kein
 Die Entität **Intensivlüftung aktiv** folgt weiter dem regelmäßig gemeldeten
 Bit 6 von `01F8`.
 
-Bei allen sieben direkten BDE-Antworten zählt die Zeit ab der Übergabe
+Bei allen direkten BDE-Antworten zählt die Zeit ab der Übergabe
 an HA. Eine Verzögerung bis zur Verarbeitung verlängert die 30 Sekunden
 nicht. Verteilt sich die Antwort auf mehrere Lesevorgänge oder fehlt ein
 eindeutiger Empfangszeitpunkt, entfällt nur der betreffende Diagnosewert.
@@ -560,6 +1103,9 @@ Stellbefehl. Erst nach Rücklesung und Bestätigung wird sie sichtbar.
 Das separate Attribut `preset_readback_minutes` zeigt die zuletzt
 zurückgelesene Vorwahl, solange die Antwort weniger als 30 Sekunden
 alt ist. Es erscheint auch bei ausgeschalteter Intensivlüftung.
+Nach erneuter Auswahl des Bedienteils braucht HA eine neue Antwort.
+Verwirft HA eine unbekannte Vorwahl, kann eine verspätet verarbeitete
+Antwort mit älterem Empfangszeitpunkt den alten Wert nicht zurückbringen.
 Nach Ablauf dieser Frist bleibt die beim Start bestätigte Dauer
 des laufenden Timers erhalten. Eine erneute bestätigte Vorwahl
 verlängert ihn nicht. Eine unbekannte Vorwahl,
@@ -576,11 +1122,33 @@ Ein oder Aus bleibt dabei als Schaltzustand sichtbar. Bei lückenlosen Meldungen
 bleibt die bestätigte Startdauer auch nach einer unbekannten Vorwahl oder
 nach dem rechnerischen Ende ablesbar. Die Restzeit bleibt dann unbekannt,
 selbst wenn später erneut eine bekannte Vorwahl eintrifft.
+Das gilt auch, wenn während der Speicherung des Auftragsergebnisses eine
+unbekannte Vorwahl eintrifft. Nur ein erfolgreich bestätigter Auftrag darf
+demselben ununterbrochenen Lauf die geprüfte Startdauer zuordnen.
+
+Geht noch während der Speicherung ein Aus ein, darf die bereits bestätigte
+Startdauer im abgeschlossenen Lauf unter
+`bde_boost_last_run.confirmed_start_minutes` erscheinen. Dazu muss die
+Bestätigung zeitlich vor der ersten widersprechenden Meldung liegen und
+die Speicherung erfolgreich sein. Fordert das BDE schon vor dem Aus wieder
+Stufe 3 an, endet die Schätzung sofort. Bis zur Aus-Meldung bleibt die
+Restzeit unbekannt, danach beträgt sie null. Ein neuer Start braucht seinen
+eigenen Nachweis.
+
+Die Empfangsreihenfolge zählt auch über mehrere Datenpunkte hinweg. Wird
+nach einer neueren Rückmeldung zur Vorwahl, Betriebsart oder Intensivlüftung
+eine ältere Meldung verarbeitet, beginnt die Zeitmessung erst wieder mit
+einem neu beobachteten Start. So kann eine verspätete Vorwahl keinem
+falschen Lauf zugerechnet werden. Meldungen aus derselben TCP-Übergabe
+dürfen denselben Zeitstempel tragen.
 
 Eine verspätete Bestätigung zählt nur für den ursprünglich beobachteten
 Start. Schaltet jemand am BDE zwischendurch aus und wieder ein, erhält der
 neue Lauf keine Restzeit aus dem alten Auftrag. Bei einem Rücksprung der
-lokalen Zeitmessung entfällt die Schätzung. Die Anzeige wechselt an der
+lokalen Zeitmessung entfällt die Schätzung. Dabei zählt auch die jüngste
+direkte Antwort auf `019A`, etwa während HA noch die Bestätigung speichert.
+Nur die regelmäßige Meldung verlängert die zulässige Beobachtungszeit.
+Die Anzeige wechselt an der
 vollen Minute, gerechnet ab der ersten Ein-Meldung.
 
 Eine andere Betriebsart als Komfort oder eine Anforderung ungleich 4
@@ -607,6 +1175,12 @@ und speichert dafür weder Telegramme noch Uhrzeiten auf dem Datenträger.
 | `confirmed_start_minutes` | Beim bestätigten Einschalten über HA geprüfte Dauer. Bleibt ohne Bestätigung leer, auch bei einer passenden Vorwahl. |
 | `preset_replies_during_run`, `unmapped_presets_during_run` | Zahl der während des Laufs empfangenen direkten Dauerantworten und davon die Zahl der unzugeordneten Werte |
 
+Ein Fehler in Länge oder Prüfsumme von `0195` verwirft die Schätzung,
+ohne einen der beiden Antwortzähler zu erhöhen. Die bestätigte Dauer
+beim Start bleibt erhalten. Eine über mehrere Blöcke verteilte gültige
+Antwort zählt nach dem Zusammensetzen einmal. Ein gültiger, unbekannter
+Wert zählt dabei auch als unzugeordnet.
+
 Die Auswertung erfordert die Folge Aus → Ein → … → Aus auf `01F8` mit
 getrennten Empfangszeitpunkten und höchstens 6,5 Sekunden Abstand. Fehlt
 ein Rand, kommen mehrere Meldungen in einem Empfangsblock an oder reißt
@@ -616,6 +1190,88 @@ P2-Anzeige entfällt er. Die Abstände beschreiben den Empfang in HA.
 Ob der Lauf automatisch oder durch Bedienung endete, muss separat am
 Gerät festgestellt werden. Die Zusammenfassung steuert keinen Auftrag
 und startet keinen Countdown.
+
+Die direkte BDE-Antwort `019A` kann der regelmäßigen Meldung `01F8`
+vorauseilen. Bei einem direkten Ein endet bereits die Zuordnung zur
+Vorwahl. Erst das zyklische Ein beginnt den Laufbericht. Eine Antwort
+auf `0195` dazwischen ändert weder die frühere Vorwahl noch ihr Alter.
+Bei einem direkten Aus endet die Zuordnung zum laufenden Durchgang.
+Erst nach dem zyklischen Aus kann eine neue Antwort als Vorwahl für den
+nächsten Start zählen. In der [Archivauswertung](../tools/audit_bde_boost.py)
+zählen Antworten in beiden Übergängen als `unassigned`. Sie bleiben als
+einzelne Rücklesungen sichtbar. Allein eine bestätigte HA-Einschaltung kann die Dauer
+für die Restzeitschätzung liefern. Kehrt der Zustand vor dem zyklischen
+Ein um oder ist die direkte Antwort unverständlich,
+verwirft HA die Zuordnung. So erhalten zwei kurze Läufe keine gemeinsame
+Dauer. Ein neuer direkter Start entfernt den alten Bericht sofort.
+[Tests der unterbrochenen Läufe](../tests/test_boost_disconnect_timing.py)
+
+### Passt die Laufzeit zur Vorwahl?
+
+`bde_boost_duration_comparison` gehört zum selben abgeschlossenen Lauf
+wie `bde_boost_last_run`. Beide Felder sind leer, solange der Lauf noch
+aktiv ist oder die vollständige Meldungsfolge fehlt.
+
+| Feld | So liest du den Vergleich |
+|---|---|
+| `basis` | `confirmed_start` steht für eine beim Einschalten der Intensivlüftung über HA bestätigte Dauer. `observed_preset` steht für eine vor dem Start einzeln empfangene Vorwahl. Bei `unknown` fehlt die Grundlage, bei `conflict` widersprechen sich beide Angaben. |
+| `minutes` | Dauer für den Vergleich. Für diese P2 ist bisher nur der Wert 30 belegt. Bei fehlender oder widersprüchlicher Grundlage bleibt das Feld leer. |
+| `result` | Bei `shorter` war der Lauf sicher kürzer als die Vorwahl, bei `longer` länger. Bei `compatible` liegt die Vorwahl innerhalb der beobachteten Grenzen. `unknown` erlaubt keine Aussage. |
+| `during` | `none` bedeutet keine beobachtete Dauerantwort während des Laufs. `matching` bedeutet durchgängig passend, `different` mindestens eine abweichende bekannte Vorwahl und `uncertain` mindestens eine unklare Antwort. Bei `no_reference` fehlt die Vergleichsbasis. |
+
+Die Zeit zwischen dem ersten und letzten Ein bildet die Untergrenze.
+Die Zeit zwischen dem letzten Aus davor und dem ersten Aus danach bildet
+die Obergrenze. HA vergleicht beide Zeiten vor dem Runden. Liegen selbst
+die beiden Aus-Meldungen nur 45 Sekunden auseinander, ist ein Lauf mit
+30 Minuten Vorwahl eindeutig kürzer. Ob jemand ausgeschaltet hat oder
+die Steuerung den Lauf beendete, bleibt offen. Der Vergleich ändert
+weder die Restzeit noch die Bedienung.
+
+Eine vollständige `0195`-Antwort im selben Empfangsblock wie ein weiteres
+Telegramm bleibt im Laufbericht sichtbar. Für den Zeitvergleich zählt die
+letzte Vorwahl vor dem Start nur, wenn sie einzeln ankam und zeitlich
+eindeutig zuzuordnen ist. Während des Laufs führt eine gemeinsam mit
+anderen Telegrammen empfangene Antwort zu `during: uncertain`. Eine beim
+HA-Start bestätigte Dauer bleibt dabei gültig.
+
+### Vorwahl über zwei Starts vergleichen
+
+In 0.19.1 enthält die P2-Diagnose zusätzlich
+`bde_boost_preset_comparison`. Das hilft bei der Frage, ob eine während
+des Betriebs geänderte Vorwahl beim nächsten Start wieder gemeldet wird.
+Der Vergleich nutzt nur bereits empfangene Antworten auf `124000/0195/1`.
+Er verlängert keine Aufnahme und fragt das BDE nicht ab.
+
+| Feld | Letzte zuordenbare Antwort |
+|---|---|
+| `before` | Bei Aus vor dem ersten Start, beim zyklischen Ein jünger als 30 Sekunden |
+| `last_during` | Während dieses Laufs, vor der Meldung zum Ausschalten |
+| `next_before` | Erneut bei Aus, weniger als 30 Sekunden vor dem Folgestart |
+
+Nach einem vollständig beobachteten **Aus → Ein → Aus** erscheinen die
+ersten beiden Felder. Beim nächsten zyklischen Ein kommt `next_before`
+hinzu. Den Vergleich während dieses zweiten Laufs sichern. Sobald er endet,
+ersetzt sein Wertepaar das vorherige. Bei unterbrochenem Empfang, nach
+einem Neustart oder nach Abwahl der P2-Referenzanzeige fehlt der Vergleich.
+
+`observed_30` steht für die belegte Vorwahl von 30 Minuten.
+`unconfirmed_120` bezeichnet beispielsweise den empfangenen Code 120.
+Die Einheit und die Wirkung dieses Codes sind an der P2 noch offen.
+`missing` bedeutet, dass eine zeitlich passende Antwort fehlt.
+`ambiguous` kennzeichnet etwa eine beschädigte oder zeitlich uneindeutige
+Antwort. Treffen zwei verschiedene Codes gleichzeitig ein oder teilt
+sich die Vorwahl einen Zeitstempel mit dem Beginn der Aus-Phase, bleibt
+auch die Vorwahl in der Laufzusammenfassung offen. Zwischen einer
+vorauseilenden direkten Umschaltung und dem
+zugehörigen zyklischen Wechsel bleibt die Zuordnung geschlossen.
+Auch eine verspätet verarbeitete ältere Antwort kann eine inzwischen
+uneindeutige Vorwahl nicht bestätigen. Der letzte Empfangszeitpunkt
+einer geteilten oder gebündelten Antwort dient nur dazu, ältere Werte
+auszuschließen. Erst eine neue, eindeutig datierte Antwort kann die
+Vorwahl wieder belegen.
+Auch zwei gleiche Codes beweisen keine Änderung am Gerät. Die
+[Restzeitschätzung](#zeitstatus-und-sollwert) nutzt weiterhin ausschließlich
+die beim bestätigten HA-Start geprüfte Dauer.
 
 ### Lüfterreaktion bei Intensivlüftung
 
@@ -697,6 +1353,17 @@ Diagnosedateien derselben P2 in dieser Reihenfolge verwenden.
 2. Nach bestätigtem Einschalten und zwei vollständigen Folgerunden mit Ein.
 3. Nach bestätigtem Ausschalten und zwei vollständigen Folgerunden mit Aus.
 
+Den ersten Export kannst du vor dem Versuch einzeln prüfen.
+
+```sh
+python3 tools/verify_bde_boost.py --baseline /pfad/vorher.json
+```
+
+`consistent_baseline reception_and_panel_separate` bestätigt nur die
+Angaben dieses Exports. Der Prüfer erwartet bereits eine freigegebene
+Intensivlüftung. Für die reine Empfangsmessung ist diese Freigabe
+unnötig. Empfang, Vorwahl und BDE-Anzeige separat vergleichen.
+
 Bei einer Störung hat die Rückstellung Vorrang. Für einen fehlenden
 Export keinen Schaltvorgang wiederholen. Die Dateien können private
 Aufnahmen enthalten. Lokal aufbewahren und im Projektverzeichnis ausführen.
@@ -707,12 +1374,165 @@ python3 tools/verify_bde_boost.py /pfad/vorher.json /pfad/ein.json /pfad/aus.jso
 
 Der [Vergleich](../tools/verify_bde_boost.py) liest die Dateien und gibt
 nur das Ergebnis und gegebenenfalls den ersten Prüfgrund aus.
+Fehlt `bde_boost_fan_state`, `bde_boost_trial_context` oder
+`bde_boost_trial_context.flag_changes`, `steady_boost` oder `steady_off` jeweils in
+allen drei Dateien, meldet der Prüfer für 0.19.1
+`incomplete historical_evidence`. Die älteren Aufnahmen bleiben für
+die damals erfassten Messwerte verwendbar.
+
+Bei `incomplete baseline_wait` die beiden Zeitangaben in
+`bde_controls.boost_baseline_wait_us` prüfen. Dieses optionale Feld
+beschreibt einen ausgelassenen Umlauf vor der Vorabfrage von `019A`
+im jeweiligen Auftrag. Zustellung und Wartezeit müssen zusammen das
+Zeitfenster von 1,5 ms ausgeschöpft haben. Fehlt im zeitlichen Abstand
+von der Dauerabfrage `0195` bis zur Vorabfrage, zum Schalten oder zum
+Rücklesen der zusätzliche Umlauf, lautet das Ergebnis `incomplete timing`.
+Ältere Exporte ohne dieses Feld bleiben auswertbar. Aus einem
+unvollständigen Nachweis folgt kein erneuter Schaltauftrag.
+
+Bei `incomplete flag_changes` die drei Wechselzähler vergleichen. Der
+erste Zähler darf größer als null sein. Zwischen aufeinanderfolgenden
+Exporten muss er jeweils genau um eins steigen. Zusätzliche Ein- und
+Ausschaltvorgänge können sonst in den letzten beiden Lüfterverläufen
+unsichtbar bleiben. Ein fehlender Zähler in einem Teil der Exporte
+verhindert ebenfalls den Nachweis.
+
+Bei `incomplete trial_context` das Feld `bde_boost_trial_context`
+vergleichen. `unconfirmed` muss bei allen drei Exporten leer sein.
+Unter `interruptions` dürfen sich die Zähler ab dem ersten Export
+für keines der fünf Signale ändern.
+
+| Signal | Bedingung für den begleiteten Versuch |
+|---|---|
+| `operating_mode` | Komfort über `020A` |
+| `target_temperature` | Zentraler Sollwert 21,0 °C über `0227` |
+| `raw_006c` | Das für den Versuch belegte Ventilwort `25000000` |
+| `fan_supply_rpm`, `fan_extract_rpm` | Beide Lüfter melden über `00C9` eine positive Drehzahl |
+
+Ein späterer passender Wert löscht eine Abweichung im Prüfzeitraum
+nicht. Das gilt auch, wenn in einem Empfangsblock auf eine ungültige
+Lüfterdrehzahl sofort eine gültige folgt. Die Unterbrechung zählt
+für den betroffenen Lüfter, auch wenn der nächste Export bereits
+wieder zwei gültige Werte zeigt. Ein Abstand von mehr als 6,5 Sekunden
+zwischen gültigen Messungen lässt die Prüfung ebenfalls offen. Direkte Antworten auf
+`0191` und `0194` können widersprechen, eine fehlende zyklische Meldung
+aber nicht ersetzen. Maßgeblich sind nur die beobachteten Zeitpunkte.
+Die Auswertung verändert weder Bedienrechte noch das Auftragsjournal.
+
+Bei `incomplete steady_off` die Stufe und die beiden Lüfteransteuerungen
+vor dem Einschalten sowie nach der Rückkehr zur Stufe 3 prüfen. In
+`bde_boost_trial_context.steady_off` zählt `rounds` die abgeschlossenen
+Aus-Umläufe. `unverified` darf seit dem ersten Export nicht steigen.
+`open_conflict` markiert einen Widerspruch im laufenden Umlauf.
+Beim Ausschalten darf die Reglerstufe bis zur zweiten Folgemeldung
+nachlaufen. Ein späterer Einbruch auf 2 bleibt auch nach der Rückkehr
+auf 3 erkennbar.
+
+Bei `incomplete steady_boost` unter `bde_boost_trial_context.steady_boost`
+die abgeschlossenen Umläufe prüfen. Die erste Ein-Meldung und ihre beiden
+Folgerunden stehen bereits in der Startaufzeichnung. Danach müssen in jeder
+Ein-Runde Anforderung und Reglerstufe 4 sowie beide Ansteuerungen 100 %
+melden. Erst die nächste Meldung zur Intensivlüftung schließt die Runde ab.
+
+- Zwischen zwei Ein-Meldungen zählen auch zusätzliche, abweichende
+  Anforderungen (`00E1`) und Ansteuerungen (`00D7`) außerhalb des kurzen
+  Zuordnungsfensters. Eine Direktantwort auf `0192` oder `019D` kann
+  widersprechen, aber keine fehlende zyklische Meldung ersetzen. Beim
+  Anlaufen darf `0192` noch Stufe 3 zeigen, solange auch der Regler
+  Stufe 3 meldet. Eine neue Anforderung unmittelbar vor der ersten
+  Aus-Meldung kann bereits zum Ausschalten gehören.
+- In den ersten drei Ein-Runden stehen solche Widersprüche unter
+  `conflicting_inputs` in der Startaufzeichnung. Spätere Runden
+  erhöhen bei einem oder mehreren Widersprüchen einmal `unverified`.
+- Im Ein- und Aus-Export muss `unverified` null sein. Ein fehlender oder
+  widersprüchlicher Messwert zählt auch bei späterer Erholung.
+- Im Aus-Export entspricht `rounds` der Zahl `bde_boost_last_run.on_reports`
+  abzüglich der drei Startrunden. Die Zähler vor dem Einschalten können
+  zu einem früheren Lauf gehören.
+- Fehlt `steady_boost` in allen drei Exporten, lautet das Ergebnis
+  `incomplete historical_evidence`. Die vorhandenen Einzelmessungen
+  behalten ihren Aussagewert.
+
+Bei `incomplete controller_time` liegt die gespeicherte Bestätigung vor
+der zugehörigen Meldung `01F8`. Nach der ersten passenden Reglerstufe
+(`0208`) wartet der Auftrag noch auf `01F8`, `00E1` und `00D7`. Aus den
+Exportzeiten lässt sich die Untergrenze anhand von `01F8` prüfen.
+Zwei Mikrosekunden Toleranz decken die getrennte Rundung der Zeitangaben ab.
+
+Bei `incomplete preset_comparison` muss der letzte Export die beiden
+[Vorwahlantworten](#vorwahl-über-zwei-starts-vergleichen) für diesen
+Versuch enthalten. `before` vor dem Einschalten und `last_during` vor
+dem Ausschalten müssen beide `observed_30` zeigen.
+
+Bei `incomplete handoffs` fehlen die Zähler zurückgehaltener Telegramme
+in `bde_controls.handoff_rejections`, sind ungültig oder haben sich geändert.
+Auch ein Versuch vor dem ersten gesendeten Byte kann die Messreihe unterbrechen.
+
+Bei `incomplete reservations` prüfen, ob der Zähler `reservations_started` in
+allen drei Exporten vorhanden ist und je Wechsel genau um eins steigt.
+Die Folge 0 → 1 → 3 weist auf einen zusätzlichen Versuch zwischen der
+Ein- und der Aus-Messung hin. Das kann trotz passender Sendezähler
+vorkommen, etwa bei einer Gegenmeldung während des Speicherns.
+
+Bei `incomplete compressor` prüfe `bde_boost_compressor` in allen drei
+Dateien. Die vier Lüfterrunden je Richtung zeigen nur die Zeit um den
+Wechsel. Die zusätzlichen Zähler erfassen auch die Runden dazwischen.
+Sie gehören zur selben `bde_boost_series` und beginnen mit ihr neu.
+
+| Feld | Bedeutung |
+|---|---|
+| `rounds` | Anzahl der abgeschlossenen Runden mit einer Meldung auf `01F8` |
+| `running` | Runden mit mindestens einer positiven Verdichterdrehzahl auf `051C` |
+| `unverified` | Runden ohne gemeldeten Lauf, in denen eine einzelne verlässliche Nullmessung fehlt |
+| `latest_stopped` | Die letzte abgeschlossene Runde belegt eine noch aktuelle Nullmessung. Eine neue positive, ungültige oder doppelte Meldung hebt diesen Befund sofort auf. |
+
+Die Drehzahl darf der Meldung auf `01F8` höchstens 2,25 Sekunden vorausgehen.
+Aufeinanderfolgende Drehzahlmessungen müssen 3,5 bis 6,5 Sekunden
+auseinanderliegen. Für den Stillstandsversuch muss `latest_stopped`
+bei jedem Export wahr sein. Frühere Ereignisse sind zulässig. Ab der
+ersten Datei müssen `running` und `unverified` unverändert bleiben.
+Auch wenn die Zähler in allen drei Dateien fehlen, bleibt der Nachweis offen.
+Was zwischen zwei Messungen passiert, lässt sich daraus nicht ablesen.
 
 | Rückgabe | Aussage |
 | --- | --- |
 | 0 · `consistent_measurements panel_check_separate` | Die exportierten Messungen passen zum geprüften Ablauf. BDE-Anzeige, tatsächliches Gerät, Komfort, Sollwert und durchgehenden Verdichterstillstand separat belegen. |
 | 1 · `incomplete` | Daten fehlen oder widersprechen sich. Bei `pair` den Bezug zum Ein-Auftrag prüfen, bei `counters` zusätzliche Übertragungen oder Verbindungswechsel, bei `rounds`, `feedback`, `controller` oder `fans` die vier Messrunden je Richtung. |
 | 2 · `invalid_export` | Datei oder Exportformat unbrauchbar. Erwartet werden vollständige HA-Diagnosedateien mit `data.bde_controls`. |
+
+Bei `incomplete fan_response` fehlt die erwartete Drehzahländerung bei
+mindestens einem Lüfter. Das Prüfwerkzeug vergleicht die zweite Folgerunde
+mit der Runde vor dem Wechsel. Bei Ein müssen beide Drehzahlen höher sein,
+bei Aus niedriger. Direkt beim Umschalten dürfen sie noch nachlaufen.
+Der Befund allein weist keinen Lüfterdefekt nach.
+
+Bei `incomplete fresh_feedback` die aktuellen Werte in allen drei Dateien
+prüfen. In `bde_boost_fan_state` müssen Anforderung (`requested`) und
+Reglerstufe (`controller`) jeweils **3 → 4 → 3** zeigen. Die Reglerstufe
+muss aus dem gemeldeten Statuswort stammen (`controller_basis` gleich
+`reported_status_word`). Für diesen Versuch muss `bde_controls.panel_options.mode`
+jeweils `comfort` sein. Beide Lüfter müssen die Rohstellwerte
+5200 → 10000 → 5200 (52 % → 100 % → 52 %) melden.
+Fehlende oder unter `bde_controls.rejected_inputs` aufgeführte
+Pflichtwerte lassen sich durch gespeicherte Folgerunden nicht ersetzen.
+
+Bei `incomplete reply_counts` die Antwortzähler in `statistics` zwischen
+je zwei Exporten vergleichen. Sowohl beim Ein- als auch beim Ausschalten
+muss `bde_boost_replies` um zwei steigen (`019A` vor und nach dem Schalten)
+und `bde_duration_replies` um eins (`0195` für die Vorwahl). Fehlende
+Zähler oder zusätzliche gültige Antworten verhindern den Nachweis eines
+isolierten Ablaufs, selbst wenn die Endwerte stimmen. Die Zähler allein
+verraten nicht, wer eine zusätzliche Abfrage ausgelöst hat.
+
+Bei `incomplete readback` die noch vorhandenen Direktantworten und die
+Vorwahl prüfen. Kurzlebige Antworten dürfen bis zum Export ablaufen.
+Eine abweichende Stufe in `0192` oder `019D` widerspricht dem Abschluss
+erst dann sicher, wenn die Antwort nach der Bestätigung lag. Der Vergleich
+berücksichtigt dazu die auf ganze Sekunden gekürzten Altersangaben und
+den Abstand zwischen Rücklesung von `019A` und Bestätigung.
+Auch ohne diesen Zeitbezug müssen vorhandene Antworten gültig sein.
+Für die direkte Rücklesung der beiden Stufen sind hier 2, 3 und 4
+belegt. Die gespeicherte Eco-Auswahl `0196` bleibt davon unabhängig.
 
 Der erste Export muss vor der Vorbereitung des Auftrags entstehen.
 `bde_boost_series` ist eine zufällige, nur im Arbeitsspeicher gehaltene
@@ -722,6 +1542,13 @@ Abschnitten oder die Zuordnung ist offen. Eine neue Verbindung, eine
 unterbrochene Folge von `01F8` oder ein kurzer Gegenwechsel über `019A`
 beendet die bisherige Reihe. Die Kennung enthält keine Geräteadresse.
 
+Im ersten Export darf ein früherer Intensivlüftungsauftrag noch
+`unconfirmed` sein, wenn der passive Abgleich ein eindeutiges Aus ergeben
+hat (`resolution: passive`, `observed: false`) und die Sperre aufgehoben ist.
+Der Prüfer verlangt dafür vollständige Auftragsdaten, frische Eingangswerte
+ohne Widerspruch und zwei neue Auftragskennungen für Ein und Aus. Ob der
+frühere Befehl gewirkt hat, bleibt offen.
+
 Je Richtung müssen Versuch und Bestätigung um eins steigen. Die drei
 Abfragen und der einzelne Stellbefehl ergeben im geprüften Ablauf zusammen
 47 Bytes. Beide Auftragskennungen müssen verschieden sein. Der Aus-Export
@@ -730,6 +1557,22 @@ ist ein verzögertes Nachziehen bis zur zweiten Folgerunde zulässig. Die
 zeitliche Reihenfolge muss zur Bestätigung und zum Laufbericht passen.
 Für beide Lüfter müssen Messwerte über 0 bis 10.000 U/min vorliegen.
 Die Stufe ergibt sich aus den Statusmeldungen und Stellwerten.
+
+Bei `incomplete timing` die Abstände zwischen Vorwahl, vorherigem Zustand,
+Stellversuch und Rücklesung prüfen. Der kürzeste zulässige Umlauf beträgt
+4.750 ms. Der Vergleich berücksichtigt, dass die Antworten bis knapp 60 ms
+nach dem Starttelegramm eintreffen und der Stellversuch weniger als 1,5 ms
+danach beginnen muss. Er kann die ursprünglichen Empfangszeiten aus diesen
+Angaben nicht rekonstruieren.
+
+Bei `incomplete intervals` passen Anzahl, Abstand oder längster Abstand der
+Meldungen nicht zu den aufgezeichneten Runden. Bei `incomplete run` auch die
+Restzeit prüfen. Bei Aus sind es 0 Minuten, bei laufender Schätzung für die
+geprüfte Vorwahl 1 bis 30 ganze Minuten. `incomplete run_time` weist auf
+unvereinbare Zeitpunkte hin. Beispielsweise muss bei 29 verbleibenden
+Minuten vor dem Ein-Export bereits mindestens eine Minute verstrichen sein.
+Der Export mit der Bestätigung und beiden Folgerunden muss vor der
+Vorwahlantwort des Ausschaltvorgangs möglich gewesen sein.
 
 ### Direkte Antworten zu Vorwahl und Sollwert
 
@@ -768,7 +1611,7 @@ Stufenwert in einer gültigen Antwort verwirft nur die betroffene Beobachtung.
 von der Geräteauswahl und getrennt von `accepted`.
 
 Die beiden optionalen [Luftstufensensoren](GETTING_STARTED.md#luftstufen-vergleichen)
-im Entwicklungsstand haben engere Bedingungen als der Diagnoseexport.
+ab 0.19.0 haben engere Bedingungen als der Diagnoseexport.
 
 - `bde_eco_selection` verwendet nur Antworten auf `0196` aus dem laufenden
   Eco-Winter-Abschnitt. Nach 30 Sekunden, einem Moduswechsel, einer
@@ -788,6 +1631,20 @@ im Entwicklungsstand haben engere Bedingungen als der Diagnoseexport.
   der gespeicherten Wahl. Ein unbekanntes Statuswort, ein bloß abgeleiteter
   Wert oder ein Empfangsausfall unterbricht den Vergleich. Die letzte
   Reglerstufe kann währenddessen noch in ihrer eigenen Entität stehen.
+  Der Zustand `matching` oder `different` bezieht sich nur auf die beiden
+  Meldungen. Bei zusätzlich bestätigter Eco-Winter-Auswahl zeigt
+  `stored_level` die Stufe aus `0196`. Das Attribut `selection_match` sagt,
+  welche Meldung mit dieser Wahl übereinstimmt. `both` steht für beide,
+  `request_only` nur für die Anforderung, `controller_only` nur für den
+  Regler und `neither` für keine der beiden. Beide Zusatzattribute entfallen,
+  sobald der Vergleich oder die Bestätigung der Auswahl fehlt.
+
+Die [Version 0.19.1](../tests/test_fan_receipt_order.py)
+prüft zusätzlich die Reihenfolge beim Empfang. Eine alte Antwort kann eine
+neuere Ablehnung der Eco-Auswahl nicht aufheben. Meldungen aus der vorherigen
+Betriebsart zählen beim Vergleich nach einem Wechsel nicht mit. Zwischen
+zwei identischen Anforderungen zählt nur eine frische, vollständige und
+gültige Intensivmeldung (`01F8`).
 
 Die Sensoren fragen das BDE nicht ab und starten keine Korrektur. Ein
 direkt empfangener Wert verlängert die Empfangsfrist des Gateways nicht.

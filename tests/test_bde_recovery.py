@@ -15,9 +15,13 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.proxon_hesp import bde_session, coordinator
 from custom_components.proxon_hesp.bde_journal import BdeJournal
-from custom_components.proxon_hesp.const import DOMAIN
-from custom_components.proxon_hesp.hesp import bde_window
-from custom_components.proxon_hesp.hesp.bde_recovery import BdeRecovery
+from custom_components.proxon_hesp.const import CONF_P2_BINDING, DOMAIN
+from custom_components.proxon_hesp.hesp import bde_window, transport
+from custom_components.proxon_hesp.hesp.bde_recovery import (
+    BdeRecovery,
+    DeliveryRecovery,
+)
+from tests.test_bde_command_feedback import status
 from tests.test_bde_control_entities import ALL, REF, command_state, create_entry, ids
 from tests.test_bde_ha_replay import cycle
 from tests.test_bde_transaction import (
@@ -99,6 +103,43 @@ def test_partial_next_cycle_and_silence_revoke_manual_evidence():
     assert recovery.feed(b"".join(cycle(ECO3)[:70]), now) is None
 
 
+@pytest.mark.parametrize(
+    ("starts", "split", "first"),
+    [
+        ((100, 104.9, 109.8, 113.4), 3, 113.3),  # shortest cycle: 3.5 s
+        ((100, 104.9, 109.9, 116.2), 2, 109.7),  # longest cycle: 6.5 s
+        ((100, 104.9, 109.3, 113.1), 3, 113.0),  # shortest series: 13 s
+        ((100.1, 105.5, 111.2, 117), 0, 100.0),  # longest series: 17 s
+    ],
+)
+@pytest.mark.parametrize("early", [None, "delivery", "dispatch"])
+def test_split_start_cannot_hide_a_short_or_long_recovery_cycle(
+    starts, split, first, early
+):
+    recovery = DeliveryRecovery()
+    frames = cycle(COMFORT)
+    for turn, end in enumerate(starts):
+        if turn == split:
+            # Only one of the two observations exceeds its bound by 1 µs.
+            dispatch = first - 0.000001 if early == "dispatch" else first
+            begin = first - 0.000001 if early == "delivery" else first
+            assert recovery.feed(TRIGGER[:-1], dispatch + 0.015625, begin) is None
+            raw = TRIGGER[-1:]
+        else:
+            raw = TRIGGER
+        sample = recovery.feed(raw, end + 0.015625, end)
+        if turn < 3:
+            assert sample is None
+            following = first if turn + 1 == split else starts[turn + 1]
+            for i, frame in enumerate(frames[1:], 1):
+                now = end + (following - end) * i / len(frames)
+                assert recovery.feed(frame, now + 0.015625, now) is None
+    if early:
+        assert sample is None
+    else:
+        assert sample and sample.setting("boost") is False
+
+
 @asynccontextmanager
 async def restart(
     hass, monkeypatch, tmp_path, key, desired, previous, *, moved=False, revoked=False
@@ -117,6 +158,7 @@ async def restart(
         )
     writer = Mock()
     writer.is_closing.return_value = False
+    monkeypatch.setattr(transport, "select", Mock(return_value=([], [], [])))
     clock = SimpleNamespace(now=100.0)
     monkeypatch.setattr(
         bde_session, "time", SimpleNamespace(monotonic=lambda: clock.now)
@@ -248,12 +290,57 @@ async def test_recovery_visible_without_grants_even_after_reload(
         assert not entry.runtime_data.bde_permissions
 
 
+@pytest.mark.parametrize("change", ["device", "port", "binding", "reference"])
+async def test_revoked_controls_need_three_new_cycles_after_identity_conflict(
+    hass, monkeypatch, tmp_path, change
+):
+    async with restart(
+        hass, monkeypatch, tmp_path, "boost", True, False, revoked=True
+    ) as (session, feed, issue, _):
+        entry = session.entry
+        initial = session.journal.record
+        regular = cycle(COMFORT)
+        feed(*(regular * 2))
+        restore, foreign = {
+            "device": ({"unique_id": entry.unique_id}, {"unique_id": "different"}),
+            "port": ({"data": entry.data}, {"data": {**entry.data, "port": 4296}}),
+            "binding": (
+                {"options": entry.options},
+                {"options": {**entry.options, CONF_P2_BINDING: "0" * 64}},
+            ),
+            "reference": (
+                {"options": entry.options},
+                {"options": {**entry.options, REF: False}},
+            ),
+        }[change]
+        # HA listeners have not applied the edit yet. A matching stream from
+        # the previous owner must still stop counting towards recovery.
+        async with session.runtime.config_update_lock:
+            assert hass.config_entries.async_update_entry(entry, **foreign)
+            feed(*(regular * 3))
+            assert hass.config_entries.async_update_entry(entry, **restore)
+        await hass.async_block_till_done()
+        feed(*(regular * 2))
+        await hass.async_block_till_done()
+        assert issue() is not None and session.journal.record == initial
+        assert session.blocked and not session.permissions
+        feed(*regular, TRIGGER)
+        await hass.async_block_till_done()
+        assert session.journal.record == replace(
+            initial, resolution="passive", observed=False
+        )
+        assert issue() is None and not session.blocked
+        assert not session.permissions and not any(ids(hass).values())
+        assert session.attempted == session.confirmed == session.sent_bytes == 0
+
+
 @pytest.mark.parametrize(
     ("key", "desired", "previous", "observed", "actual"),
     [
         ("boost", True, False, BOOST, True),
         ("boost", True, False, COMFORT, False),
         ("boost", False, True, COMFORT, False),
+        ("boost", False, True, BOOST, True),
         ("mode", "eco_winter", "comfort", ECO3, "eco_winter"),
         ("target", 20.5, 21.0, COOLER, 20.5),
         ("target", 20.5, 21.0, replace(COMFORT, target=22.0), 22.0),
@@ -268,8 +355,15 @@ async def test_passive_recovery_never_promotes_old_outcome(
         issue,
         _,
     ):
-        assert issue().translation_key == "bde_control_waiting"
+        assert issue().translation_key == (
+            "bde_control_boost_stop_waiting"
+            if key == "boost" and desired is False
+            else "bde_control_waiting"
+        )
         assert command_state(hass) == ("unconfirmed", key)
+        direction = ("on" if desired else "off") if key == "boost" else None
+        assert status(hass).attributes.get("boost_request") == direction
+        assert status(hass).attributes["missing_confirmation"] == "unknown"
         frames = cycle(observed)
         feed(*(frames * 2))
         session.disconnect()
@@ -283,6 +377,7 @@ async def test_passive_recovery_never_promotes_old_outcome(
         assert result["status"] == "unconfirmed"
         assert result["resolution"] == "passive"
         assert command_state(hass) == ("reconciled", key)
+        assert status(hass).attributes.get("boost_request") == direction
         assert result["observed"] == actual
         assert result["settings_attempted"] == result["settings_confirmed"] == 0
         assert result["previous"] == previous and result["requested"] == desired

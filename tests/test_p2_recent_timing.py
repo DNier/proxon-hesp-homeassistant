@@ -5,6 +5,7 @@ from math import isfinite
 import pytest
 
 from custom_components.proxon_hesp.hesp.bde_timing import BdeTiming
+from custom_components.proxon_hesp.hesp.transport import ReadBatch
 from tests.test_bde_window import REQUEST, TRIGGER
 
 
@@ -16,6 +17,88 @@ def test_exact_gap_and_timer_boundary(end, over):
     counts = timing.diagnostics()
     assert counts["gaps_over_350ms"] == over
     assert counts["gaps_with_timer_pause_over_350ms"] == over
+
+
+def dispatch(timing, now, delivery, *, batch=None, wall=None):
+    timing.feed(
+        REQUEST,
+        now,
+        delivered_at=delivery,
+        batch=batch,
+        timer_active=True,
+        wall_time=now if wall is None else wall,
+    )
+
+
+@pytest.mark.parametrize(
+    ("arrival", "start", "hidden", "ordinary"),
+    [
+        (0.350, 0.350, 0, 0),
+        (0.350000001, 0.350000001, 1, 0),
+        (0.360, 0.370, 1, 0),
+        (0.360, 0.370000001, 0, 1),
+        (0.330, 0.390, 0, 1),
+    ],
+)
+def test_hidden_pause_uses_unrounded_delivery_and_dispatch(
+    arrival, start, hidden, ordinary
+):
+    timing = BdeTiming()
+    dispatch(timing, 10.02, 10)
+    timing.processed(0.001)
+    timing.timer_tick(10.12)
+    dispatch(timing, 10 + start, 10 + arrival)
+    recent = timing.recent(10 + start)
+    assert len(recent["delivery_only_gaps"]) == hidden
+    assert len(recent["gaps"]) == ordinary
+    assert not recent["bundles"]
+    assert timing.diagnostics()["delivery_only_gaps_over_350ms"] == hidden
+    if hidden:
+        (gap,) = recent["delivery_only_gaps"]
+        assert gap["callback_gap_ms"] == round(arrival * 1000, 3)
+        assert gap["gap_ms"] == round(start * 1000 - 20, 3)
+        assert gap["previous_queue_ms"] == 20
+        assert gap["queue_ms"] == round((start - arrival) * 1000, 3)
+        assert gap["previous_processing_ms"] == 1
+        assert gap["timer_overdue_ms"] == round(start * 1000 - 220, 3)
+        assert gap["frames"] == gap["previous_frames"] == gap["callbacks"] == 1
+
+
+@pytest.mark.parametrize("kind", ["unknown", "batch", "partial", "invalid"])
+@pytest.mark.parametrize("first", [True, False])
+def test_hidden_pause_requires_two_consecutive_known_deliveries(kind, first):
+    timing = BdeTiming()
+    for i, (start, receipt) in enumerate(((10.05, 10), (10.4, 10.39))):
+        batch = None
+        if (i == 0) == first:
+            if kind == "batch":
+                batch = ReadBatch(2, receipt, receipt + 0.005)
+            elif kind == "partial":
+                batch = ReadBatch()
+            receipt = start + 0.01 if kind == "invalid" else None
+        dispatch(timing, start, receipt, batch=batch)
+    assert not timing.recent(10.4)["delivery_only_gaps"]
+    assert timing.diagnostics()["delivery_only_gaps_over_350ms"] == 0
+
+
+def test_hidden_pauses_are_bounded_by_count_age_and_series():
+    timing = BdeTiming()
+    for index in range(10):
+        dispatch(timing, 10.02 + index, 10 + index)
+        dispatch(timing, 10.36 + index, 10.36 + index)
+    before = timing.recent(19.36)
+    assert [gap["age_s"] for gap in before["delivery_only_gaps"]] == list(
+        range(7, -1, -1)
+    )
+    for second in range(20, 613, 10):
+        dispatch(timing, second, second)
+    assert len(timing.recent(612.36)["delivery_only_gaps"]) == 7
+    dispatch(timing, 613.02, 613)
+    dispatch(timing, 613.36, 613.36, wall=623.36)
+    after = timing.recent(613.36)
+    assert before["series"] != after["series"]
+    assert not after["delivery_only_gaps"]
+    assert timing.diagnostics()["delivery_only_gaps_over_350ms"] == 11
 
 
 def sample(timing, seconds, *, local=0.001):

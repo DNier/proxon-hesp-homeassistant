@@ -55,6 +55,7 @@ def sample(stamp=0, delta=-3, *, duration=0, start=BASE, jump=0, generation=1):
         (sample(), sample(6, jump=2), "inconsistent_samples"),
         (sample(), sample(5, generation=2), "connection_changed"),
         (sample(duration=0.1), sample(4), "too_close"),
+        (sample(duration=0.1), sample(0.2, jump=-0.15), "inconsistent_samples"),
         (sample(), sample(29, duration=1), "previous_too_old"),
         (sample(), sample(10, duration=2), "slow_clock_read"),
         (sample(), sample(8, duration=-1), "ha_time_discontinuity"),
@@ -62,6 +63,11 @@ def sample(stamp=0, delta=-3, *, duration=0, start=BASE, jump=0, generation=1):
 )
 def test_direction_depends_on_both_complete_intervals(first, second, expected):
     assert second.compare(first) == expected
+
+
+def test_snapshot_with_backwards_utc_is_not_a_valid_first_observation():
+    interval = SnapshotInterval(BASE, BASE - timedelta(microseconds=1), 0, 0.1, 1)
+    assert interval.reason == "ha_time_discontinuity"
 
 
 @pytest.mark.parametrize(

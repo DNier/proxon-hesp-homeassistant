@@ -78,7 +78,7 @@ async def test_setup_values_availability_registry_and_unload(hass, frames):
         assert registry.async_get(filter_id).entity_category.value == "diagnostic"
         assert "state_class" not in hass.states.get(hours_id).attributes
         assert device.model == "PROXON (HESP)"
-        assert len(er.async_entries_for_config_entry(registry, entry.entry_id)) == 89
+        assert len(er.async_entries_for_config_entry(registry, entry.entry_id)) == 90
         led_id = registry.async_get_entity_id(
             "binary_sensor", DOMAIN, "stable-unit_bde_green_led"
         )
@@ -104,6 +104,7 @@ async def test_setup_values_availability_registry_and_unload(hass, frames):
         for key in (
             "device_datetime",
             "device_clock_difference",
+            "device_clock_check_status",
             "device_date",
             "controller_fan_level",
             "compressor_command_percent",

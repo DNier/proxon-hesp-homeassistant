@@ -117,6 +117,17 @@ _TEXT_PATTERNS = {
     ),
 }
 _CAPTURE_KEYS = {"chunks", "started_utc", "received_utc", "elapsed_ms"}
+# These combinations identify stored records and individual export pages,
+# including a single receipt without a session header or a journal marker.
+_PRIVATE_RECORD_KEYS = (
+    {"capture_id", "journal_file"},
+    {"capture_id", "records", "format"},
+    {"capture_id", "poll_id", "words"},
+    {"entry_id", "binding", "guard_created"},
+    {"entry_id", "operation_id", "kind", "binding"},
+    {"entry_id", "operation_id", "unique_id", "host"},
+    {"profile", "read_diagnostics", "last_update_success"},
+)
 
 
 class CheckError(Exception):
@@ -168,6 +179,19 @@ def _path_category(path):
     if filename == ".env" or filename.startswith(".env."):
         return "local environment file"
     if (
+        filename.endswith((".jsonl", ".ndjson", ".operation"))
+        or (
+            filename == "latest.json"
+            and len(parts) > 1
+            and parts[-2].startswith(("bde-", "clock-"))
+        )
+        or (
+            filename.startswith("t300-write-guard-created-")
+            and filename.endswith(".json")
+        )
+    ):
+        return "device journal"
+    if (
         path not in _REVIEWED_IMAGES
         and PurePosixPath(filename).suffix in _PRIVATE_SUFFIXES
     ):
@@ -181,7 +205,8 @@ def _capture_structure(value):
         item = remaining.pop()
         if isinstance(item, dict):
             if (
-                (
+                any(fields <= item.keys() for fields in _PRIVATE_RECORD_KEYS)
+                or (
                     ("capture" in item or "event_capture" in item)
                     and {"integration_version", "profile"}.issubset(item)
                 )
@@ -203,6 +228,27 @@ def _capture_structure(value):
     return False
 
 
+def _recording_text(text):
+    """Include renamed newline-delimited journals and interrupted exports."""
+    try:
+        return _capture_structure(json.loads(text))
+    except json.JSONDecodeError:
+        pass
+    # A trailing partial line must not hide a preceding record.
+    for line in text.splitlines():
+        if not line.lstrip().startswith(("{", "[")):
+            continue
+        try:
+            if _capture_structure(json.loads(line)):
+                return True
+        except json.JSONDecodeError:
+            continue
+    keys = set(re.findall(r'"(\w+)"\s*:', text))
+    return {"chunks", "hex"} <= keys or any(
+        fields <= keys for fields in _PRIVATE_RECORD_KEYS
+    )
+
+
 @lru_cache(maxsize=512)
 def _blob_findings(oid, inspect_json):
     raw = _blob_data(oid)
@@ -215,15 +261,8 @@ def _blob_findings(oid, inspect_json):
     except UnicodeDecodeError:
         return Counter({("binary file", ""): 1})
     findings = _text_findings(text)
-    if inspect_json or text.lstrip().startswith(("{", "[")):
-        try:
-            if _capture_structure(json.loads(text)):
-                findings[("recording or diagnostic export", "")] += 1
-        except json.JSONDecodeError:
-            if inspect_json and {"chunks", "hex"}.issubset(
-                re.findall(r'"(\w+)"\s*:', text)
-            ):
-                findings[("recording or diagnostic export", "")] += 1
+    if (inspect_json or text.lstrip().startswith(("{", "["))) and _recording_text(text):
+        findings[("recording or diagnostic export", "")] += 1
     return findings
 
 
@@ -293,6 +332,20 @@ def _check_message(raw, location, findings):
         (location, category)
         for category, _ in _text_findings(message.decode("utf-8", errors="replace"))
     )
+
+
+def _check_tree(ref, findings):
+    """Check all tracked content at the given tree, independent of history."""
+    tree = _oid(
+        git("rev-parse", "--verify", "--end-of-options", f"{ref}^{{tree}}")
+        .decode("ascii")
+        .strip()
+    )
+    # Compute the empty tree ID for this repository's object format without
+    # writing any object or consulting the index, checkout or parent commits.
+    empty = _oid(git("hash-object", "-t", "tree", "--stdin", data=b"").decode().strip())
+    diff = git("diff-tree", "-r", "--no-commit-id", *_DIFF, empty, tree)
+    _check_paths([_diff_records(diff)], findings)
 
 
 def _history(heads, exclusions, findings):
@@ -385,6 +438,7 @@ def main(argv=None):
     mode.add_argument(
         "--staged", action="store_true", help="Check the Git index against HEAD"
     )
+    mode.add_argument("--tree", help="Check all files of a commit or tree")
     mode.add_argument("--pre-push", metavar="DESTINATION", help=argparse.SUPPRESS)
     parser.add_argument(
         "--head", default="HEAD", help="Outgoing commit for --base (default HEAD)"
@@ -392,7 +446,11 @@ def main(argv=None):
     args = parser.parse_args(argv)
     findings = set()
     try:
-        if args.pre_push:
+        if args.tree is not None:
+            if not args.tree:
+                raise CheckError("missing Git tree")
+            _check_tree(args.tree, findings)
+        elif args.pre_push:
             _check_push(args.pre_push, sys.stdin, findings)
         elif args.staged:
             _check_paths([_diff_records(git("diff", "--cached", *_DIFF))], findings)
@@ -410,7 +468,13 @@ def main(argv=None):
         )
         return 2
     for path, category in sorted(findings):
-        display = "<redacted path>" if _text_findings(path) else repr(path)
+        # CI logs are public. Even the filename can contain a device ID.
+        redact = (
+            args.tree is not None
+            or category == "device journal"
+            or _text_findings(path)
+        )
+        display = "<redacted path>" if redact else repr(path)
         print(f"Public-content check: {display}: {category}", file=sys.stderr)
     return 1 if findings else 0
 

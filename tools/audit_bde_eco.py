@@ -4,6 +4,9 @@ Each file stands alone. observed counts all windows and distinct_utc counts
 exact receipt times per observation or comparison. Times are private. Compare
 only the latest preceding report in wire order within a rotation. Commands,
 actual airflow, Auto and the origin of a change cannot be inferred.
+If both clocks are present, both must support the comparison. Receipts in
+one millisecond with different UTC times are excluded from distinct_utc
+but retain their individual age limits.
 
 In direct_vs_previous the first number is the panel reply and the second
 is the preceding 0208 (0192) or 00E1 (019D and 0196). The stored selection
@@ -20,6 +23,7 @@ import json
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 from pathlib import Path
+from typing import NamedTuple
 
 from custom_components.proxon_hesp.bde_display import (
     MAX_SOURCE_AGE,
@@ -34,7 +38,7 @@ from custom_components.proxon_hesp.hesp.decoder import (
 )
 from tools.audit_bde_boost import ROTATION_MS, _segments
 from tools.audit_bde_modes import DIRECT as DIRECT_MODE
-from tools.audit_bde_modes import FLAGS, MODE, UNKNOWN, Sample
+from tools.audit_bde_modes import FLAGS, MODE, UNKNOWN
 from tools.audit_p2_clock import _chunks
 from tools.frame_observations import frames
 from tools.inventory_capture import inventory
@@ -56,10 +60,20 @@ POINTS = {
 ROUTES = {point.rsplit("/", 1)[0]: point for point in POINTS}
 
 
+class _Sample(NamedTuple):
+    ms: int
+    utc: int | None  # Unambiguous timestamp for distinct_utc.
+    point: str
+    value: str
+    received_utc: int | None  # Exact completion time, also in a shared ms.
+
+
 def _fresh(sample, ms, utc, limit):
-    return 0 <= ms - sample.ms <= limit and (
-        utc is None or sample.utc is None or 0 <= utc - sample.utc <= limit * 1000
-    )
+    if not 0 <= ms - sample.ms <= limit:
+        return False
+    if utc is None or sample.received_utc is None:
+        return utc is sample.received_utc
+    return 0 <= utc - sample.received_utc <= limit * 1000
 
 
 def _decode(point, raw, mode, ms, utc):
@@ -166,7 +180,10 @@ def _observe(item, recent, add):
 
 
 def _scan(batch, counts, add):
-    report = inventory(batch, include_frame_observations=True)
+    # Match the completing chunk by index. Milliseconds alone can merge
+    # separate reads on opposite sides of the comparison deadline.
+    indexed = [{"elapsed_ms": i, "hex": chunk["hex"]} for i, chunk in enumerate(batch)]
+    report = inventory(indexed, include_frame_observations=True)
     receipts = {}
     for chunk in batch:
         ms, utc = chunk["elapsed_ms"], chunk["utc"]
@@ -181,7 +198,8 @@ def _scan(batch, counts, add):
             skipped = row["unparsed_bytes_before"]
             recent.clear()
         identity = row["identity"]
-        stamp = row["elapsed_ms"]
+        chunk = batch[row["elapsed_ms"]]
+        stamp, received = chunk["elapsed_ms"], chunk["utc"]
         utc = receipts[stamp]
         if row["dp"] in BDE_FAN_POINTS:
             add("inventory", identity, utc)
@@ -192,14 +210,16 @@ def _scan(batch, counts, add):
             add("unexpected_length", identity, utc)
             recent.clear()
             continue
-        recent = {k: v for k, v in recent.items() if _fresh(v, stamp, utc, ROTATION_MS)}
+        recent = {
+            k: v for k, v in recent.items() if _fresh(v, stamp, received, ROTATION_MS)
+        }
         if (
             winter_status
             and STATUS in recent
             and (
                 MODE not in recent
                 or not all(
-                    _fresh(recent[k], stamp, utc, MAX_SOURCE_AGE * 1000)
+                    _fresh(recent[k], stamp, received, MAX_SOURCE_AGE * 1000)
                     for k in (MODE, STATUS)
                 )
             )
@@ -208,7 +228,7 @@ def _scan(batch, counts, add):
         raw = row["payload_hex"]
         if point == STATUS:
             winter_status = raw in P2_CONTROLLER_FAN_LEVELS
-        value = _decode(point, raw, recent.get(MODE), stamp, utc)
+        value = _decode(point, raw, recent.get(MODE), stamp, received)
         add("values", f"{identity} {value or UNKNOWN}", utc)
         if value is None:
             if point in (MODE, DIRECT_MODE):
@@ -219,7 +239,7 @@ def _scan(batch, counts, add):
                 recent.pop("since_flags", None)
             recent.pop(point, None)
             continue
-        _observe(Sample(stamp, utc, point, value), recent, add)
+        _observe(_Sample(stamp, utc, point, value, received), recent, add)
 
 
 def audit(paths: list[Path], source: str = "passive") -> dict:
@@ -259,7 +279,7 @@ def audit_windows(captures: Iterable[list[dict]]) -> dict:
         windows.add(
             hashlib.sha256(json.dumps(chunks, sort_keys=True).encode()).digest()
         )
-        for batch in _segments(chunks, counts):
+        for batch in _segments(chunks, counts, precise=True):
             _scan(batch, counts, add)
     return {
         **counts,

@@ -10,12 +10,22 @@ from homeassistant.helpers import issue_registry as ir
 from . import bde_journal, clock_journal
 from .const import CONF_PROFILE, DOMAIN, PROFILE, PROFILE_T300
 from .endpoint import _HISTORY_BLOCKED, Endpoint, endpoint_key, overlaps
+from .journal_names import has_alias
 from .p2_journal import MARKER as PANEL_MARKER
 
 _PANEL = re.compile(r"(bde|clock)-([A-Za-z0-9_-]{1,128})")
 _MARKER = re.compile(r"t300-write-guard-created-([A-Za-z0-9_-]{1,128})\.json")
 _LEDGER = re.compile(r"t300-writes-([A-Za-z0-9_-]{1,128})\.jsonl")
 _INVALID = (OSError, ValueError, TypeError, RuntimeError, OverflowError)
+_ALTERNATE_NAMES = tuple(
+    (re.compile(pattern.pattern, re.IGNORECASE | re.ASCII), profile)
+    for pattern, profile in (
+        (_PANEL, PROFILE),
+        (PANEL_MARKER, PROFILE),
+        (_MARKER, PROFILE_T300),
+        (_LEDGER, PROFILE_T300),
+    )
+)
 
 
 def _tank_hashes(endpoint: Endpoint) -> set[str]:
@@ -78,6 +88,8 @@ def _panel_pending(path, kind, owner, endpoint):
 def _conflict(root: Path, endpoint: Endpoint, own, registered: set) -> bool:
     """Inspect known journal names only. Never adopt, rewrite or remove a file."""
     try:
+        if has_alias(root.parent, root.name):
+            return True
         try:
             root.lstat()
         except FileNotFoundError:
@@ -97,6 +109,13 @@ def _conflict(root: Path, endpoint: Endpoint, own, registered: set) -> bool:
             panel = _PANEL.fullmatch(path.name)
             tank = _MARKER.fullmatch(path.name) or _LEDGER.fullmatch(path.name)
             if not panel and not tank:
+                # The owner's own loader rejects noncanonical names. Orphans
+                # have no registered device left to enforce that interlock.
+                for pattern, profile in _ALTERNATE_NAMES:
+                    if alias := pattern.fullmatch(path.name):
+                        if (alias.groups()[-1], profile) not in registered:
+                            return True
+                        break
                 continue
             owner = panel[2] if panel else tank[1]
             profile = PROFILE if panel else PROFILE_T300

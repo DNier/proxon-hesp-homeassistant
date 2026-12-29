@@ -20,8 +20,11 @@ from .options_revision import OptionsRevision
 from .t300_permissions import (
     SETTING_KEYS,
     configured_permissions,
+    inactive_flags,
     reference_recovery_enabled,
+    remove_inactive_flags,
     rollback_reader,
+    with_reader_profile,
 )
 from .t300_settings import SETTINGS
 
@@ -30,6 +33,10 @@ _MENU_ORDER = sorted(SETTING_KEYS, key=lambda key: SETTINGS[key].menu)
 _LEGACY = (CONF_T300_LEGIONELLA_CONTROL, CONF_T300_CLOCK_MINUTE_QUALIFICATION)
 _ALL = "t300_select_all"
 _REMOVE_D04 = "remove_legionella"
+_INACTIVE = {
+    CONF_T300_CLOCK_MINUTE_QUALIFICATION: "remove_clock_minute",
+    CONF_T300_LEGIONELLA_CONTROL: "remove_inactive_legionella",
+}
 
 
 def t300_acquiring(entry) -> bool:
@@ -84,6 +91,7 @@ class T300OptionsFlow(OptionsFlow):
             if self._stopped:
                 self._reader[CONF_T300_REFERENCE_STOPPED] = True
             return await self.async_step_t300_restore_readonly()
+        self._inactive = set() if self._stopped else inactive_flags(self._original)
         return await self.async_step_t300(user_input)
 
     async def async_step_t300_restore_readonly(self, user_input=None):
@@ -150,6 +158,9 @@ class T300OptionsFlow(OptionsFlow):
         }
         if self._can_reset():
             fields[vol.Optional(CONF_T300_REFERENCE_RESET)] = bool
+        for flag, name in _INACTIVE.items():
+            if flag in self._inactive:
+                fields[vol.Optional(name)] = bool
         return self._show(
             "t300", fields, {CONF_T300_READ_STRATEGY: self._active}, error
         )
@@ -164,14 +175,20 @@ class T300OptionsFlow(OptionsFlow):
             return self._save({**self._original, CONF_T300_REFERENCE_STOPPED: False})
         if self._stopped:
             return self._main("t300_reference_stopped")
+        removed = {
+            flag for flag in self._inactive if user_input.get(_INACTIVE[flag]) is True
+        }
+        if removed:
+            if choice != self._active:
+                return self._main("t300_keep_profile")
+            return self._save(remove_inactive_flags(self._original, removed))
         if choice == T300_READ_ESPHOME_REFERENCE:
             return await self.async_step_t300_read()
         if self._basic:
             if self._grants.settings:
                 return await self.async_step_t300_permissions()
             return self._save(self._original)
-        options = self._without_legacy_flags()
-        options[CONF_T300_READ_STRATEGY] = T300_READ_STANDARD
+        options = with_reader_profile(self._without_legacy_flags(), basic=True)
         options.pop(CONF_T300_CONTROL_SETTINGS, None)
         return await self._review(options)
 
@@ -207,8 +224,7 @@ class T300OptionsFlow(OptionsFlow):
         retry = user_input.get(recovery, self._recovery)
         if not self._basic and grants == active and retry == self._recovery:
             return self._save(self._original)
-        options = self._without_legacy_flags()
-        options[CONF_T300_READ_STRATEGY] = T300_READ_ESPHOME_REFERENCE
+        options = with_reader_profile(self._without_legacy_flags())
         options[key] = sorted(grants)
         if retry or recovery in options:
             options[recovery] = retry

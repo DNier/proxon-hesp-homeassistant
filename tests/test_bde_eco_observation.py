@@ -48,6 +48,20 @@ async def monitor(hass, monkeypatch, tmp_path):
         def check(selection, requested=None, controller=None):
             assert sensor(keys[0]).state == selection
             result = sensor(keys[1])
+            if selection in ("unknown", "unavailable") or None in (
+                requested,
+                controller,
+            ):
+                assert "stored_level" not in result.attributes
+                assert "selection_match" not in result.attributes
+            else:
+                assert result.attributes["stored_level"] == int(selection)
+                assert result.attributes["selection_match"] in {
+                    "both",
+                    "request_only",
+                    "controller_only",
+                    "neither",
+                }
             if requested is None or controller is None:
                 assert result.state == "unavailable"
                 assert (
@@ -128,19 +142,62 @@ async def test_schedule_and_fixed_with_identical_request_are_indistinguishable(
 
 
 async def test_solicited_reply_changes_selection_without_refreshing_telemetry(monitor):
-    rt, receive, check, _ = monitor
+    rt, receive, check, sensor = monitor
     last = rt.last_valid_received
     await receive(101, reply(0x196, 2))
     check("2", 3, 3)
+    comparison = "fan_level_comparison"
+    assert sensor(comparison).attributes["selection_match"] == "neither"
     assert rt.last_valid_received == last
     await receive(102, report("12100080"))
     check("2", 3, 2)
+    assert sensor(comparison).attributes["selection_match"] == "controller_only"
     await receive(103, demand(2))
     check("2", 2, 2)
+    assert sensor(comparison).attributes["selection_match"] == "both"
     await receive(104, demand(3))
     check("unknown", 3, 2)
     await receive(105, reply(0x196, 3) + reply(0x196, 4))
     check("unknown", 3, 2)
+
+
+@pytest.mark.parametrize("before,after", [(3, 2), (2, 3)])
+async def test_confirmed_eco_choice_and_demand_can_lead_the_controller(
+    monitor, before, after
+):
+    _, receive, check, sensor = monitor
+    states = {2: ECO2, 3: ECO3}
+    await receive(101, regular(states[before]) + reply(0x196, before))
+    check(str(before), before, before)
+    await receive(102, reply(0x196, after) + demand(after))
+    check(str(after), after, before)
+    state = sensor("fan_level_comparison")
+    assert state.state == "different"
+    assert state.attributes["selection_match"] == "request_only"
+    await receive(103, regular(states[after]))
+    check(str(after), after, after)
+    assert sensor("fan_level_comparison").attributes["selection_match"] == "both"
+
+
+@pytest.mark.parametrize("unknown", [0, 1, 4, 255, 65535])
+async def test_unqualified_eco_word_does_not_identify_a_schedule(monitor, unknown):
+    _, receive, check, _ = monitor
+    await receive(101, reply(0x196, 2))
+    check("2", 3, 3)
+    await receive(102, frame("124000", 0x196, unknown.to_bytes(2, "little")))
+    check("unknown", 3, 3)
+    await receive(103, regular(ECO3))
+    check("unknown", 3, 3)
+
+
+async def test_missing_controller_keeps_choice_but_removes_comparison(monitor):
+    _, receive, check, _ = monitor
+    await receive(101, reply(0x196, 2))
+    check("2", 3, 3)
+    await receive(102, report("ffffffff"))
+    check("2")
+    await receive(103, report("12100080"))
+    check("2", 3, 2)
 
 
 @pytest.mark.parametrize(

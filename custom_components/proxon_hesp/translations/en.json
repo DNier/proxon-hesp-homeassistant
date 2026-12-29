@@ -47,7 +47,7 @@
       "t300_acquisition_active": "T300 acquisition is running. Try again after it completes.",
       "t300_binding_changed": "The T300 entry changed during validation. Reopen the dialog.",
       "t300_binding_locked": "The proposed connection does not match the T300 command journal or the journal could not be checked. Restore the original host, port and Modbus unit ID. Keep the journal and its marker.",
-      "t300_revoke_before_move": "Revoke T300 control permissions before changing the connection. Grant them separately for the new connection."
+      "t300_revoke_before_move": "Open Configure and remove any inactive legacy permissions. Revoke active control permissions separately before changing the connection."
     },
     "abort": {
       "endpoint_history": "An unresolved operation from an earlier entry or an unreadable journal prevents safe assignment. Check the original entry and its full backup. Keep all operation journals.",
@@ -92,6 +92,13 @@
               "eco_level": "Fixed Eco fan level"
             }
           },
+          "boost_request": {
+            "name": "Requested intensive ventilation state",
+            "state": {
+              "on": "Turn on",
+              "off": "Turn off"
+            }
+          },
           "conflict": {
             "name": "Conflicting feedback",
             "state": {
@@ -106,6 +113,59 @@
               "duration": "Intensive ventilation duration",
               "eco_level": "Stored Eco fan level",
               "rpm": "Compressor speed"
+            }
+          },
+          "refusal_reason": {
+            "name": "Reason for refusal",
+            "state": {
+              "mode_preservation": "Cannot verify that permissions will be preserved",
+              "eco_unknown": "Saved Eco level unclear or different from demand",
+              "pending_input": "Incoming data still pending",
+              "duration": "Boost duration unclear or inconsistent",
+              "operating_mode": "Operating mode unclear",
+              "intensive_ventilation": "Intensive ventilation state unclear",
+              "target_temperature": "Central setpoint unclear",
+              "fan_level": "Requested fan level unclear",
+              "controller_fan_level": "Controller fan level unclear or different",
+              "eco_level": "Conflicting Eco selection",
+              "fan_controls": "Fan drive values missing or different"
+            }
+          },
+          "abort_step": {
+            "name": "Step not sent",
+            "state": {
+              "prerequisite": "Read preset",
+              "baseline": "Read initial setting",
+              "set": "Change setting",
+              "readback": "Read back setting"
+            }
+          },
+          "abort_reason": {
+            "name": "Reason for stopping",
+            "state": {
+              "previous_processing": "Previous processing not confirmed in time",
+              "no_empty_sample": "Empty input not verified before trigger",
+              "timing_order": "Inconsistent receive times",
+              "pending_input": "More incoming data waiting",
+              "transport_not_ready": "Connection not ready to send",
+              "time_budget": "Insufficient time in the slot or operation"
+            }
+          },
+          "missing_confirmation": {
+            "name": "Missing from original command",
+            "state": {
+              "unknown": "No reliable confirmation record",
+              "acknowledgement": "Panel acknowledgement",
+              "readback": "Direct readback",
+              "cyclic_values": "Matching periodic readings"
+            }
+          },
+          "resolution": {
+            "name": "Current state verified by",
+            "state": {
+              "passive": "Periodic readings",
+              "panel": "Received panel reply and periodic readings",
+              "manual": "Manual check at the panel and periodic readings"
             }
           }
         }
@@ -129,6 +189,18 @@
           },
           "controller_level": {
             "name": "Controller level"
+          },
+          "stored_level": {
+            "name": "Stored Eco level"
+          },
+          "selection_match": {
+            "name": "Comparison with stored Eco level",
+            "state": {
+              "both": "Request and controller match the selection",
+              "request_only": "Only the request matches the selection",
+              "controller_only": "Only the controller matches the selection",
+              "neither": "Request and controller both differ from the selection"
+            }
           }
         }
       },
@@ -392,6 +464,42 @@
           "ready": "Capture ready"
         }
       },
+      "device_clock_check_status": {
+        "name": "Last clock check",
+        "state": {
+          "not_checked": "Not checked yet",
+          "same_minute": "Same minute",
+          "device_ahead": "Device clock ahead",
+          "device_behind": "Device clock behind",
+          "offset_transition": "UTC offset changed between displays",
+          "invalid_calendar": "Invalid calendar reading",
+          "invalid_host_time": "Invalid Home Assistant time",
+          "ambiguous_local_time": "Ambiguous or skipped local time",
+          "uncertain_delivery": "Uncertain receipt time",
+          "stalled_calendar": "Device clock advanced too slowly",
+          "inconsistent_samples": "Inconsistent clock readings",
+          "changed_before_send": "New calendar reading before dispatch",
+          "pending_confirmation": "Checking reply",
+          "unconfirmed": "Clock update unconfirmed"
+        },
+        "state_attributes": {
+          "last_attempt_utc": {
+            "name": "Last check (UTC)"
+          },
+          "last_comparison_utc": {
+            "name": "Last valid comparison (UTC)"
+          },
+          "last_device_local": {
+            "name": "Device time at comparison"
+          },
+          "last_device_minus_ha_minutes": {
+            "name": "Difference at comparison (minutes)"
+          },
+          "assumed_timezone": {
+            "name": "Time zone at comparison"
+          }
+        }
+      },
       "device_clock_difference": {
         "name": "Device clock difference"
       },
@@ -456,10 +564,52 @@
         "name": "Reported fan output"
       },
       "t300_clock_observed_local": {
-        "name": "Device time at last check"
+        "name": "Device time at last valid comparison"
       },
       "t300_clock_difference_at_check": {
-        "name": "Clock difference at last check"
+        "name": "Clock difference at last valid comparison"
+      },
+      "t300_clock_check_status": {
+        "name": "Last clock check",
+        "state_attributes": {
+          "last_attempt_utc": {
+            "name": "Last check (UTC)"
+          },
+          "last_comparison_utc": {
+            "name": "Last valid comparison (UTC)"
+          },
+          "last_device_local": {
+            "name": "Device time at comparison"
+          },
+          "last_device_minus_ha_minutes": {
+            "name": "Difference at comparison (minutes)"
+          },
+          "assumed_timezone": {
+            "name": "Time zone at comparison"
+          }
+        },
+        "state": {
+          "not_checked": "Not checked yet",
+          "same_minute": "Same minute",
+          "stalled_calendar": "Device time advanced too little",
+          "inconsistent_samples": "Device time advanced too far",
+          "device_behind": "Device display is behind",
+          "device_ahead": "Device display is ahead",
+          "offset_transition": "Displays span a clock change",
+          "ha_minute_changed": "Minute changed during check",
+          "ambiguous_host_minute": "Repeated local time in Home Assistant",
+          "ambiguous_local_minute": "Repeated local time on device",
+          "nonexistent_local_minute": "Skipped local time on device",
+          "invalid_clock_format": "Unrecognized time format",
+          "ambiguous_12h_clock": "Ambiguous 12-hour display",
+          "invalid_clock_calendar": "Invalid date or time",
+          "invalid_clock_weekday": "Weekday does not match date",
+          "ha_timezone_changed": "Home Assistant time zone changed",
+          "ha_time_discontinuity": "Home Assistant clock jumped",
+          "slow_clock_read": "Reply too late for comparison",
+          "read_failed": "Clock check failed",
+          "cancelled": "Clock check cancelled"
+        }
       },
       "t300_software": {
         "name": "Software version"
@@ -502,7 +652,26 @@
         "name": "PV priority (D05)"
       },
       "bde_control_boost": {
-        "name": "BDE intensive ventilation"
+        "name": "BDE intensive ventilation",
+        "state_attributes": {
+          "time_status": {
+            "name": "Timer status",
+            "state": {
+              "off": "Off",
+              "active_unknown": "Active · Time remaining unknown",
+              "active_estimated": "Active · Time remaining estimated"
+            }
+          },
+          "remaining_minutes": {
+            "name": "Estimated minutes remaining"
+          },
+          "preset_readback_minutes": {
+            "name": "Last preset readback in minutes"
+          },
+          "duration_at_start_minutes": {
+            "name": "Preset at start in minutes"
+          }
+        }
       }
     },
     "binary_sensor": {
@@ -638,9 +807,9 @@
         "data_description": {
           "capture_duration": "30–600 seconds; default: 120.",
           "event_capture_enabled": "Buffers up to 180 seconds before and after a compressor start, stop or change of bit 28 (0x0208). Keeps the four latest recordings in memory across reloads of the same connection. Download them before restarting Home Assistant.",
-          "p2_reference_display": "Enable for PROXON P2 with LT-ZIM V1.6 and BDE Comfort. Sets the device model to PROXON P2 (HESP) and enables the upper green LED interpretation, the verified Comfort cooling label and one Eco Winter fan-level context. Selecting this option also makes the clock sync button available to existing automations.",
+          "p2_reference_display": "Only for a P2 with LT-ZIM V1.6 and BDE Comfort. Sets the model to PROXON P2 (HESP) and extends interpretation of the upper green LED, panel display and controller fan level. If enabled, the clock sync button may become available to existing automations again.",
           "outdoor_temperature_sensor": "Choose an independent outdoor sensor in °C or °F, preferably in shade. Enable the “Fresh air deviation” diagnostic on the device. Clear this field to stop comparing.",
-          "configure_bde_controls": "Open the individual P2 permissions in the next step. Leave unchecked to keep them unchanged. Deselecting the P2 display clears all control permissions."
+          "configure_bde_controls": "Review the four BDE permissions in the next step. Otherwise they stay unchanged. Deselecting the P2 display revokes all four permissions and turns off automatic clock sync for both daylight saving changes and reconnections."
         }
       },
       "t300": {
@@ -648,10 +817,14 @@
         "description": "Basic shows the main readings. Extended adds more readings and diagnostics after gaps. It lets you grant access to seven settings individually or together. Switching back to Basic removes these permissions.",
         "data": {
           "t300_read_strategy": "Reading profile",
-          "t300_reference_reset": "Reset saved read lock"
+          "t300_reference_reset": "Reset saved read lock",
+          "remove_clock_minute": "Remove inactive minute permission (D06)",
+          "remove_inactive_legionella": "Remove inactive legionella permission (D04)"
         },
         "data_description": {
-          "t300_reference_reset": "Only after checking the cause. Keep the current profile. The entry stays disabled."
+          "t300_reference_reset": "Only after checking the cause. Keep the current profile. The entry stays disabled.",
+          "remove_clock_minute": "Keep the current profile. Saving removes the old permission without changing the clock or any active controls.",
+          "remove_inactive_legionella": "Keep the current profile. Saving removes the old permission without changing the tank setting."
         }
       },
       "t300_restore_readonly": {
@@ -663,7 +836,7 @@
       },
       "t300_read": {
         "title": "Extended · Control permissions",
-        "description": "Select what Home Assistant and your automations may control. An empty selection leaves all seven settings disabled. Review permission changes in the next step. Saving does not change settings on the tank.",
+        "description": "Select what Home Assistant and your automations may control. An empty selection leaves all seven settings disabled. Review permission changes in the next step. Saving does not change settings on the tank.\n\nHome Assistant uses provisional input limits for D01 (20–70 °C) and D03 (1–300 min). These limits have not yet been verified on the tank.",
         "data": {
           "t300_control_settings": "Allowed settings",
           "t300_select_all": "Grant all",
@@ -676,7 +849,7 @@
       },
       "t300_controls": {
         "title": "T300 · Review permissions",
-        "description": "**Current → after saving**  \n✓ allowed · – blocked\n\n{operation_enabled} A · Operation  \n{target_temperature} B · Water target temperature  \n{boost_configured} C · BOOST  \n{heat_rod_target} D01 · Heat rod target temperature  \n{display_standby} D03 · Display standby  \n{legionella_config} D04 · Legionella function  \n{pv_priority_configured} D05 · PV priority\n\nCheck existing automations. D04 can activate high-temperature operation. History and command records are retained.",
+        "description": "**Current → after saving**  \n✓ allowed · – blocked\n\n{operation_enabled} A · Operation  \n{target_temperature} B · Water target temperature  \n{boost_configured} C · BOOST  \n{heat_rod_target} D01 · Heat rod target temperature  \n{display_standby} D03 · Display standby  \n{legionella_config} D04 · Legionella function  \n{pv_priority_configured} D05 · PV priority\n\nHome Assistant uses provisional input limits for D01 (20–70 °C) and D03 (1–300 min). These limits have not yet been verified on the tank.\n\nCheck existing automations. D04 can activate high-temperature operation. History and command records are retained.",
         "data": {
           "confirm": "Apply the permissions shown"
         }
@@ -692,13 +865,13 @@
         "title": "P2 · BDE controls (experimental)",
         "description": "Only for a P2 with LT-ZIM V1.6 and BDE Comfort. Automations can also change the fan level, target temperature and intensive ventilation when permitted. Mode changes remain blocked. Saving sends nothing. Clear a checkbox to revoke that permission. Controls require the compressor to be stopped. Except for target adjustments, the target must be 21.0 °C. End intensive ventilation on the BDE if the switch is unavailable.",
         "data": {
-          "bde_control_mode": "Operating mode (changes currently blocked)",
+          "bde_control_mode": "Operating mode (change on the BDE only)",
           "bde_control_eco_level": "Change fixed fan level (Eco winter, 2 or 3)",
           "bde_control_target": "Change central target temperature (Comfort, 20.5 or 21.0 °C)",
           "bde_control_boost": "Switch intensive ventilation (Comfort, 30 minutes)"
         },
         "data_description": {
-          "bde_control_mode": "Keep the permission and display for Comfort and Eco winter. Use the panel to change mode until preservation of both permissions has been verified.",
+          "bde_control_mode": "The selector shows Comfort or Eco winter. Even with this permission, Home Assistant blocks mode changes because it is unclear whether the heating element and active cooling permissions are preserved.",
           "bde_control_eco_level": "The selector shows the requested level. The stored level appears separately after a recent panel confirmation.",
           "bde_control_boost": "The BDE duration must already be 30 minutes. The command leaves the duration unchanged.",
           "bde_control_target": "Requires a measured room temperature from 20.5 to 22 °C."
@@ -710,6 +883,7 @@
       "invalid_input": "Enter a valid value.",
       "t300_acquisition_active": "T300 acquisition is running. Try again after it completes.",
       "t300_reference_reset_requires_disabled": "Reset only a saved read lock. Disable the entry and keep the current profile.",
+      "t300_keep_profile": "Keep your current profile to remove inactive permissions. Change profiles separately.",
       "invalid_outdoor_temperature_sensor": "Select an independent, enabled temperature sensor in °C or °F.",
       "confirmation_required": "Confirm this choice to continue.",
       "bde_reference_required": "Select the P2 reference display to configure controls.",
@@ -795,11 +969,19 @@
     },
     "get_p2_receive_timing": {
       "name": "Show P2 receive timing",
-      "description": "Shows administrators the connection status, receive timing and the last ten fully observed minutes. It also checks whether recent timing and cyclic values matched the starting conditions for switching intensive ventilation on or off. This action does not query the device or start a recording. The results do not authorize a command.",
+      "description": "Shows administrators the connection status, receive timing and the last ten fully observed minutes. Compares timing and cyclic values for intensive ventilation, the central setpoint and requested levels 2 and 3 in Eco Winter. This comparison cannot identify the saved level. This action does not query the device or start a recording. The results do not authorize a command.",
       "fields": {
         "config_entry_id": {
           "name": "P2",
           "description": "Choose a loaded HESP entry with the P2 reference display selected."
+        },
+        "observe_readiness": {
+          "name": "Measure local receive delays",
+          "description": "Observe the existing connection for 15 seconds. Compare delays before Home Assistant receives P2 data, in the queue, and during processing."
+        },
+        "observe_boost_sequence": {
+          "name": "Compare intensive ventilation timing windows",
+          "description": "Measure local delays for 45 seconds and count consecutive timing windows for each direction. This includes the short check and leaves ventilation unchanged."
         }
       }
     },
@@ -979,6 +1161,9 @@
     }
   },
   "exceptions": {
+    "p2_observation_failed": {
+      "message": "Local timing observation is unavailable, already running or interrupted. Try again during stable reception without a control or clock operation."
+    },
     "p2_timing_unavailable": {
       "message": "Receive timing requires a loaded HESP entry with the P2 reference display selected and a matching receiver."
     },
@@ -1070,7 +1255,7 @@
       "message": "The T300 did not report write permission through F17. Home Assistant sent no change."
     },
     "t300_before_value_changed": {
-      "message": "The current reading differs from the expected starting value. Home Assistant sent no change. Check the value on the device."
+      "message": "The starting value changed or became uncertain during the request. Home Assistant sent no change. Check the value on the device."
     },
     "t300_clock_minute_boundary": {
       "message": "The reading was too close to a minute change. Home Assistant sent no change. Check the time again."
@@ -1125,6 +1310,12 @@
     },
     "bde_control_aborted": {
       "message": "No suitable window or matching panel state. No setting was sent. Check the panel command status for conflicting feedback."
+    },
+    "bde_control_boost_stop_aborted": {
+      "message": "Home Assistant did not send the stop command. Check the BDE and stop intensive ventilation there if it is still running and you want to end it. Home Assistant will not retry automatically."
+    },
+    "bde_control_boost_stop_unconfirmed": {
+      "message": "Home Assistant could not confirm that intensive ventilation stopped. Check the BDE and stop it there if needed. Home Assistant will not retry. See Repairs for details."
     },
     "bde_control_unconfirmed": {
       "message": "The change may have taken effect. Further commands are blocked pending verification. Check Repairs."
@@ -1220,6 +1411,10 @@
     "bde_control_eco_level": {
       "title": "P2 controls locked for {name}",
       "description": "Home Assistant is waiting for a direct report of the stored Eco winter level and three matching cycles. If this remains unresolved, check the saved selection in the BDE fan menu. For fixed level 2 or 3 with boost off, an administrator can run proxon_hesp.reconcile_bde_eco_level with operation ID {operation_id}. The action sends nothing."
+    },
+    "bde_control_boost_stop_waiting": {
+      "title": "Stop request for intensive ventilation on {name} unconfirmed",
+      "description": "Check the BDE and stop intensive ventilation there if it is still running and you want to end it. Home Assistant will not retry. P2 controls stay locked until three consistent reporting cycles in Comfort mode. If the lock persists, check reception and the operating mode."
     },
     "bde_control_waiting": {
       "title": "P2 controls locked for {name}",

@@ -18,7 +18,7 @@ from tests import test_bde_ha_replay
 from tests.test_bde_control_entities import GRANTS, REF, edit
 from tests.test_bde_ha_replay import cycle, replay
 from tests.test_bde_temperature_ha import _cycle as temperature_cycle
-from tests.test_bde_transaction import BOOST, COMFORT, COOLER
+from tests.test_bde_transaction import BOOST, COMFORT, COOLER, ECO2, ECO3
 from tests.test_bde_window import _time
 
 SERVICE = "get_p2_receive_timing"
@@ -46,6 +46,8 @@ def timing(hass, hass_admin_user):
         ("boost", BOOST, "turn_off"),
         ("target", COMFORT, "decrease"),
         ("target", COOLER, "increase"),
+        ("eco_level", ECO2, "from_request_2"),
+        ("eco_level", ECO3, "from_request_3"),
     ],
 )
 async def test_comparison_is_passive_and_never_uses_a_later_connection(
@@ -72,6 +74,12 @@ async def test_comparison_is_passive_and_never_uses_a_later_connection(
             "mismatch_field": None,
             "consecutive_closed_slots": 4,
         }
+        assert report["recent"]["peak_closed_slots"][comparison][direction] == 4
+        if comparison == "eco_level":
+            # No direct BDE reply was recorded in this stream.
+            assert runtime.fan_observation.selection(_time(7 * 98 + 1) + 0.1) is None
+            for other in ("boost", "target"):
+                assert report["recent"][other]["action"] is None
         if comparison == "boost" and state == COMFORT:
             # A complete boost rotation without 0226 cannot establish a target.
             target = report["recent"]["target"]
@@ -248,16 +256,21 @@ async def test_timing_rejects_missing_foreign_or_t300_entries(hass, timing):
     assert err.value.translation_key == "entry_not_found"
 
 
-def test_action_has_only_one_entry_selector_and_translations():
+def test_action_has_one_entry_selector_and_opt_in_local_observation():
     base = Path("custom_components/proxon_hesp")
     description = yaml.safe_load((base / "services.yaml").read_text())
     assert description[SERVICE]["fields"] == {
         "config_entry_id": {
             "required": True,
             "selector": {"config_entry": {"integration": DOMAIN}},
-        }
+        },
+        "observe_readiness": {"default": False, "selector": {"boolean": None}},
+        "observe_boost_sequence": {"default": False, "selector": {"boolean": None}},
     }
     for name in ("strings.json", "translations/en.json", "translations/de.json"):
         language = json.loads((base / name).read_text())
-        assert set(language["services"][SERVICE]["fields"]) == {"config_entry_id"}
+        assert set(language["services"][SERVICE]["fields"]) == set(
+            description[SERVICE]["fields"]
+        )
+        assert language["exceptions"]["p2_observation_failed"]["message"]
         assert language["exceptions"]["p2_timing_unavailable"]["message"]

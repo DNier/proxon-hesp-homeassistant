@@ -9,11 +9,14 @@ cannot establish the sender of a query or confirm a change.
 A matching point number on another route, for example a controller
 temperature or room module value, is a different observation.
 
-All seven direct readings age from delivery to Home Assistant. Processing a
+All direct readings age from delivery to Home Assistant. Processing a
 backlog cannot extend their 30-second lifetime. A reply split across reads
 or delivered without a unique timestamp clears only that point in the
 diagnostic snapshot. A complete reply following the fragment in the same
-read can still qualify. Valid replies still count in the decoder statistics.
+read can still qualify. After reselecting the reference panel, only new
+deliveries qualify. An older delivery cannot restore a value cleared by a
+later one, even if HA processes the older reply last. Valid replies still
+count in the decoder statistics.
 See the [HA delivery tests](../tests/test_bde_boost_delivery.py).
 
 Before an action, HA checks direct mode (`0191`), target (`0194`),
@@ -22,6 +25,9 @@ their own regular reports. For example, a newer Comfort reply blocks an
 apparent Eco winter result even if the user requested the displayed mode.
 A split or ambiguous direct reply cannot confirm a setting. A separately
 timed, later valid periodic report for that setting settles the discrepancy.
+If two direct answers disagree before that report, a third answer matching
+the old state cannot settle it. A mode conflict also hides the panel options
+until the next independently timed, valid `020A`.
 Expiry of the diagnostic field alone cannot authorize an action.
 This [preflight check](../tests/test_bde_preflight_feedback.py) never
 changes a regular sensor or grants permission to send.
@@ -55,6 +61,60 @@ agreed with the regular report on each side. The same point number on
 readback establishes whether stored PTC and active cooling permissions
 survive the transition. See the [offline comparison and next checks](P2_CONTROL_QUALIFICATION.md#betriebsart-und-zentrale-freigaben)
 in German.
+
+## Heat-element permission in Comfort
+
+On the reference P2 at level 3, 21 °C and compressor standstill, an external
+client changed only `023F`. After each empty `13C000/023F` acknowledgement,
+it read `124000/023F/2` and `124000/028F/2` separately. Both followed
+Yes → No → Yes. All 13 cyclic cooling reports stayed at Yes. The two
+responses after No also served as the baseline for restoration.
+
+The [offline comparison](P2_CONTROL_QUALIFICATION.md#wärmeelementfreigabe-in-komfort)
+requires both new responses to match. The [ioBroker implementation by
+Martin Kneppe](https://github.com/mkneppe/ioBroker.proxon-hesp/commit/aa053bee0afd845acdb07de31fe284065e5632bc)
+also targets `023F`. Only the two-byte little-endian values 0 and 1
+qualify here. An acknowledgement alone cannot establish the setting.
+The passive HA diagnostic `bde_ptc_pair` records agreement at readback
+time only. It adds no HA command or live sensor.
+The [offline planner](../tests/test_ptc_mode_confirmation.py) checks the
+connection and the exact start of the write cycle against the two replies.
+It still requires an independent panel snapshot. The periodic `022C` value
+can expose a conflict but cannot supply the missing cooling selection.
+The reviewed pair applies only at the exact next trigger in the matching
+Comfort context. A [simulated combined trace](../tests/test_ptc_panel_trace.py)
+adds separate mode and cooling replies before and after the change.
+No single original recording contains all these direct observations.
+The trial did not establish writes to `028F`, physical heater output,
+retention after a restart or behavior in other modes.
+
+## Cooling selection in Comfort
+
+**Version 0.19.1.** The cooling selection adds an eighth
+direct reply to diagnostics. The accompanying periodic report is separate.
+
+On the reference P2, changing only the cooling selection in Comfort
+produced 1 → 0 → 1 on both the direct `124000/022A/2` reply and periodic
+`118000/022C/2` report. The four-byte `118000/022A/4` is unrelated.
+Only the two little-endian words `0100` and `0000` qualify.
+
+The passive [comparison](../custom_components/proxon_hesp/cooling_observation.py)
+requires two consecutive matching Comfort reports around the direct reply.
+The [diagnostic snapshot](DIAGNOSTICS.md#kühlfreigabe-in-komfort) retains
+the two observations separately. The comparison alone cannot establish
+the selection. `reply_window_confirmed` additionally requires three consecutive,
+individually timed deliveries with valid checksums. The `022A` reply must follow
+the regular `02D9` response by less than 60 ms. The next request must be
+`02DF`, 66–100 ms after the trigger and at least 12 ms after the reply.
+An intervening retry, a late close or bundled packets leave the selection
+unknown. The entire exchange must fit between the preceding `022C` and
+the following `020A` on each available timeline. A valid reply window alone
+cannot establish the selection. This receive-only check never reserves
+a transmit window. In Eco winter
+both words were zero even though the panel offered no cooling choice.
+Persistence across modes, compressor activity and PTC permission cannot
+be inferred from this comparison. It authorizes no commands.
+[Replay and rejection cases](../tests/test_bde_cooling_observation.py)
 
 ## P2 intensive ventilation readback
 
@@ -112,6 +172,13 @@ has no such confirmation. A missing rotation or inconsistent observations
 discard the estimate. The integration never turns off the fan on a timer.
 The central target continues to use the periodic `0227` value.
 
+Version 0.19.1 also compares the last preset before a
+start, the last one during that run and the last one before the next
+start. Save the [comparison](DIAGNOSTICS.md#vorwahl-über-zwei-starts-vergleichen)
+during the second run. Its end replaces the previous pair. Conflicting
+replies in one delivery cannot establish a preset. Unconfirmed codes
+carry no unit and cannot start a countdown.
+
 Each of the six distinct `0194` replies in Comfort agreed with the two
 surrounding `0227` readings. The [comparison by mode](P2_CONTROL_QUALIFICATION.md#sollwerte-nach-betriebsart)
 also includes older recordings with other periodic setpoints. Those values
@@ -165,7 +232,7 @@ these observations. Other controller overrides and P2 variants need their
 own evidence. The [ioBroker panel reader](https://github.com/mkneppe/ioBroker.proxon-hesp/blob/65ae6d697dd66aadff3074dbbc6146c8fcc2b467/src/main.ts#L1576-L1579)
 provided the lead for `0196`.
 
-### Stored choice and request comparison in the development build
+### Stored choice and request comparison
 
 The [offline audit](../tools/audit_bde_eco.py) of 313 overlapping HA exports
 counts 19 distinct receipt times for `0196`. This wider sample overlaps the
@@ -174,9 +241,14 @@ replies matched the preceding request. In Comfort, one of the nine replies
 showed stored level 3 while both the request and the controller showed 4
 with intensive ventilation active.
 
-The optional stored-choice sensor and the selector's `stored_level` require a fresh
+Since 0.19.0 the optional stored-choice sensor and the selector's `stored_level` require a fresh
 `0196` during the current Eco winter period. Responses from Comfort remain
 visible in diagnostics only. The Eco selector itself reflects demand.
+Version 0.19.1 also checks [receipt order](../tests/test_fan_receipt_order.py).
+A late reply from before a mode change cannot establish a comparison in the
+new mode. Only a fresh, complete and valid `01F8` can separate two regular
+requests for the same level. Otherwise the stored choice loses confirmation.
+
 A request of 1 can also occur under a weekly
 program. A request of 4 can occur with intensive ventilation off. Neither
 identifies the saved menu choice. There is no inferred Auto option.

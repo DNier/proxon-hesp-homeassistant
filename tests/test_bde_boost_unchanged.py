@@ -6,6 +6,7 @@ import pytest
 from homeassistant.core import Context
 from homeassistant.exceptions import HomeAssistantError
 
+from tests.test_bde_command_feedback import status
 from tests.test_bde_control_entities import command_state, ids
 from tests.test_bde_ha_replay import cycle, replay
 from tests.test_bde_result import _check
@@ -65,6 +66,7 @@ async def test_boost_noop_waits_for_exact_controller_and_fan_pair(
             else "fan_controls"
         )
         assert session.diagnostics()["panel_conflict"] == cause
+        assert status(hass).attributes["refusal_reason"] == cause
 
         # Recovery permits a new request, never the old continuation.
         await receive(105, b"".join(cycle(state)))

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import shutil
 from datetime import timedelta
 from types import SimpleNamespace
@@ -135,6 +136,35 @@ def legacy_record(tmp_path, kind, *, pending=False):
 
 
 @pytest.mark.parametrize("kind", ["bde", "clock"])
+@pytest.mark.parametrize("source", ["trusted", "copy"])
+async def test_entry_collision_in_one_inventory(
+    tmp_path, monkeypatch, capsys, kind, source
+):
+    trusted, copy = legacy_record(tmp_path, kind)
+    side = trusted if source == "trusted" else copy
+    extra = tmp_path / "extra" / DOMAIN
+    await reserve(extra, kind, owner=OWNER.upper())
+    # Present distinct entries from a case-sensitive backup even on macOS.
+    original = type(side).iterdir
+
+    def combined(path):
+        yield from original(path)
+        if path == side:
+            yield from original(extra)
+
+    monkeypatch.setattr(type(side), "iterdir", combined)
+    assert run(trusted, copy, capsys, 2)["reasons"] == ["ambiguous_entry"]
+
+
+async def test_identical_copies_cannot_split_ownership_by_case(tmp_path, capsys):
+    trusted, copy = legacy_record(tmp_path, "bde")
+    clock = await reserve(trusted, "clock", owner=OWNER.upper())
+    await clock.finish("confirmed")
+    shutil.copytree(trusted, copy, dirs_exist_ok=True)
+    assert run(trusted, copy, capsys, 2)["reasons"] == ["ambiguous_entry"]
+
+
+@pytest.mark.parametrize("kind", ["bde", "clock"])
 def test_legacy_record_does_not_accept_a_stray_marker(tmp_path, capsys, kind):
     trusted, copy = legacy_record(tmp_path, kind)
     assert run(trusted, copy, capsys, 0)["markers"] == 0
@@ -214,6 +244,28 @@ async def test_partial_restore_or_entire_missing_marker(copies, capsys, name, mi
     assert run(trusted, copy, capsys, 2)["status"] == "invalid"
 
 
+@pytest.mark.parametrize("kind", ["bde", "clock"])
+async def test_case_changed_names_cannot_hide_a_pending_command(tmp_path, capsys, kind):
+    # One closed record remains in both copies. The rollback lost a second,
+    # pending operation whose files were renamed during transfer.
+    trusted, copy = legacy_record(tmp_path, "clock" if kind == "bde" else "bde")
+    pending = await reserve(trusted, kind)
+    assert pending.blocked
+    for name in (f"{kind}-{OWNER}", f"p2-{kind}-{OWNER}.operation"):
+        (trusted / name).rename(trusted / name.upper())
+    assert run(trusted, copy, capsys, 2)["status"] == "invalid"
+
+
+@pytest.mark.parametrize("name", [CLOCK, PANEL])
+async def test_rollback_requires_exact_record_name_on_every_filesystem(
+    copies, capsys, name
+):
+    trusted, copy = copies
+    path = copy / name
+    path.rename(path.with_name("LATEST.JSON"))
+    assert run(trusted, copy, capsys, 2)["status"] == "invalid"
+
+
 @pytest.mark.parametrize(
     ("key", "method"),
     [
@@ -286,7 +338,9 @@ async def test_even_the_same_id_cannot_overwrite_a_result(copies, capsys, key, c
 
 
 @pytest.mark.parametrize("name", [PANEL, CLOCK])
-@pytest.mark.parametrize("bad", ["owner", "host", "port", "id", "duplicate", "mode"])
+@pytest.mark.parametrize(
+    "bad", ["owner", "host", "empty_dns", "bad_ipv6", "port", "id", "duplicate", "mode"]
+)
 async def test_invalid_snapshots_cannot_validate_each_other(copies, capsys, name, bad):
     trusted, copy = copies
     path = trusted / name
@@ -300,6 +354,8 @@ async def test_invalid_snapshots_cannot_validate_each_other(copies, capsys, name
             **{
                 "owner": {"entry_id": "other"},
                 "host": {"host": " "},
+                "empty_dns": {"host": "."},
+                "bad_ipv6": {"host": "[bad:ip]"},
                 "port": {"port": 0},
                 "id": {"unique_id": []},
             }[bad],
@@ -314,6 +370,23 @@ async def test_mixed_historical_endpoint_is_for_review(copies, capsys):
     assert run(trusted, copy, capsys, 2)["reasons"] == ["binding_changed"]
     shutil.copy2(copy / PANEL, trusted / PANEL)
     assert run(trusted, copy, capsys, 1)["reasons"] == ["binding_review"]
+
+
+@pytest.mark.parametrize("kind", ["bde", "clock"])
+@pytest.mark.parametrize("host", ["192.0.2.015", "0xc000020f", "192\u30020.2.015"])
+def test_identical_legacy_gateways_still_need_a_clear_binding(
+    tmp_path, capsys, kind, host
+):
+    trusted, copy = legacy_record(tmp_path, kind)
+    name = PANEL if kind == "bde" else CLOCK
+    for root in (trusted, copy):
+        edit(root / name, host=host)
+    assert run(trusted, copy, capsys, 1)["reasons"] == ["binding_review"]
+    # Never choose one interpretation on behalf of the user.
+    edit(copy / name, host="192.0.2.15")
+    assert run(trusted, copy, capsys, 2)["reasons"] == ["binding_changed"]
+    edit(trusted / name, host="192.0.2.15")
+    assert run(trusted, copy, capsys, 0)["status"] == "identical"
 
 
 async def test_empty_shared_changed_and_aliased_files_fail(
@@ -335,8 +408,8 @@ async def test_empty_shared_changed_and_aliased_files_fail(
     shutil.copy2(trusted / CLOCK, path)
     read = check._snapshot
 
-    def change(root, kind, owner):
-        result = read(root, kind, owner)
+    def change(root, kind, owner, *stamps):
+        result = read(root, kind, owner, *stamps)
         if root == copy and kind == "clock":
             with path.open("ab") as out:
                 out.write(b" ")
@@ -344,6 +417,53 @@ async def test_empty_shared_changed_and_aliased_files_fail(
 
     monkeypatch.setattr(check, "_snapshot", change)
     assert check.verify(trusted, copy)["reasons"] == ["snapshot_changed"]
+
+
+@pytest.mark.parametrize("key", ["clock", "target"])
+@pytest.mark.parametrize("source", ["trusted", "copy"])
+async def test_rotation_cannot_hide_a_pending_command(
+    copies, tmp_path, capsys, monkeypatch, key, source
+):
+    trusted, copy = copies
+    changing = trusted if source == "trusted" else copy
+    older = shutil.copytree(changing, tmp_path / "old")
+    saved = tmp_path / "saved"
+    await reserve(changing, key)
+    read = check._snapshot
+
+    def rotate(root, kind, owner, *stamps):
+        if root != changing or kind != ("clock" if key == "clock" else "bde"):
+            return read(root, kind, owner, *stamps)
+        # Both inventories see the new operation. Only the read sees the
+        # older but internally consistent journal and its matching marker.
+        changing.rename(saved)
+        older.rename(changing)
+        try:
+            return read(root, kind, owner, *stamps)
+        finally:
+            changing.rename(older)
+            saved.rename(changing)
+
+    monkeypatch.setattr(check, "_snapshot", rotate)
+    assert run(trusted, copy, capsys, 2)["reasons"] == ["snapshot_changed"]
+
+
+@pytest.mark.parametrize("kind", ["bde", "clock"])
+@pytest.mark.parametrize("marker", [False, True])
+async def test_descriptor_must_belong_to_inventoried_snapshot(
+    copies, tmp_path, monkeypatch, capsys, kind, marker
+):
+    trusted, copy = copies
+    name = f"p2-{kind}-{OWNER}.operation" if marker else f"{kind}-{OWNER}/latest.json"
+    target = copy / name
+    other = shutil.copy2(target, tmp_path / "different-file")
+    original = os.open
+
+    def redirect(path, *args, **kwargs):
+        return original(other if path == target else path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", redirect)
+    assert run(trusted, copy, capsys, 2)["reasons"] == ["snapshot_changed"]
 
 
 @pytest.mark.parametrize("stage", ["open", "resolved", "manual_aborted"])
