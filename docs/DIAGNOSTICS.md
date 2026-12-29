@@ -632,7 +632,7 @@ Die folgenden Zähler unter `timing` bleiben davon unabhängig.
 | `receives`, `non_single_length` | Empfangsblöcke insgesamt und Blöcke, deren Länge bereits ein einzelnes vollständiges Telegramm ausschließt |
 | `delivery_samples`, `ambiguous_deliveries` | Lesevorgänge mit eindeutigem Zeitpunkt der Übergabe an HA und solche ohne eindeutige Zuordnung, etwa nach mehreren Übergaben oder einem geteilten Lesevorgang |
 | `max_dispatch_delay_ms` | Längste gemessene Wartezeit von der Übergabe durch die lokale TCP-Verarbeitung an HA bis zum Aufruf der BDE-Auswertung. Ohne eindeutige Messung bleibt der Wert leer. |
-| `longest_possible_isolated_run`, `required_isolated_run` | Längste mögliche Folge nach Länge und erforderliches Minimum. Unter 295 ist das erste Zeitfenster ausgeschlossen. Auch eine längere Folge muss weitere Prüfungen bestehen. |
+| `longest_possible_isolated_run`, `required_isolated_run` | Längste mögliche Folge nach Länge und erforderliches Minimum. Vier Vorlauftelegramme, Start und Abschluss kommen einzeln. Für die Eignung zählen drei abgeschlossene Zeitfenster, die letzten Vorläufe und der aktuelle Start. Kurze Blöcke innerhalb des Umlaufs können mehrere vollständige Messmeldungen enthalten. |
 | `gaps_over_350ms`, `max_gap_ms` | Zahl der Abstände über 350 ms zwischen zwei Auswertungsstarts und größter Abstand |
 | `delivery_only_gaps_over_350ms` | Zusätzliche Abstände über 350 ms zwischen zwei eindeutig zugeordneten TCP-Übergaben, wenn die Auswertungen höchstens 350 ms auseinanderlagen |
 | `gaps_with_timer_monitor` | Empfangspausen über 350 ms, während derer ein lokaler HA-Timer mitlief |

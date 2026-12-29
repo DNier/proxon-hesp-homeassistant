@@ -29,9 +29,10 @@ SEND_BUDGET = 0.0015  # local seconds, including queueing and the final check
 # Upper bounds for one setting transaction, also used to review its receipt.
 CONFIRMATION_SECONDS = 22
 READBACK_SECONDS = 50
-# Every split or bundled receive resets all gaps. From the first isolated
-# trigger to the fourth takes three full rotations plus the final trigger.
-MIN_ISOLATED_RECEIVES = REQUIRED_GAPS * _CYCLE_SIZE + 1
+# Every completed clean lead requires four single receives, the trigger
+# and the closing request. Interior telemetry may share a TCP delivery.
+_LEAD_FRAMES = 4
+MIN_ISOLATED_RECEIVES = _LEAD_FRAMES + 2
 _SIGNATURE = "d4ed9b31a557ff407f515d2762e1efdd3b01b0e2a497bce27167f8f85119398e"
 _ROUTES = frozenset(
     bytes.fromhex(route)
@@ -226,7 +227,7 @@ class BdeWindow(P2Sequence):
         super().__init__()
         self._start: int | None = None
         self._last: int | None = None
-        self._recent: deque[int] = deque(maxlen=4)
+        self._recent: deque[int] = deque(maxlen=_LEAD_FRAMES)
         self._trigger: int | None = None
         self._clean = self._pristine = 0
         self._ready = False
@@ -308,14 +309,30 @@ class BdeWindow(P2Sequence):
             self._failed = True
             raise
 
+    def _interior_batch(self, data: bytes, frames: list[bytes]) -> bool:
+        """Only complete telemetry away from both slot boundaries can coalesce."""
+        if (
+            self._count < _CYCLE_SIZE
+            or not 2 <= len(frames) <= 4
+            or self._partial
+            or b"".join(frames) != data
+        ):
+            return False
+        # The verified P2 fingerprint fixes the slot within every rotation.
+        # _regular still checks each frame, in order, before another trigger.
+        pos = (self._count - self._cycle.index(CYCLE_START)) % _CYCLE_SIZE
+        return 2 <= pos and pos + len(frames) <= _CYCLE_SIZE - _LEAD_FRAMES
+
     def _parse(self, data: bytes, at: int, frames: list[bytes]) -> list[bytes]:
         isolated = len(frames) == 1 and frames[0] == data
         if not isolated:
             if self.pending:
                 raise ValueError("Ambiguous BDE reply window")
+            # A batch cannot provide timing evidence or qualify a send.
             self._recent.clear()
-            self._trigger = None
-            self._clean = self._pristine = 0
+            if not self._interior_batch(data, frames):
+                self._trigger = None
+                self._clean = self._pristine = 0
         for frame in frames:
             if self.pending and self._reply(frame, at):
                 continue
@@ -332,7 +349,7 @@ class BdeWindow(P2Sequence):
             # trigger must follow its own request and two regular pairs.
             # Only completed gaps count, never the gap being predicted.
             pristine = (
-                len(recent) == 4
+                len(recent) == _LEAD_FRAMES
                 and self._cycle[(self._count - 2) % _CYCLE_SIZE] == _REQUEST
                 and MIN_LEAD_MS * _MS <= at - recent[-1] <= MAX_LEAD_MS * _MS
                 and 90 * _MS <= at - recent[-2] <= 110 * _MS

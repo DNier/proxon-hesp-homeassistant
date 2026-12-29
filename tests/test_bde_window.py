@@ -405,7 +405,33 @@ def test_pre_read_does_not_relax_subsequent_write_slot(qualified, cycle):
         qualified.expect(ACK[:8])
 
 
-def test_minimum_isolated_run_is_necessary_but_not_sufficient(cycle):
+@pytest.mark.parametrize(
+    ("position", "count", "ready"),
+    [
+        (2, 2, True),
+        (53, 4, True),
+        (90, 4, True),
+        (53, 5, False),
+        (93, 2, False),
+        (1, 2, False),
+        (0, 2, False),
+    ],
+)
+def test_interior_batch_cannot_supply_a_slot(cycle, position, count, ready):
+    gate = DeliveryWindow()
+    i = 0
+    while i <= 392:
+        n = count if i >= 98 and i % 98 == position else 1
+        data = b"".join(cycle[j % 98] for j in range(i, i + n))
+        at = _time(i + n - 1)
+        gate.feed(data, at, at)
+        if n > 1:
+            assert not gate.ready
+        i += n
+    assert gate.ready is ready
+
+
+def test_isolated_leads_still_require_three_completed_gaps(cycle):
     sample = BdeTiming()
     # Meet the independent 16 s requirement but deliberately combine
     # packets before the first of four consecutive isolated triggers.
@@ -414,7 +440,7 @@ def test_minimum_isolated_run_is_necessary_but_not_sufficient(cycle):
     for i in range(98, 392):
         sample.feed(cycle[i % 98], _time(i))
         assert not sample.candidates
-    assert sample.longest == MIN_ISOLATED_RECEIVES - 1 == 294
+    assert sample.longest == 294 and MIN_ISOLATED_RECEIVES == 6
     sample.feed(cycle[0], _time(392))
     assert sample.longest == 295 and sample.candidates == 1
     assert not sample.candidates_with_fast_processing

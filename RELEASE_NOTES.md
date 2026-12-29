@@ -3,6 +3,14 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 1.0.0rc4 – Zeitfenster für die P2-Bedienung
+
+Die P2-Bedienung erkennt geeignete Zeitfenster auch dann, wenn Home Assistant
+zwischen zwei Fenstern mehrere vollständige Messmeldungen zusammen erhält.
+Zuvor konnte schon ein solches Paket eine direkte Abfrage verhindern.
+An den Grenzen des Fensters bleiben einzelne Telegramme erforderlich.
+Die Änderung schaltet keine zusätzlichen Bedienrechte frei.
+
 ## 1.0.0rc3 – Betriebsarten, Freigaben und automatische Uhrkorrektur
 
 Diese Vorabversion erweitert die P2-Bedienung und die Zeitkorrektur an der T300 mit Software 0038.

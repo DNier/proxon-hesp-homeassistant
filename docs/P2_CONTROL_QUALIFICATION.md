@@ -1419,8 +1419,23 @@ prüfen den HA-Schalter mit simuliertem Empfänger getrennt von diesem Vergleich
 
 ### Weshalb die HA-Aufnahmen kein Sendefenster ergeben
 
-Jeder Empfangsblock mit mehreren Telegrammen oder nur einem Fragment
-setzt die Zeitprüfung für den ersten Befehl zurück. Zwischen vier passenden
+Nachprüfung am 29. Dezember 2026. Innerhalb des bestätigten Umlaufs
+können zwei bis vier vollständige Telegramme zusammen eintreffen. Alle
+Prüfsummen und die Reihenfolge müssen stimmen. Der Block liefert selbst
+keine Zeitmessung. Vier Vorlauftelegramme, Start, Direktantwort und
+Abschluss müssen einzeln eintreffen. Fragmente, größere Blöcke und
+Bündel an diesen Grenzen unterbrechen die Zeitprüfung. Bei ausstehender
+Antwort beendet ein Bündel den Versuch. Drei abgeschlossene Fenster, die
+Prüfung beider Zeitachsen und das lokale Sendelimit bleiben erforderlich.
+
+In zwei getrennten passiven Aufzeichnungen ergab der Vergleich vor der
+Änderung jeweils null Kandidaten, danach vier und dreizehn. Die gespeicherten
+Empfangszeiten erlauben keine Aussage über die verbleibende Zeit beim
+tatsächlichen Senden.
+
+In der folgenden historischen Auswertung bis einschließlich 1.0.0rc3
+setzte jeder Empfangsblock mit mehreren Telegrammen oder nur einem Fragment
+die Zeitprüfung für den ersten Befehl zurück. Zwischen vier passenden
 `02D9`-Antworten liegen drei vollständige Umläufe mit je 98 Telegrammen.
 Damit braucht die bisherige Prüfung mindestens **295 einzelne Empfänge in
 Folge**. Hinzu kommen Takt, Vorlaufzeit und die vollständige Prüfsumme
