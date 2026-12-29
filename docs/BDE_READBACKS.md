@@ -1,5 +1,7 @@
 # P2 panel readbacks
 
+> See [current controls from 1.0.0rc3](P2_CONTROL.md), [Eco](BDE_ECO.md) and [boost](BDE_BOOST.md). The following reference describes earlier releases.
+
 The P2 decoder observes direct responses to a BDE Comfort panel query.
 These are occasional replies. Passive diagnostics never initiate queries.
 A separately authorized [panel action](BDE_CONTROLS_UI.md) can read `0196`

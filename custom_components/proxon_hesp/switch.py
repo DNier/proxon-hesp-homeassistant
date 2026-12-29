@@ -9,7 +9,12 @@ from homeassistant.helpers.entity import DeviceInfo, EntityCategory
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.util import dt as dt_util
 
-from .bde_controls import BdeControl, boost_feedback, heat_ready, setup_bde_controls
+from .bde_controls import (
+    BdeControl,
+    boost_feedback,
+    permission_ready,
+    setup_bde_controls,
+)
 from .const import (
     CONF_AUTO_CLOCK_SYNC,
     CONF_PROFILE,
@@ -36,7 +41,13 @@ async def async_setup_entry(hass, entry, async_add_entities):
     )
     if entry.data.get(CONF_PROFILE) == PROFILE:
         setup_bde_controls(
-            entry, async_add_entities, {"boost": BdeBoost, "ptc": BdeHeatPermission}
+            entry,
+            async_add_entities,
+            {
+                "boost": BdeBoost,
+                "ptc": BdeHeatPermission,
+                "cooling": BdeCoolingPermission,
+            },
         )
 
 
@@ -69,7 +80,7 @@ class BdeHeatPermission(BdeControl, SwitchEntity):
 
     @property
     def available(self):
-        return self._granted() and heat_ready(self._runtime)
+        return self._granted() and permission_ready(self._runtime, self._key)
 
     @property
     def is_on(self):
@@ -83,6 +94,16 @@ class BdeHeatPermission(BdeControl, SwitchEntity):
 
     async def async_toggle(self, **kwargs):
         raise self._invalid_value()
+
+
+class BdeCoolingPermission(BdeHeatPermission):
+    """Allow active cooling only while an applicable menu has current evidence."""
+
+    _attr_icon = "mdi:snowflake"
+
+    @property
+    def available(self):
+        return self._current_value() is not None
 
 
 class AutomaticClockSyncSwitch(SwitchEntity):

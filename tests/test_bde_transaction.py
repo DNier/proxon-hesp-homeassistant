@@ -206,7 +206,7 @@ def test_reject_unsupported_request(key, value):
     ("key", "value", "before", "invalid"),
     [
         ("mode", "eco_winter", COMFORT, reply(0x196, 2)),
-        ("boost", True, COMFORT, reply(0x195, 60)),
+        ("boost", True, COMFORT, reply(0x195, 61)),
         ("eco_level", 2, ECO3, reply(0x196, 2)),
         ("target", 20.5, COMFORT, reply(0x194, 20.5)),
     ],
@@ -413,7 +413,7 @@ def test_change_during_extended_wait_blocks_readback():
     assert not trace.tx.confirmed
 
 
-@pytest.mark.parametrize("room", [float("nan"), float("inf"), -99.0, 20.49, 22.01])
+@pytest.mark.parametrize("room", [float("nan"), float("inf"), -99.0, -20.01, 60.01])
 def test_invalid_room_reading_after_precheck_aborts_target(room):
     trace = Trace("target", 20.5)
     assert trace.start(COMFORT) == query(0x194)

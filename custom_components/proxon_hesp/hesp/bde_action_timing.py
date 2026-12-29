@@ -130,7 +130,10 @@ class ActionTiming:
             elif self._fields is not None:
                 self._fields.add("fan_speeds")
             return
-        if self._needs_room and (valid := room_sample(frame)) is not None:
+        if (
+            self._needs_room
+            and (valid := room_sample(frame, reference_trial=True)) is not None
+        ):
             if not valid:
                 self._reset_run("mismatch", "room")
             elif self._fields is not None:

@@ -27,7 +27,7 @@ async def _request(panel, state, context):
     ("mismatch", "cause"),
     [
         (_cycle(BOOST)[66], "controller_fan_level"),
-        (frame("224000", 0x0208, bytes.fromhex("1a130080")), "controller_fan_level"),
+        (frame("224000", 0x0208, bytes.fromhex("ffffffff")), "controller_fan_level"),
         (frame("224000", 0x00D7, struct.pack("<ff", 10000, 5200)), "fan_controls"),
         (frame("224000", 0x00D7, struct.pack("<ff", 5200, 10000)), "fan_controls"),
         (
@@ -37,7 +37,7 @@ async def _request(panel, state, context):
     ],
     ids=["stage", "status", "supply", "extract", "invalid"],
 )
-async def test_matching_target_requires_reference_fan_reports(
+async def test_matching_target_rejects_conflicting_fan_reports(
     panel, state, mismatch, cause
 ):
     reports = b"".join(_cycle(state))

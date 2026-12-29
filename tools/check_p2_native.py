@@ -123,7 +123,11 @@ async def check(directory):
                 context=context,
             )
         except HomeAssistantError as error:
-            assert expected_error and error.translation_key == expected_error
+            assert expected_error and error.translation_key == expected_error, (
+                entity,
+                option,
+                error.translation_key,
+            )
         else:
             assert expected_error is None
 
@@ -215,17 +219,22 @@ async def check(directory):
             assert error.translation_key == "bde_result_missing"
         else:
             raise AssertionError("Previous mode's target authorized a follow-up")
-        # A fresh setpoint alone does not establish the running fan level.
-        # The peer has not reported 00D7 yet.
-        await deliver(frame("118000", 0x0227, struct.pack("<f", 20.5)), target, "20.5")
+        # A fresh setpoint is sufficient without 00D7. A contradictory
+        # panel reply must still prevent a no-op from authorizing a follow-up.
+        await deliver(frame("118000", 0x0227, struct.pack("<f", 22.5)), target, "22.5")
+        assert hass.states.is_state(selector, "comfort")
+        assert (await set_and_check(22.5))["status"] == "unchanged"
+        await deliver(frame("124000", 0x0194, struct.pack("<f", 18.5)), target, "22.5")
+        assert hass.states.get(target).attributes["panel_target_c"] == 18.5
+        assert hass.states.get(target).attributes["target_comparison"] == "different"
         try:
-            await set_and_check(20.5)
+            await set_and_check(22.5)
         except HomeAssistantError as error:
             assert error.translation_key == "bde_control_panel_conflict"
         else:
-            raise AssertionError("Missing drive report confirmed the target")
+            raise AssertionError("Conflicting panel target authorized a follow-up")
         report = await async_get_config_entry_diagnostics(hass, entry)
-        assert report["bde_controls"]["panel_conflict"] == "fan_controls"
+        assert report["bde_controls"]["panel_conflict"] == "target_temperature"
         assert report["bde_controls"]["reservations_started"] == 0
         assert report["application_bytes_sent"] == 0 and not observed
         # Apply the drive observation before the next, observable setpoint edge.
@@ -256,7 +265,7 @@ async def check(directory):
             "20.5",
         )
         assert (await set_and_check(20.5))["status"] == "unchanged"
-        # The mode selector is available only at the reference value.
+        assert hass.states.is_state(selector, "comfort")
         await deliver(frame("118000", 0x0227, struct.pack("<f", 21.0)), target, "21.0")
         assert hass.states.is_state(selector, "comfort")
         retry = Context(user_id=owner.id)
@@ -319,8 +328,23 @@ async def check(directory):
                 assert selector and (previous is None or selector == previous)
                 previous = selector
                 assert hass.states.is_state(selector, current)
+                assert set(hass.states.get(selector).attributes["options"]) == {
+                    "comfort",
+                    "eco_winter",
+                    "eco_summer",
+                    "stove",
+                    "off",
+                }
                 await select(selector, current)
-                await select(selector, other, "bde_control_mode_preservation")
+                # All five modes are selectable. A conflicting direct target
+                # still blocks a transition before any reservation or query.
+                target = registry.async_get_entity_id(
+                    "number", DOMAIN, "native_panel_bde_control_target"
+                )
+                await deliver(
+                    frame("124000", 0x0194, struct.pack("<f", 20.5)), target, "21.0"
+                )
+                await select(selector, other, "bde_control_panel_conflict")
                 report = await async_get_config_entry_diagnostics(hass, entry)
                 assert report["bde_mode_readback"]["mode"] == current
                 # Both the no-op and the refusal precede reservation, even
@@ -365,9 +389,15 @@ async def check(directory):
                 )
                 assert timing["timing_candidates"] == 0
                 assert not observed
-                assert report["bde_controls"]["mode_refusal"]["status"] == "not_sent"
+                assert report["bde_controls"]["panel_conflict"] == "target_temperature"
                 assert report["application_bytes_sent"] == 0
                 assert hass.states.is_state(selector, current)
+                await deliver(
+                    frame("118000", 0x0227, struct.pack("<f", 20.5)), target, "20.5"
+                )
+                await deliver(
+                    frame("118000", 0x0227, struct.pack("<f", 21.0)), target, "21.0"
+                )
 
                 eco = registry.async_get_entity_id(
                     "select", DOMAIN, "native_panel_bde_control_eco_level"
@@ -500,14 +530,14 @@ async def check(directory):
                 # Extra identical demand outside the cyclic sequence. The
                 # fresh reply restores the display, never the older result.
                 repeated = Context(user_id=owner.id)
-                await select(selector, current, context=repeated)
+                await select(eco, "3", context=repeated)
                 await deliver(frame("118000", 0x00E1, bytes([3, 0])), stored, "unknown")
                 assert hass.states.is_state(eco, "3")
                 assert hass.states.get(eco).attributes["stored_level"] is None
                 check_comparison(comparison, "matching", 3)
                 await deliver(frame("124000", 0x0196, b"\x03\x00"), stored, "3")
                 try:
-                    await require_result(selector, current, repeated)
+                    await require_result(eco, "3", repeated)
                 except HomeAssistantError as error:
                     assert error.translation_key == "bde_result_missing"
                 else:
@@ -526,6 +556,11 @@ async def check(directory):
                 # Only the peer supplies this manual start. Even a matching
                 # preset reply does not authorize an estimated countdown.
                 await deliver(telemetry(3), selector, "comfort")
+                await deliver(
+                    frame("118000", 0x0227, struct.pack("<f", 21.0)),
+                    target,
+                    "21.0",
+                )
                 assert hass.states.is_state(timer, "off")
                 await deliver(frame("124000", 0x0195, bytes([30])), timer, "off")
                 assert (
@@ -581,7 +616,7 @@ async def check(directory):
         json.dumps(
             {
                 "homeassistant": version("homeassistant"),
-                "changes_refused": 2,
+                "mode_conflicts_refused": 2,
                 "eco_unknown_refused": True,
                 "panel_override_preflight": True,
                 "split_reply_revoked_result": True,
@@ -591,7 +626,8 @@ async def check(directory):
                 "comfort_target_after_mode_verified": True,
                 "boost_target_after_mode_verified": True,
                 "boost_preset_conflict_verified": True,
-                "target_without_drive_refused": True,
+                "fresh_target_without_drive_verified": True,
+                "conflicting_target_refused": True,
                 "passive_timing_verified": True,
                 "passive_clock_history_verified": True,
                 "cooling_comparison_without_permission": True,

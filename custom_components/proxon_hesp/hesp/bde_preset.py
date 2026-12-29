@@ -11,8 +11,6 @@ from .decoder import BDE_PRESET_MENU
 # PROXON P series manual, section D.4. Other panels may accept values
 # off this grid. They are not selectable presets for this panel.
 MINUTES = BDE_PRESET_MENU
-# The menu is established. The P2 write and readback are still pending.
-P2_PRESET_VERIFIED = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,7 +32,7 @@ class PresetChange:
 
 
 class _PresetWindow(BdeWindow):
-    """Only the isolated duration trial expects a SET acknowledgement for 0195."""
+    """Only the duration change expects a SET acknowledgement for 0195."""
 
     _replies = frozenset(
         (bytes.fromhex("1240009501000002"), bytes.fromhex("13c0009501000000"))
@@ -49,7 +47,7 @@ class PresetTrial(BdeTransaction):
     """Read, change only 0195, then require a fresh exact direct readback.
 
     Unchanged cyclic signals establish that the panel context persisted.
-    They cannot confirm the preset. The P2 live allowlist stays separate.
+    They cannot confirm the preset or replace its direct reply.
     """
 
     _delivery_window = _PresetDelivery

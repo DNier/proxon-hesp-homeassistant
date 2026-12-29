@@ -3,6 +3,15 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 1.0.0rc3 – Betriebsarten, Freigaben und automatische Uhrkorrektur
+
+Diese Vorabversion erweitert die P2-Bedienung und die Zeitkorrektur an der T300 mit Software 0038.
+
+- Die P2 bietet fünf Betriebsarten. Wärmeelemente und aktive Kühlung lassen sich einzeln oder beim Wechsel ausdrücklich auswählen. HA prüft die gespeicherten Freigaben vor und nach dem Wechsel. Eine unbestätigte Änderung stoppt die weitere Folge.
+- Der zentrale Sollwert reicht von 18 bis 30 °C. Eco Winter und Eco Sommer bieten vier feste Stufen. Die Intensivlüftung hat eine einstellbare Dauer von 30 bis 120 Minuten und eine geschätzte Restzeit. Ein laufender Verdichter sperrt die Bedienung nicht mehr pauschal.
+- Die T300 kann nach einer Unterbrechung oder Zeitumstellung eine bestätigte Abweichung von Stunde und Minute korrigieren. Dafür im kombinierten Profil die gewünschten Uhrprüfungen und die gesonderte Automatik aktivieren.
+- Auto und Wochenprogramm bleiben am BDE. Die neuen Schreibwege sind noch nicht vollständig am Gerät bestätigt. Vor dem HA-Neustart Aufnahmen exportieren und bestehende Automationen prüfen.
+
 ## 1.0.0rc2 – T300-Uhr auf HA-Zeit stellen und BDE-Einstellungen lesen
 
 Diese **Vorabversion** ergänzt zwei manuelle Aktionen für die P2.

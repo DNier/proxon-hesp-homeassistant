@@ -6,6 +6,7 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector
 
 from .const import (
+    CONF_T300_CLOCK_AUTO_SYNC,
     CONF_T300_CLOCK_MINUTE_QUALIFICATION,
     CONF_T300_CONTROL_SETTINGS,
     CONF_T300_LEGIONELLA_CONTROL,
@@ -14,6 +15,7 @@ from .const import (
     CONF_T300_REFERENCE_RESET,
     CONF_T300_REFERENCE_STOPPED,
     T300_CLOCK_CHECKS,
+    T300_READ_ESPHOME_COMBINED,
     T300_READ_STANDARD,
 )
 from .options_revision import OptionsRevision
@@ -24,6 +26,7 @@ from .t300_permissions import (
     reference_recovery_enabled,
     remove_inactive_flags,
     rollback_reader,
+    runtime_strategy,
     with_reader_profile,
 )
 from .t300_settings import SETTINGS
@@ -170,6 +173,7 @@ class T300OptionsFlow(OptionsFlow):
             vol.Optional(_ALL): bool,
             vol.Optional(CONF_T300_REFERENCE_RECOVERY): bool,
             **{vol.Optional(key): bool for key in T300_CLOCK_CHECKS},
+            vol.Optional(CONF_T300_CLOCK_AUTO_SYNC): bool,
         }
         for flag, name in _INACTIVE.items():
             if flag in self._inactive:
@@ -182,6 +186,7 @@ class T300OptionsFlow(OptionsFlow):
                 CONF_T300_CONTROL_SETTINGS: sorted(self._grants.settings),
                 CONF_T300_REFERENCE_RECOVERY: self._recovery,
                 **self._checks,
+                CONF_T300_CLOCK_AUTO_SYNC: self._grants.clock_sync,
             },
             error,
         )
@@ -211,8 +216,19 @@ class T300OptionsFlow(OptionsFlow):
             for name in T300_CLOCK_CHECKS
             if name in user_input and user_input[name] != self._checks[name]
         }
-        if any((self._checks | checks).values()):
+        checking = any((self._checks | checks).values())
+        if checking:
             extra = True
+        sync = CONF_T300_CLOCK_AUTO_SYNC
+        requested = user_input.get(sync, self._grants.clock_sync)
+        if requested and not (grants and checking):
+            if not self._grants.clock_sync:
+                return self._main("t300_clock_auto_requirements")
+            requested = False
+        # A dormant flag on a reader must not become a write permission
+        # when a setting or a clock check is enabled later.
+        if requested != (self._original.get(sync) is True):
+            checks[sync] = requested
         # Clearing the readings checkbox alone cannot change a reader still
         # required by enabled features. Preserve its exact legacy options.
         if not self._basic and (grants or retry):
@@ -225,9 +241,12 @@ class T300OptionsFlow(OptionsFlow):
             if not unchanged or checks:
                 return self._main("t300_keep_profile")
             return self._save(remove_inactive_flags(self._original, removed))
-        if unchanged:
+        if unchanged and (
+            not requested
+            or runtime_strategy(self._original) == T300_READ_ESPHOME_COMBINED
+        ):
             # Saving unchanged options preserves legacy entries.
-            return self._save({**self._original, **checks})
+            return await self._review({**self._original, **checks})
 
         if not (extra or grants or retry):
             if self._basic:
@@ -257,7 +276,12 @@ class T300OptionsFlow(OptionsFlow):
 
     async def _review(self, options):
         proposed = configured_permissions(options)
-        if proposed == self._grants:
+        if proposed == self._grants and not (
+            proposed.clock_sync
+            and any(
+                options.get(key) != self._original.get(key) for key in T300_CLOCK_CHECKS
+            )
+        ):
             return self._save(options)
         self._proposed = proposed
         self._pending = options
@@ -273,6 +297,11 @@ class T300OptionsFlow(OptionsFlow):
             key: _summary(key in before.settings, key in after.settings)
             for key in _MENU_ORDER
         }
+        for key in T300_CLOCK_CHECKS:
+            summary[key] = _summary(
+                before.clock_sync and self._checks[key],
+                after.clock_sync and self._pending.get(key) is True,
+            )
         return self._show(
             "t300_controls",
             fields,

@@ -24,7 +24,7 @@ def status(hass):
 async def test_no_set_after_change_and_no_old_conflict_on_noop(change, hass, signal):
     assert "conflict" not in status(hass).attributes
     await change.rotation(
-        change.before, PRESET, reply(0x195, 60 if signal == "duration" else 30)
+        change.before, PRESET, reply(0x195, 61 if signal == "duration" else 30)
     )
     if signal != "duration":
         state = change.before

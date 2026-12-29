@@ -25,6 +25,7 @@ from .const import (
     CONF_P2_BINDING,
     CONF_P2_REFERENCE_DISPLAY,
     CONF_PROFILE,
+    CONF_T300_CLOCK_AUTO_SYNC,
     CONF_UNIT_ID,
     DEFAULT_PORT,
     DEFAULT_T300_UNIT_ID,
@@ -277,6 +278,7 @@ class ProxonConfigFlow(ConfigFlow, domain=DOMAIN):
                                 k: v
                                 for k, v in options.items()
                                 if k not in T300_CLOCK_CHECKS
+                                and k != CONF_T300_CLOCK_AUTO_SYNC
                             }
                         result = self.async_update_and_abort(
                             entry, data_updates=data, title=title, options=options

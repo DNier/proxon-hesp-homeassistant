@@ -35,6 +35,7 @@ DOMAINS = {
     "target": "number",
     "boost": "switch",
     "ptc": "switch",
+    "cooling": "switch",
 }
 DEFAULT = {"host": "gateway.test", "port": 4196, "profile": c.PROFILE}
 
@@ -246,7 +247,14 @@ async def test_native_commands_use_only_passive_state_and_do_not_predict_success
             await hass.async_block_till_done()
 
         panel_state(runtime)
-        assert states() == ["comfort", "unavailable", "21.0", "off", "unavailable"]
+        assert states() == [
+            "comfort",
+            "unavailable",
+            "21.0",
+            "off",
+            "unknown",
+            "unavailable",
+        ]
         await change("mode", "select_option", option="comfort")
         await change("boost", "turn_off")
         assert command.await_count == 2  # Session resolves same-value requests.
@@ -256,10 +264,11 @@ async def test_native_commands_use_only_passive_state_and_do_not_predict_success
         assert states()[2] == "21.0"
         panel_state(runtime, target=20.5)
         assert states() == [
-            "unavailable",
+            "comfort",
             "unavailable",
             "20.5",
-            "unavailable",
+            "off",
+            "unknown",
             "unavailable",
         ]
         with pytest.raises(HomeAssistantError):
@@ -279,6 +288,7 @@ async def test_native_commands_use_only_passive_state_and_do_not_predict_success
             "unavailable",
             "on",
             "unavailable",
+            "unavailable",
         ]
         await change("boost", "turn_off")
         command.assert_awaited_with("boost", False, context=context)
@@ -290,8 +300,9 @@ async def test_native_commands_use_only_passive_state_and_do_not_predict_success
         assert states() == [
             "eco_winter",
             "3",
+            "21.0",
             "unavailable",
-            "unavailable",
+            "unknown",
             "unavailable",
         ]
         await change("eco_level", "select_option", option="2")
@@ -299,10 +310,11 @@ async def test_native_commands_use_only_passive_state_and_do_not_predict_success
         assert states()[1] == "3"
         panel_state(runtime, mode="eco_winter", requested=2)
         assert states() == [
-            "unavailable",
+            "eco_winter",
             "2",
+            "21.0",
             "unavailable",
-            "unavailable",
+            "unknown",
             "unavailable",
         ]
         await change("eco_level", "select_option", option="3")
@@ -316,6 +328,56 @@ async def test_native_commands_use_only_passive_state_and_do_not_predict_success
             await change("mode", "select_option", option="comfort")
         assert command.await_count == 9
         assert states()[0] == "eco_winter"
+
+
+async def test_active_mode_controls_and_permissions(hass, frames, monkeypatch):
+    async with setup_panel(hass, frames, {REF: True, **ALL}) as (entry, command):
+        runtime = entry.runtime_data
+        session = runtime._bde_session
+        monkeypatch.setattr(session, "heat_readback", lambda: True)
+        monkeypatch.setattr(session, "cooling_readback", lambda: False)
+        entities = ids(hass)
+        choices = {
+            "off": ("unavailable", "unavailable"),
+            "eco_summer": ("unavailable", "off"),
+            "eco_winter": ("on", "unavailable"),
+            "comfort": ("on", "off"),
+            "stove": ("on", "unavailable"),
+        }
+        mode = hass.states.get(entities["mode"])
+        assert set(mode.attributes["options"]) == choices.keys()
+        for name, permissions in choices.items():
+            panel_state(
+                runtime,
+                mode=name,
+                requested=0 if name == "off" else 3,
+                target=22.5,
+                rpm=1900.0,
+            )
+            runtime.values["raw_006c"] = (
+                Reading("raw_006c", "a7000000"),
+                time.monotonic(),
+            )
+            runtime.values["room_temperature"] = (
+                Reading("room_temperature", 23.8),
+                time.monotonic(),
+            )
+            runtime._notify()
+            assert hass.states.is_state(entities["mode"], name)
+            assert (
+                tuple(hass.states.get(entities[k]).state for k in ("ptc", "cooling"))
+                == permissions
+            )
+            expected = "unavailable" if name == "off" else "22.5"
+            assert hass.states.is_state(entities["target"], expected)
+        panel_state(runtime, mode="eco_summer")
+        command.assert_not_awaited()
+        await hass.services.async_call(
+            "switch", "turn_on", {"entity_id": entities["cooling"]}, blocking=True
+        )
+        command.assert_awaited_once()
+        assert command.await_args.args == ("cooling", True)
+        assert hass.states.is_state(entities["cooling"], "off")
 
 
 @pytest.mark.parametrize(
@@ -360,14 +422,10 @@ async def test_missing_context_or_permission_refuses_even_stale_calls(hass, fram
         runtime = entry.runtime_data
         switch = BdeBoost(entry, "boost")
         for state in [
-            {"rpm": 1.0},
             {"rpm": None},
             {"target": None},
-            {"target": 21.5},
-            {"target": 20.5, "boost": True, "requested": 4},
-            {"target": 20.5, "mode": "eco_winter"},
-            {"rpm": 500.0, "boost": True, "requested": 4},
-            {"rpm": 500.0, "mode": "eco_winter"},
+            {"target": 31.0, "mode": "eco_winter"},
+            {"rpm": 10001.0, "mode": "eco_winter"},
             {"mode": "eco_summer", "boost": True},
             {"mode": None},
             {"boost": None},
@@ -416,17 +474,28 @@ async def test_expired_compressor_sample_blocks_even_before_the_ha_sweep(hass, f
 
 @pytest.mark.parametrize("operation", ["disable", "remove"])
 async def test_retiring_control_stops_only_its_pending_action(
-    hass, frames, operation, tmp_path, monkeypatch
+    hass, operation, tmp_path, monkeypatch
 ):
     from custom_components.proxon_hesp.hesp import transport
+    from tests.test_bde_temperature_ha import _cycle
+    from tests.test_bde_transaction import COMFORT
 
     monkeypatch.setattr(transport, "select", Mock(return_value=([], [], [])))
     hass.config.config_dir = str(tmp_path)
-    async with setup_panel(hass, frames, {REF: True, **ALL}) as (entry, command):
+    # Deliver the same mode, stage and drive reports as a real target action.
+    stream = {"comfort": b"".join(_cycle(COMFORT))}
+    async with setup_panel(hass, stream, {REF: True, **ALL}) as (entry, command):
         runtime = entry.runtime_data
-        panel_state(runtime)
         runtime.writer.is_closing.return_value = False
         session = runtime._bde_session
+        for source, keys in (
+            ("controller_fan_level", ("raw_0208",)),
+            ("fan_controls", ("fan_supply_control", "fan_extract_control")),
+        ):
+            samples = [runtime.values[k][0] for k in keys]
+            session.observe_setting(
+                source, samples, runtime.values[keys[0]][1], time.monotonic()
+            )
         command.side_effect = session.execute
         registry = er.async_get(hass)
         entities = ids(hass)
@@ -434,6 +503,8 @@ async def test_retiring_control_stops_only_its_pending_action(
         task = asyncio.create_task(target.async_set_native_value(20.5))
         await asyncio.sleep(0)
         try:
+            if task.done():
+                await task
             assert session.pending is not None
             registry.async_update_entity(
                 entities["boost"], disabled_by=er.RegistryEntryDisabler.USER

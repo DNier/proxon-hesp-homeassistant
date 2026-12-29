@@ -977,7 +977,13 @@ class T300Commands:
             trace=trace,
         )
 
-    async def sync_clock(self, now: Callable[[], datetime]) -> ClockMinuteResult:
+    async def sync_clock(
+        self,
+        now: Callable[[], datetime],
+        *,
+        expected_before: tuple[int, ...] | None = None,
+        authorize: Callable[[str | None], None] | None = None,
+    ) -> ClockMinuteResult:
         """Set HA local time to the minute, retaining the device date and format."""
         generation = self._generation
         guard = self.write_guard
@@ -1039,12 +1045,18 @@ class T300Commands:
                 )
             if before.words[2:] != target[2:]:
                 raise CommandRejected("t300_clock_calendar_differs")
+            if expected_before is not None and before.words != expected_before:
+                # Never replace a new D06 selection with a correction justified
+                # by an earlier pair. A fresh manual request can still proceed.
+                raise CommandRejected("t300_before_value_changed")
             plan = clock_time_intent(before.words, *target[:2])
             attempted = acknowledged = False
             after = None
 
             def check_minute():
                 check_source()
+                if authorize:
+                    authorize(operation_id)
                 if (
                     ha_words() != target
                     or time.monotonic_ns() - before.requests[-1].end_monotonic_ns

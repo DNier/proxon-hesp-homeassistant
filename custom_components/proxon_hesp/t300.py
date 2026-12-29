@@ -55,6 +55,7 @@ from .t300_clock_return import ClockReturn, GapTimeline
 from .t300_commands import (
     CommandRejected,
     CommandResult,
+    CommandUnconfirmed,
     T300Commands,
     WritePolicy,
     pending_register,
@@ -858,7 +859,7 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             )
 
     async def async_sync_clock(self) -> dict:
-        """One user-initiated correction, separate from the automatic read checks."""
+        """A manual request supersedes an automatic check awaiting dispatch."""
         if self.commands is None or self.strategy != T300_READ_ESPHOME_COMBINED:
             raise CommandRejected("t300_writes_disabled")
 
@@ -875,6 +876,10 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
         self._clock_return.stop("manual_sync")
         with self._watch_command():
             result = await self.commands.sync_clock(ha_now)
+        return self._sync_report(result)
+
+    @staticmethod
+    def _sync_report(result: ClockMinuteResult) -> dict:
         return {
             "status": result.status,
             "before": f"{result.before_words[0]:02d}:{result.before_words[1]:02d}",
@@ -1023,8 +1028,9 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
         revision = self._manual_clock_revision
         source = "reconnect" if returned else "dst"
 
-        def authorize():
+        def authorize(operation_id=None):
             guard = self.reference_guard
+            pending = guard.pending if guard is not None else None
             now = _snapshot_time()
             wall = _utcnow()
             if (
@@ -1035,9 +1041,8 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
                 or revision != self._manual_clock_revision
                 or self.hass.config.time_zone != zone.key
                 or self._entry.pref_disable_polling
-                or (
-                    guard is not None and (not guard.ready or guard.pending is not None)
-                )
+                or (guard is not None and not guard.ready)
+                or (pending["operation_id"] if pending else None) != operation_id
                 or not 0 <= now - stamp < MAX_SPAN
                 or not timeline.observe(now, wall)
                 or (dst and dst_shift_minutes(wall.astimezone(zone)) is None)
@@ -1097,6 +1102,22 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             if status == "already_current":
                 report["status"] = "same_minute"
             self.last_clock_comparison = self._clock_comparison(result)
+            if (
+                zone.key == "Europe/Berlin"
+                and self.strategy == T300_READ_ESPHOME_COMBINED
+                and self.commands is not None
+                and configured_permissions(self._control_options).clock_sync
+                and (target := PairMinute.from_pair(first, current, pair)) is not None
+                and (
+                    source != "reconnect"
+                    or self._clock_return.snapshot()["status"] == status
+                )
+                and current.clock.device_minute.date()
+                == target.proposal.target_minute.date()
+            ):
+                report["correction"] = await self._correct_clock_pair(
+                    current, target, authorize
+                )
         except ClockDisplayError as exc:
             report["status"] = exc.reason
         except asyncio.CancelledError:
@@ -1110,9 +1131,47 @@ class T300Coordinator(DataUpdateCoordinator[dict]):
             if self._manual_clock_revision == revision and not self.closing:
                 if "pair" not in report:
                     self._clock_return.stop(report["status"])
-                self.last_clock_status = report["status"]
+                self.last_clock_status = (
+                    "same_minute"
+                    if report.get("correction", {}).get("status")
+                    in ("verified", "unchanged")
+                    else report["status"]
+                )
                 self.last_clock_attempt_utc = report["checked_at_utc"]
                 self.async_update_listeners()
+
+    async def _correct_clock_pair(self, current, target, authorize):
+        """Use only the second sample's HA minute, up to the actual dispatch."""
+
+        def recheck(operation_id=None):
+            authorize(operation_id)
+            local = _utcnow().astimezone(target.proposal.timezone)
+            if local.replace(second=0, microsecond=0) != target.proposal.target_minute:
+                raise CommandRejected("clock_minute_boundary")
+
+        try:
+            recheck()
+            with self._watch_command():
+                result = await self.commands.sync_clock(
+                    _utcnow, expected_before=current.clock.raw_words, authorize=recheck
+                )
+        except CommandUnconfirmed as err:
+            return {
+                "status": "unconfirmed",
+                "operation_id": err.result.operation_id,
+                "write_attempted": err.result.write_attempted,
+                "acknowledged": err.result.acknowledged,
+            }
+        except CommandRejected, UpdateFailed:
+            return {"status": "rejected"}
+        except ModbusError, OSError, ValueError:
+            return {"status": "failed"}
+        # A jump caused by our own correction must not be interpreted as a
+        # stalled clock by the next independent manual comparison.
+        self._previous_clock_reading = None
+        self._last_clock_pair = self._pair_minute = None
+        self._last_ha_minute_comparison = None
+        return self._sync_report(result)
 
     @staticmethod
     def _clock_comparison(result):

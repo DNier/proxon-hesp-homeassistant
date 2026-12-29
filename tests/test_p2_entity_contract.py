@@ -105,8 +105,11 @@ async def test_p2_revocation_preserves_identity_and_status_across_reload(
         await edit(hass, entry, {GRANTS[right]: True})
         panel_state(entry.runtime_data, mode=mode)
         granted = panel_entities(hass, entry)
-        assert granted.keys() - initial.keys() == {key, "bde_command_status"}
-        assert interactive_keys(granted) == CAPTURE | CLOCK.keys() | {key}
+        controls = {key}
+        if right == "boost":
+            controls.add("bde_control_duration")
+        assert granted.keys() - initial.keys() == controls | {"bde_command_status"}
+        assert interactive_keys(granted) == CAPTURE | CLOCK.keys() | controls
         status = granted["bde_command_status"]
         assert status.domain == "sensor"
         assert status.entity_category == EntityCategory.DIAGNOSTIC

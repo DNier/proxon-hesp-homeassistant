@@ -18,7 +18,7 @@ from tests import test_bde_led_observed_gaps as frames
 from tests.test_bde_control_entities import REF, create_entry
 from tests.test_bde_ha_replay import replay
 from tests.test_bde_mode_change import ALL, attempt, confirm
-from tests.test_bde_transaction import COMFORT, frame
+from tests.test_bde_transaction import COMFORT, frame, reply
 
 OPTIONS = {
     "off": (),
@@ -171,14 +171,14 @@ async def test_identical_replies_after_yes_and_no_do_not_supply_a_stored_ptc_cho
             "mode": "comfort",
             "choices": {"ptc": None, "cooling": None},
         }
+        assert session.heat_readback() is None
+        # These operational signals prove no stored choice and cannot override
+        # a direct panel intervention, even with the compressor running.
+        await feed(102.5, reply(0x19A, 1))
         with pytest.raises(HomeAssistantError) as error:
             await rt.async_bde_control("mode", "eco_winter")
-        if bit:
-            # The running compressor already vetoes a mode change.
-            assert error.value.translation_key == "bde_control_unavailable"
-        else:
-            assert error.value.translation_key == "bde_control_mode_preservation"
-            assert "ptc" in session.diagnostics()["mode_refusal"]["permissions"]
+        assert error.value.translation_key == "bde_control_panel_conflict"
+        assert session.diagnostics()["panel_conflict"] == "intensive_ventilation"
         assert session.journal.record is None and not rt.application_bytes_sent
         writer.write.assert_not_called()
 

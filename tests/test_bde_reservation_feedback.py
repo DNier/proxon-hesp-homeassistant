@@ -14,9 +14,8 @@ from tests.test_bde_transaction import BOOST, COMFORT, ECO2, ECO3, frame
 
 DIRECTIONS = [(COMFORT, BOOST), (BOOST, COMFORT)]
 CONFLICTS = {"019d": "level", "0192": "stage", "0208": "stage", "00d7": "drive"}
-CHANGES = (
-    "019d",
-    "0192",
+DIRECT_CHANGES = ("019d", "0192")
+CONTROLLER_CHANGES = (
     "0208-level",
     "0208-same-level",
     "00d7-supply",
@@ -77,7 +76,7 @@ async def _aborted(command, session, writer, change):
 
 
 @pytest.mark.parametrize(("before", "after"), DIRECTIONS, ids=["on", "off"])
-@pytest.mark.parametrize("change", CHANGES)
+@pytest.mark.parametrize("change", DIRECT_CHANGES + CONTROLLER_CHANGES)
 async def test_boost_change_during_reservation(
     hass, monkeypatch, tmp_path, before, after, change
 ):
@@ -94,11 +93,26 @@ async def test_boost_change_during_reservation(
         await _aborted(command, session, writer, change)
 
 
-@pytest.mark.parametrize("change", CHANGES)
+@pytest.mark.parametrize("change", DIRECT_CHANGES)
 async def test_eco_change_during_reservation(panel, monkeypatch, change):
     batch = _feedback(ECO3, ECO2, change)
     _during_reservation(monkeypatch, panel.session, panel.receive, batch)
     await _aborted(panel.select(2), panel.session, panel.writer, change)
+
+
+@pytest.mark.parametrize("change", CONTROLLER_CHANGES)
+async def test_controller_feedback_cannot_stand_in_for_eco_demand(
+    panel, monkeypatch, change
+):
+    # Neither the controller word nor the fan drive pair carries the
+    # saved level. The transaction still needs both 0196 checks and 00E1.
+    batch = _feedback(ECO3, ECO2, change)
+    _during_reservation(
+        monkeypatch, panel.session, panel.receive, batch, conflict=False
+    )
+    await panel.transition(ECO3, ECO2)
+    assert panel.session.journal.record.status == "confirmed"
+    assert panel.state == "2" and panel.stored == 2
 
 
 @pytest.mark.parametrize(("before", "after"), DIRECTIONS, ids=["on", "off"])

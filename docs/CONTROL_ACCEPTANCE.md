@@ -1,5 +1,14 @@
 # Stand der Bedienfunktionen bis 1.0
 
+### 1.0.0rc3 · P2-Bedienung und automatische T300-Uhrkorrektur
+
+[Umfang und Nachweise der P2](P2_CONTROL.md) · [Automatischer Uhrabgleich](T300.md#uhr-automatisch-stellen)
+
+Der Vergleich der Freigaben beim Wechsel, der Kühlschalter und eine
+zweite Vorwahl benötigen noch einen Geräteabgleich. Für Auto fehlt die
+eindeutige Zuordnung. Ein erfolgreicher manueller Uhrabgleich bestätigt
+noch keinen automatischen Anlass nach einer Unterbrechung.
+
 ### 1.0.0rc2 · T300-Uhr, Betriebsart und Vorwahl
 
 Die [manuelle Uhrkorrektur](T300.md#t300-uhr-auf-ha-zeit-stellen)

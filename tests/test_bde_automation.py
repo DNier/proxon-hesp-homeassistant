@@ -145,6 +145,10 @@ async def test_script_waits_for_its_own_confirmation(
         # The documentation's local guard consumed the one-shot result.
         assert session.consume_result(context, "boost", target) is None
         await receive(145, b"".join(cycle(replace(after, rpm=3000.0))))
+        assert hass.states.is_state(ids(hass)["boost"], target)
+        # A running compressor is permitted. Leaving Comfort invalidates
+        # the switch independently of the earlier successful action.
+        await receive(146, frame("118000", 0x020A, b"\x02\0"))
         assert hass.states.is_state(ids(hass)["boost"], "unavailable")
         assert not await run(hass, context, opposite)
         assert command_state(hass) == ("confirmed", "boost")

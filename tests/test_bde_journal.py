@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from dataclasses import replace
 from threading import Event
 from unittest.mock import Mock
 
@@ -14,6 +15,68 @@ from tests.test_bde_session import (
     begin,
     panel_fixture,  # noqa: F401
 )
+
+
+@pytest.mark.parametrize(
+    "key,previous,requested,observed",
+    [
+        ("mode", "off", "stove", "eco_summer"),
+        ("mode", "eco_winter", "eco_summer", "comfort"),
+        ("target", 18.0, 30.0, 22.5),
+        ("target", 29.5, 18.5, 20.5),
+    ],
+)
+async def test_extended_panel_ranges_survive_restart(
+    panel, key, previous, requested, observed
+):
+    rt, writer, entry, _ = panel
+    journal = rt._bde_session.journal
+    await journal.reserve(entry, key, requested, previous)
+    original = journal.record
+    await journal.resolve("passive", observed)
+    reopened = BdeJournal()
+    await reopened.open(rt.hass, entry)
+    assert not reopened.blocked
+    assert reopened.record == replace(original, resolution="passive", observed=observed)
+    invalid_values = ("bad", 3) if key == "mode" else (17.5, 21, 21.25, 30.5)
+    for invalid in invalid_values:
+        with pytest.raises(ValueError):
+            replace(original, requested=invalid).validate()
+        with pytest.raises(ValueError):
+            replace(reopened.record, observed=invalid).validate()
+    writer.write.assert_not_called()
+
+
+@pytest.mark.parametrize("key", ["ptc", "cooling"])
+async def test_permission_requires_boolean_baseline_and_panel_reconciliation(
+    panel, key
+):
+    rt, writer, entry, _ = panel
+    journal = rt._bde_session.journal
+    await journal.reserve(entry, key, True, None)
+    with pytest.raises(ValueError):
+        await journal.finish("confirmed", None)
+    with pytest.raises(ValueError):
+        await journal.finish("confirmed", None, permission_baseline=0)
+    assert journal.blocked and journal.record.previous is None
+    await journal.finish("confirmed", None, permission_baseline=False)
+    reopened = BdeJournal()
+    await reopened.open(rt.hass, entry)
+    assert not reopened.blocked and reopened.record.previous is False
+    assert reopened.record.status == "confirmed" and reopened.record.requested is True
+    await reopened.reserve(entry, key, False, True)
+    with pytest.raises(ValueError):
+        await reopened.finish("confirmed", None, permission_baseline=False)
+    for method in ("passive", "manual"):
+        with pytest.raises(ValueError):
+            replace(reopened.record, resolution=method, observed=False).validate()
+    await reopened.resolve("panel", False)
+    assert not reopened.blocked and reopened.record.status == "unconfirmed"
+    assert reopened.record.observed is False
+    await reopened.reserve(entry, key, False, None)
+    await reopened.finish("unchanged", None, permission_baseline=False)
+    assert reopened.record.previous is False and reopened.record.status == "unchanged"
+    writer.write.assert_not_called()
 
 
 @pytest.mark.parametrize(

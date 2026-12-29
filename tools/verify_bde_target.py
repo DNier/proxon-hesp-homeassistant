@@ -132,7 +132,7 @@ def _exchange(rows, before, after):
                 readback = stamp
             continue
         for frame in frames:
-            if (room := room_sample(frame)) is not None:
+            if (room := room_sample(frame, reference_trial=True)) is not None:
                 _check(room, "room")
                 seen.add("room")
             if not (sample := cyclic_sample(frame)):

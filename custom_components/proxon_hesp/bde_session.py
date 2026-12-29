@@ -37,8 +37,9 @@ from .endpoint import owns_endpoint
 from .hesp import bde_preset
 from .hesp.bde_feedback import operating_context
 from .hesp.bde_heat import HeatPermission
-from .hesp.bde_mode import ModeRejected, PanelSettings, plan_change
+from .hesp.bde_mode import PanelSettings
 from .hesp.bde_recovery import DeliveryRecovery
+from .hesp.bde_settings import PanelChange, target_fan_conflict, target_fan_context
 from .hesp.bde_timing import PASSIVE_TICK_SECONDS, BdeTiming
 from .hesp.bde_transaction import (
     TIMEOUT,
@@ -66,7 +67,6 @@ from .hesp.decoder import (
     ECO_LEVELS,
     ECO_MODES,
     Reading,
-    known_preset,
 )
 from .hesp.readiness import BOOST_OBSERVE_SECONDS, OBSERVE_SECONDS, ReadinessProbe
 from .hesp.transport import ReadBatch, ReceiptReader, socket_input_pending
@@ -147,6 +147,7 @@ class _ControlRevision(P2EntryRevision):
         domain = {
             "boost": "switch",
             "ptc": "switch",
+            "cooling": "switch",
             "duration": "number",
             "target": "number",
             "mode": "select",
@@ -328,6 +329,7 @@ class BdeSession:
         self._result: _ActionResult | None = None
         self._panel_replies: dict[str, tuple[float, Reading | None]] = {}
         self._preset_conflict_at: float | None = None
+        self._last_choices = None
         self._panel_report: tuple[Reading | None, float | None] | None = None
         self.comfort_target_ready = True
         self._complete_fan_reports: set[str] = set()
@@ -381,6 +383,7 @@ class BdeSession:
         self.already_current = None
         self._panel_replies.clear()
         self._preset_conflict_at = None
+        self._last_choices = None
         self._panel_report = None
         self.comfort_target_ready = True
         self._complete_fan_reports.clear()
@@ -813,6 +816,10 @@ class BdeSession:
                 # Distinguish a rejected mode from the first rotation, which
                 # normally starts with the target before the first 020A.
                 mode = next((r for r in readings if r.key == source), None)
+                if mode is None or (
+                    self._last_choices and mode.value != self._last_choices[0]
+                ):
+                    self._last_choices = None
                 self._panel_report = (mode, received)
         if source in ("controller_fan_level", "fan_controls"):
             # A rejected half of 00D7 leaves the older value in the sensor
@@ -834,7 +841,9 @@ class BdeSession:
             if (
                 received is None
                 or received != self.runtime._latest_delivery
-                or not any(r.key == source and known_preset(r.value) for r in readings)
+                or not any(
+                    r.key == source and r.value in bde_preset.MINUTES for r in readings
+                )
             ):
                 self._preset_conflict_at = now
                 self._invalidate_ambiguous_reply(source)
@@ -898,7 +907,9 @@ class BdeSession:
 
     def _fan_conflict(self, key: str, value) -> str | None:
         """A Comfort result needs the same 0208 and 00D7 as the transaction."""
-        if key not in ("boost", "target", "duration", "ptc"):
+        if key == "target":
+            return target_fan_conflict(self.runtime, self._complete_fan_reports)
+        if key not in ("boost", "duration"):
             return None
         if key == "duration":
             boost = self.runtime.control_input("intensive_ventilation")
@@ -942,13 +953,12 @@ class BdeSession:
             and time.monotonic() - self._preset_conflict_at < STALE_SECONDS
         ):
             return "duration"
-        if (
-            key == "mode"
-            and unchanged
-            and current == "eco_winter"
-            and self.runtime.fan_observation.conflicts(3, time.monotonic())
-        ):
-            return "eco_level"
+        if key == "mode" and unchanged and current in ECO_MODES:
+            level = self.runtime.control_input("fan_level")
+            if level is None or self.runtime.fan_observation.conflicts(
+                level.value, time.monotonic()
+            ):
+                return "eco_level"
         for source, (_, reply) in self._panel_replies.items():
             if source == "room_temperature" and key != "target":
                 continue
@@ -963,7 +973,7 @@ class BdeSession:
                 regular = self.runtime.control_input(source)
                 if regular is None or reply.value != regular.value:
                     return source
-        if unchanged:
+        if unchanged or key == "target":
             return self._fan_conflict(key, current)
         return None
 
@@ -1062,22 +1072,93 @@ class BdeSession:
         menu = self._panel_options()
         return menu["mode"] if menu else None
 
-    def cooling_report_enabled(self) -> bool:
+    def cooling_readback(self) -> bool | None:
         snapshot = self.runtime.cooling_observation.snapshot(time.monotonic()) or {}
         report = snapshot.get("report")
         direct = snapshot.get("readback")
-        return bool(
-            report and report["value"] == 1 and (direct is None or direct["value"] == 1)
-        )
+        if not report or (direct and direct["value"] != report["value"]):
+            return None
+        return bool(report["value"])
+
+    def cooling_report_enabled(self) -> bool:
+        return self.cooling_readback() is True
 
     def heat_readback(self) -> bool | None:
-        pair = self.runtime.ptc_observation.snapshot(time.monotonic(), STALE_SECONDS)
-        return pair["value_at_readback"] if pair else None
+        now = time.monotonic()
+        pair = self.runtime.ptc_observation.snapshot(now, STALE_SECONDS)
+        if pair:
+            return pair["value_at_readback"]
+        if self._last_choices:
+            mode, at, choices = self._last_choices
+            if self.panel_mode() == mode and 0 <= now - at < STALE_SECONDS:
+                return choices.get("ptc")
+        return None
 
     async def read_permissions(self, context: Context) -> dict:
-        """Read only, even when settling an interrupted heat-element change."""
+        """Read both choices, resolving only the corresponding pending grant."""
+        key = "ptc" if "ptc" in self.permissions else "cooling"
+        if (
+            self.blocked
+            and self.journal.record
+            and self.journal.record.key in ("ptc", "cooling")
+        ):
+            key = self.journal.record.key
+        return await self._execute(key, None, context, read_only=True)
+
+    async def set_panel(self, changes: dict, context: Context) -> dict:
+        """Authorize every requested field before the first change.
+
+        Later steps start with a new panel read and compare the retained
+        selections. A local change stops the chain, without a compensating SET.
+        """
+        start = self.panel_mode()
+        if start is None:
+            raise _error("unavailable")
+        target = changes.get("mode", start)
+        choices = PanelSettings(target).menu_choices()
+        if not changes or changes.keys() - {"mode"} - choices.keys():
+            raise _error("invalid")
+        writer = self.runtime.writer
+        revisions = {}
+        for key in ("mode", "ptc", "cooling"):
+            if key not in changes:
+                continue
+            if not self._allowed(key):
+                raise _error("unavailable")
+            rev = _ControlRevision(self.runtime.hass, self.entry, key)
+            if context.user_id:
+                await rev.bind_user(self.runtime.hass, context)
+            revisions[key] = rev
+        retained = {}
+        applied = {}
+        expected = start
         self._result = None
-        return await self._execute("ptc", None, context, read_only=True)
+        try:
+            for key, rev in revisions.items():
+                if (
+                    self.panel_mode() != expected
+                    or self.runtime.writer is not writer
+                    or any(
+                        not r.matches(self.entry) or not self._allowed(k)
+                        for k, r in revisions.items()
+                    )
+                ):
+                    raise _error("aborted")
+                result = await self._execute(
+                    key, changes[key], context, retained=retained, revision=rev
+                )
+                expected = target
+                if self.panel_mode() != expected or self.runtime.writer is not writer:
+                    raise _error("aborted")
+                if result:
+                    retained.update(result)
+                applied[key] = (
+                    "unchanged" if self.already_current == key else "confirmed"
+                )
+            return {"mode": target, "settings": applied}
+        except BaseException:
+            self._result = None
+            raise
 
     async def read_eco_level(self, context: Context) -> dict:
         """Query the panel without changing a selection or settling a past SET."""
@@ -1124,16 +1205,18 @@ class BdeSession:
             return boost.value
         return None
 
-    def _eco_inputs(self) -> tuple[str, int] | None:
+    def _eco_inputs(self, *, read_only: bool) -> tuple[str, int] | None:
         mode = self.runtime.control_input("operating_mode")
         request = self.runtime.control_input("fan_level")
         boost = self.runtime.control_input("intensive_ventilation")
         if (
             mode
-            and mode.value in ECO_MODES
             and request
             and type(request.value) is int
-            and request.value in ECO_LEVELS
+            and (
+                (mode.value in ECO_MODES and request.value in ECO_LEVELS)
+                or (read_only and mode.value == "comfort" and request.value == 3)
+            )
             and boost
             and boost.value is False
             and bde_operating_conditions(self.runtime, "eco_level")
@@ -1141,15 +1224,34 @@ class BdeSession:
             return mode.value, request.value
         return None
 
-    def _can_read_heat(self) -> bool:
-        record = self.journal.record
-        return not self.blocked or (self._can_reconcile() and record.key == "ptc")
+    def _can_read_blocked(self, key: str) -> bool:
+        # A preset GET uses the boost switch, but only reconciles 0195.
+        setting = {"ptc": "ptc", "cooling": "cooling", "boost": "duration"}.get(key)
+        return self._can_reconcile() and self.journal.record.key == setting
+
+    def requested_preset(self, code, received_at) -> bool:
+        """Only a matching timed GET can interpret an additional menu code."""
+        return (
+            self._action is not None
+            and not self.pending.done()
+            and received_at is not None
+            and type(code) is int
+            and code in bde_preset.MINUTES
+            and self._action.preset_reply == (code, received_at)
+        )
 
     async def _execute(
-        self, key: str, value, context: Context | None, *, read_only: bool = False
+        self,
+        key: str,
+        value,
+        context: Context | None,
+        *,
+        read_only: bool = False,
+        retained: dict | None = None,
+        revision: _ControlRevision | None = None,
     ) -> dict | None:
         try:
-            if key == "ptc":
+            if key in ("ptc", "cooling"):
                 if not read_only and type(value) is not bool:
                     raise ValueError("Explicit permission required")
                 action = None
@@ -1159,11 +1261,11 @@ class BdeSession:
                 ):
                     raise ValueError("Invalid fixed Eco level")
                 action = None
-            elif read_only and key in ("boost", "mode"):
+            elif key in ("mode", "target") or (read_only and key == "boost"):
                 action = None
             elif key == "duration":
-                if not bde_preset.P2_PRESET_VERIFIED or not known_preset(value):
-                    raise ValueError("Duration not verified on this panel")
+                if type(value) is not int or value not in bde_preset.MINUTES:
+                    raise ValueError("Unsupported duration")
                 action = None
             else:
                 action = BdeTransaction(key, value, time.monotonic())
@@ -1171,32 +1273,60 @@ class BdeSession:
             raise _error("invalid") from exc
         if self.pending is not None or not self._allowed(key):
             raise _error("busy")
-        if self.blocked and not (read_only and key == "ptc" and self._can_read_heat()):
+        if self.blocked and not (read_only and self._can_read_blocked(key)):
             raise _error("blocked")
-        revision = _ControlRevision(self.runtime.hass, self.entry, key)
-        if context is not None and context.user_id is not None:
+        preauthorized = revision is not None
+        revision = revision or _ControlRevision(self.runtime.hass, self.entry, key)
+        if not preauthorized and context is not None and context.user_id is not None:
             await revision.bind_user(self.runtime.hass, context)
             # A concurrent action or reload can supersede an authorization.
             if (
                 self.pending is not None
                 or not self._allowed(key)
-                or (
-                    self.blocked
-                    and not (read_only and key == "ptc" and self._can_read_heat())
-                )
+                or (self.blocked and not (read_only and self._can_read_blocked(key)))
             ):
                 raise _error("busy")
         if not revision.matches(self.entry):
             raise _error("unavailable")
         current = self._baseline(key, read_only)
-        if key == "ptc":
-            if not heat_ready(self.runtime) or self._fan_conflict(key, value):
+        if key in ("ptc", "cooling"):
+            mode = self.panel_mode()
+            if not mode or not heat_ready(self.runtime):
                 raise _error("unavailable")
-            action = HeatPermission(
-                value, time.monotonic(), None if read_only else current
-            )
+            if not read_only and key not in PanelSettings(mode).menu_choices():
+                raise _error("invalid")
+
+            def reading(source):
+                sample = self.runtime.control_input(source)
+                return sample.value if sample else None
+
+            if (
+                key == "ptc"
+                and not retained
+                and mode == "comfort"
+                and self.cooling_report_enabled()
+                and reading("target_temperature") == 21.0
+                and reading("compressor_rpm") == 0
+                and reading("raw_0208") == "1a100080"
+                and reading("raw_006c") == "25000000"
+            ):
+                action = HeatPermission(
+                    value, time.monotonic(), None if read_only else current
+                )
+            else:
+                try:
+                    action = PanelChange(
+                        key,
+                        value,
+                        time.monotonic(),
+                        mode=mode,
+                        previous=None if read_only else current,
+                        retained=retained,
+                    )
+                except ValueError as exc:
+                    raise _error("unavailable") from exc
         elif key == "eco_level":
-            inputs = self._eco_inputs()
+            inputs = self._eco_inputs(read_only=read_only)
             if inputs is None or (not read_only and current is None):
                 raise _error("unavailable")
             if read_only:
@@ -1209,12 +1339,38 @@ class BdeSession:
                     previous_level=current,
                     eco_mode=inputs[0],
                 )
+                action.pin_eco_context(
+                    self.runtime.control_input("target_temperature").value,
+                    self.runtime.control_input("compressor_rpm").value,
+                )
         elif current is None:
             raise _error("unavailable")
         elif key == "mode" and read_only:
             action = ModeRead(current, time.monotonic())
+        elif key in ("target", "mode"):
+            try:
+                action = PanelChange(
+                    key,
+                    value,
+                    time.monotonic(),
+                    mode=self.runtime.control_input("operating_mode").value,
+                    fan_context=target_fan_context(self.runtime)
+                    if key == "target"
+                    else None,
+                    previous=current,
+                    retained=retained,
+                )
+            except ValueError as exc:
+                raise _error("invalid") from exc
         elif key == "boost" and read_only:
             action = BoostPresetRead(current, time.monotonic())
+        elif key == "boost":
+            action.pin_boost_context(
+                self.runtime.control_input("target_temperature").value,
+                self.runtime.control_input("compressor_rpm").value,
+            )
+        if key == "mode" and current == value and current in ECO_MODES:
+            action.eco_selection = self.runtime.control_input("fan_level").value
         self._refusal = None
         if (
             key == "eco_level"
@@ -1228,32 +1384,6 @@ class BdeSession:
             self._refusal = _Refusal(key)
             self._notify_outcome(context)
             raise _error("eco_unknown")
-        # A mode SET can have side effects even though the frame itself
-        # contains no PTC or cooling field. The recorded 0191/020A changes
-        # have no independent before/after record of either stored option.
-        # Check before reserving the journal or requesting any readback.
-        if key == "mode" and not read_only:
-            try:
-                plan_change(
-                    PanelSettings(current),
-                    {"mode": value},
-                    self.permissions,
-                    verified={},
-                )
-            except ModeRejected as exc:
-                self.already_current = None
-                self._refusal = _Refusal(
-                    key,
-                    {
-                        "from": current,
-                        "to": value,
-                        "reason": exc.reason,
-                        "permissions": list(exc.fields),
-                        "status": "not_sent",
-                    },
-                )
-                self._notify_outcome(context)
-                raise _error("mode_preservation") from exc
         if conflict := self._panel_conflict(
             key, not read_only and current == value, current
         ):
@@ -1267,8 +1397,9 @@ class BdeSession:
             not read_only
             and current == value
             and (
-                key != "ptc"
-                or self.runtime.ptc_observation.permission_comparison(
+                key not in ("ptc", "cooling")
+                or isinstance(action, HeatPermission)
+                and self.runtime.ptc_observation.permission_comparison(
                     time.monotonic(), STALE_SECONDS
                 )
                 is not None
@@ -1284,12 +1415,17 @@ class BdeSession:
             boost = self.runtime.control_input("intensive_ventilation")
             if (
                 boost is None
-                or not known_preset(current)
+                or type(current) is not int
+                or current not in bde_preset.MINUTES
                 or self._fan_conflict(key, current)
             ):
                 raise _error("unavailable")
             action = bde_preset.PresetChange(current, value).prepare(
                 time.monotonic(), active=boost.value
+            )
+            action.pin_boost_context(
+                self.runtime.control_input("target_temperature").value,
+                self.runtime.control_input("compressor_rpm").value,
             )
         self.already_current = None
         self.interrupt_timing()
@@ -1327,8 +1463,11 @@ class BdeSession:
                         # Input accumulated while HA saved the reservation
                         # cannot qualify the first slot of the new action.
                         and not self._unprocessed_input()
-                        and (key != "ptc" or heat_ready(self.runtime))
-                        and (key != "eco_level" or self._eco_inputs() == inputs)
+                        and (key not in ("ptc", "cooling") or heat_ready(self.runtime))
+                        and (
+                            key != "eco_level"
+                            or self._eco_inputs(read_only=read_only) == inputs
+                        )
                         and (
                             isinstance(action, EcoSelectionRead)
                             or self._baseline(key, read_only) == current
@@ -1378,6 +1517,13 @@ class BdeSession:
                         or self._preset_active() is not current
                     ):
                         raise _error("aborted")
+                    if self.journal.blocked:
+                        if minutes is None:
+                            raise _error("aborted")
+                        try:
+                            await self.journal.resolve("panel", minutes)
+                        except ValueError as exc:
+                            raise _error("storage") from exc
                     return {
                         "mode": "comfort",
                         "active": current,
@@ -1387,11 +1533,17 @@ class BdeSession:
                     }
                 if isinstance(action, EcoSelectionRead):
                     raw = action.raw_selection
-                    stored = self.runtime.eco_selection()
+                    # In Comfort, demand and controller describe Comfort. Only
+                    # the isolated direct reply describes the dormant Eco choice.
+                    # Never seed a later Eco write from this one-shot comparison.
+                    stored = raw if raw in ECO_LEVELS else None
                     if (
                         raw is None
-                        or self._eco_inputs() != inputs
-                        or stored != (raw if raw in ECO_LEVELS else None)
+                        or self._eco_inputs(read_only=True) != inputs
+                        or (
+                            inputs[0] in ECO_MODES
+                            and self.runtime.eco_selection() != stored
+                        )
                     ):
                         raise _error("aborted")
                     comparison = self.runtime.fan_comparison() or {}
@@ -1401,6 +1553,19 @@ class BdeSession:
                         "stored_level": stored,
                         "requested_level": inputs[1],
                         "controller_level": comparison.get("controller_level"),
+                    }
+                if isinstance(action, PanelChange):
+                    self._last_choices = (
+                        action.initial_mode,
+                        time.monotonic(),
+                        action.choices.copy(),
+                    )
+                    if self.journal.blocked:
+                        await self.journal.resolve("panel", action.choices[key])
+                    return {
+                        "mode": action.initial_mode,
+                        "heat_elements": action.choices["ptc"],
+                        "active_cooling": action.choices["cooling"],
                     }
                 if self.heat_readback() is not action.previous:
                     raise _error("aborted")
@@ -1422,6 +1587,15 @@ class BdeSession:
                 if key == "boost" and value is False and self._conflict is None:
                     raise _error("boost_stop_aborted")
                 raise _error("aborted")
+            if isinstance(action, PanelChange) and action.choices:
+                self._last_choices = (
+                    self.panel_mode(),
+                    time.monotonic(),
+                    action.choices.copy(),
+                )
+                return action.choices.copy()
+            if isinstance(action, HeatPermission):
+                return {"ptc": value, "cooling": True}
         finally:
             self._take_lead()
             self._cancel_silence_timer()
@@ -1441,7 +1615,7 @@ class BdeSession:
                         missing = action.missing_confirmation or "unknown"
                     operation_id = self.journal.record.operation_id
                     try:
-                        if isinstance(action, HeatPermission) and (
+                        if key in ("ptc", "cooling") and (
                             action.write_attempted or action.confirmed
                         ):
                             # Only a complete preflight can supply the old word.
@@ -1449,7 +1623,7 @@ class BdeSession:
                                 self.status,
                                 missing,
                                 conflict=self._conflict,
-                                heat_baseline=action.previous,
+                                permission_baseline=action.previous,
                             )
                         else:
                             await self.journal.finish(
@@ -1508,8 +1682,10 @@ class BdeSession:
         elif record.key == "eco_level":
             reason = "eco_level"
             placeholders["operation_id"] = record.operation_id
-        elif record.key == "ptc":
-            reason = "ptc"
+        elif record.key in ("ptc", "cooling"):
+            reason = record.key
+        elif record.key == "duration":
+            reason = "duration"
         elif record.key == "boost" and record.requested is False:
             reason = "boost_stop_waiting"
         else:
@@ -1548,8 +1724,8 @@ class BdeSession:
             return
         record = self.journal.record
         pinned = CONF_P2_BINDING in self.entry.options and binding_matches(self.entry)
-        if record.key == "ptc":
-            # No cyclic value establishes the permission after an interrupted SET.
+        if record.key in ("ptc", "cooling", "duration"):
+            # Neither stored selection can be recovered from cyclic values.
             return
         reference_boost = record.key == "boost" and pinned
         snapshot = self._recovery.feed(
@@ -1675,7 +1851,7 @@ class BdeSession:
         if self.pending.done():
             return
         if self._action is None:
-            if isinstance(self._reserving, HeatPermission):
+            if isinstance(self._reserving, (HeatPermission, PanelChange)):
                 # The telemetry decoder intentionally skips 023F/028F and
                 # ACKs. Do not lose an intervention during journal I/O.
                 frames = P2Sequence.complete_frames(data)
@@ -1721,7 +1897,7 @@ class BdeSession:
                     # before its task resumes. Keep the verified outcome for
                     # the journal even when execute() discards the receipt.
                     self._remember_result(action, self.command_context, self._revision)
-                    if action.key == "ptc" and not self._set_started:
+                    if action.key in ("ptc", "cooling") and not self._set_started:
                         self.status = "unchanged"
                         self.already_current = action.key
                     else:
@@ -1833,11 +2009,19 @@ class BdeSession:
         if menu is None:
             return {}
         choices = menu["choices"]
-        if menu["mode"] == "comfort":
+        if "ptc" in choices:
             choices["ptc"] = self.heat_readback()
+        if "cooling" in choices:
             cooling = self.runtime.cooling_observation.snapshot(time.monotonic())
-            if cooling:
+            if cooling and menu["mode"] == "comfort":
                 choices["cooling"] = cooling["comfort_selection_at_readback"]
+            if (
+                self._last_choices
+                and self._last_choices[0] == menu["mode"]
+                and 0 <= time.monotonic() - self._last_choices[1] < STALE_SECONDS
+                and self.cooling_readback() is self._last_choices[2].get("cooling")
+            ):
+                choices["cooling"] = self.cooling_readback()
 
         def display(field):
             if field not in choices:

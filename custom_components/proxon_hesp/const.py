@@ -1,5 +1,7 @@
 """Integration constants."""
 
+from .hesp.decoder import DEFROST_VALVE_WORDS as DEFROST_VALVE_WORDS
+
 DOMAIN = "proxon_hesp"
 DEVICE_MODEL = "PROXON (HESP)"
 P2_DEVICE_MODEL = "PROXON P2 (HESP)"
@@ -18,6 +20,7 @@ CONF_T300_REFERENCE_STOPPED = "t300_reference_stopped"
 CONF_T300_REFERENCE_RECOVERY = "t300_reference_recovery"
 CONF_T300_REFERENCE_RESET = "t300_reference_reset"
 CONF_T300_CLOCK_AFTER_GAP = "t300_clock_after_gap"
+CONF_T300_CLOCK_AUTO_SYNC = "t300_clock_auto_sync"
 CONF_T300_CLOCK_DST = "t300_clock_dst"
 T300_CLOCK_CHECKS = (CONF_T300_CLOCK_AFTER_GAP, CONF_T300_CLOCK_DST)
 T300_READ_STANDARD = "standard"
@@ -51,18 +54,6 @@ CONF_P2_BINDING = "p2_reference_binding"
 
 # Full payloads with independently observed MV-Abtau indications.
 DEFROST_VALVE_BIT = 7
-DEFROST_VALVE_WORDS = frozenset(
-    {
-        "25000000",
-        "27000000",
-        "a7000000",
-        "25020000",
-        "27020000",
-        "a7020000",
-        "e7000000",
-        "c7000000",
-    }
-)
 CONF_OUTDOOR_TEMPERATURE_SENSOR = "outdoor_temperature_sensor"
 
 # These explicit grants are independent of passive BDE display decoding.
@@ -72,4 +63,5 @@ BDE_CONTROL_OPTIONS = {
     "target": "bde_control_target",
     "boost": "bde_control_boost",
     "ptc": "bde_control_ptc",
+    "cooling": "bde_control_cooling",
 }

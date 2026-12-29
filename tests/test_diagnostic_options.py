@@ -28,6 +28,7 @@ ALL = "t300_select_all"
 REMOVE_CLOCK = "remove_clock_minute"
 REMOVE_INACTIVE_D04 = "remove_inactive_legionella"
 CONFIRM_CLOCK = "confirm_clock_removal"
+AUTO_CLOCK = c.CONF_T300_CLOCK_AUTO_SYNC
 BASIC_SELECTION = {EXTRA: False, SETTINGS: [], RECOVERY: False}
 META = {"device_class": "temperature", "unit_of_measurement": "°C"}
 
@@ -120,7 +121,15 @@ async def test_t300_initial_choices_and_unchanged_profiles(
     form = await flow.async_init(entry.entry_id)
     schema = form["data_schema"].schema
     assert form["step_id"] == "t300"
-    fields = {EXTRA, SETTINGS, ALL, RECOVERY, REMOVE_CLOCK, *c.T300_CLOCK_CHECKS}
+    fields = {
+        EXTRA,
+        SETTINGS,
+        ALL,
+        RECOVERY,
+        REMOVE_CLOCK,
+        AUTO_CLOCK,
+        *c.T300_CLOCK_CHECKS,
+    }
     if old in (READ, c.T300_READ_ESPHOME_CLOCK, c.T300_READ_ESPHOME_TARGET):
         fields.add(REMOVE_INACTIVE_D04)
     assert set(schema) == fields
@@ -185,7 +194,9 @@ async def test_combined_requires_confirmation_and_preserves_recording(hass):
     confirm = await flow.async_configure(form["flow_id"], {ALL: True})
     assert confirm["step_id"] == "t300_controls"
     summary = confirm["description_placeholders"]
-    assert summary == dict.fromkeys(SETTING_KEYS, "– → ✓")
+    assert summary == dict.fromkeys(SETTING_KEYS, "– → ✓") | dict.fromkeys(
+        c.T300_CLOCK_CHECKS, "– → –"
+    )
     refused = await flow.async_configure(form["flow_id"], {"confirm": False})
     assert refused["errors"] == {"base": "confirmation_required"}
     assert refused["description_placeholders"] == summary
@@ -306,7 +317,7 @@ async def test_clock_profile_cannot_transfer_dormant_permissions(hass, choice):
     if ALL in choice:
         assert review["description_placeholders"] == dict.fromkeys(
             SETTING_KEYS, "– → ✓"
-        )
+        ) | dict.fromkeys(c.T300_CLOCK_CHECKS, "– → –")
         assert set(review["data_schema"].schema) == {"confirm"}
         incomplete = await flow.async_configure(fid, {})
         assert incomplete["errors"] == {"base": "confirmation_required"}
@@ -340,6 +351,7 @@ def test_t300_choices_and_diagnostics_are_localized(lang):
         RECOVERY,
         REMOVE_CLOCK,
         REMOVE_INACTIVE_D04,
+        AUTO_CLOCK,
         *c.T300_CLOCK_CHECKS,
     ):
         assert steps["t300"]["data"][key]
@@ -477,3 +489,32 @@ async def test_basic_reader_does_not_activate_dormant_checks_on_profile_change(h
     await flow.async_configure(form["flow_id"], {EXTRA: True})
     assert item.options[MODE] == READ
     assert not item.options.keys() & set(c.T300_CLOCK_CHECKS)
+
+
+async def test_t300_clock_auto_sync_needs_distinct_confirmation(hass):
+    gap, dst = c.T300_CLOCK_CHECKS
+    flow = hass.config_entries.options
+    entry = entry_for(hass, {MODE: CONTROL, D06: True})
+    form = await flow.async_init(entry.entry_id)
+    assert suggestion(form, AUTO_CLOCK) is False
+    fid = form["flow_id"]
+    missing = await flow.async_configure(fid, {AUTO_CLOCK: True})
+    assert missing["errors"] == {"base": "t300_clock_auto_requirements"}
+    review = await flow.async_configure(fid, {AUTO_CLOCK: True, gap: True})
+    assert review["step_id"] == "t300_controls"
+    assert review["description_placeholders"][gap] == "– → ✓"
+    assert review["description_placeholders"][dst] == "– → –"
+    assert AUTO_CLOCK not in entry.options
+    await flow.async_configure(fid, {"confirm": True})
+    assert entry.options[AUTO_CLOCK] is True and entry.options[gap] is True
+    form = await flow.async_init(entry.entry_id)
+    assert suggestion(form, AUTO_CLOCK) is True
+    review = await flow.async_configure(form["flow_id"], {dst: True})
+    assert review["description_placeholders"][dst] == "– → ✓"
+    assert dst not in entry.options
+    await flow.async_configure(form["flow_id"], {"confirm": True})
+    form = await flow.async_init(entry.entry_id)
+    review = await flow.async_configure(form["flow_id"], {SETTINGS: []})
+    assert review["description_placeholders"][gap] == "✓ → –"
+    await flow.async_configure(form["flow_id"], {"confirm": True})
+    assert entry.options[AUTO_CLOCK] is False and entry.options[dst]

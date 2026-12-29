@@ -165,7 +165,7 @@ async def test_ack_alone_cannot_replace_the_delayed_panel_broadcast(panel):
     assert panel.session.confirmed == panel.session.attempted == 1
 
 
-@pytest.mark.parametrize("value", [20.0, 20.75, 21.5, float("nan"), float("inf")])
+@pytest.mark.parametrize("value", [17.5, 20.75, 30.5, float("nan"), float("inf")])
 async def test_invalid_ha_target_never_starts_a_transaction(panel, value):
     with pytest.raises(HomeAssistantError):
         await panel.set_value(value)
@@ -181,7 +181,7 @@ async def test_invalid_ha_target_never_starts_a_transaction(panel, value):
         (21.0, COOLER, 21.25),
         (21.0, replace(COMFORT, target=20.75), 21.25),
         (21.0, COMFORT, float("nan")),
-        (21.0, COMFORT, 22.5),
+        (21.0, COMFORT, 61.0),
     ],
     ids=["direct-conflict", "manual-change", "off-grid", "room-invalid", "room-high"],
 )

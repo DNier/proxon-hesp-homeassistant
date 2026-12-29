@@ -565,3 +565,81 @@ async def test_pending_clock_survives_automatic_dst_check(
     )
     assert calls == list(REFERENCE_RANGES) * 2
     assert guard.pending == pending and guard._path.read_bytes() == before
+
+
+@pytest.mark.parametrize("strategy", [c.T300_READ_ESPHOME_COMBINED])
+@pytest.mark.parametrize(
+    "calendar_entry",
+    [dict.fromkeys((*c.T300_CLOCK_CHECKS, c.CONF_T300_CLOCK_AUTO_SYNC), True)],
+    indirect=True,
+)
+@pytest.mark.parametrize(
+    ("due", "gap", "offset", "mode_name", "result", "address"),
+    [
+        (BASE, True, -3, "sync", "verified", 201),
+        (BASE, True, -1, "sync", None, None),
+        (BASE, True, -3, "ignored_sync", "unconfirmed", 201),
+        (BASE, True, -3, "manual", None, None),
+        (BASE, True, -3, "changed", "rejected", None),
+        (BERLIN_SPRING, False, -60, "hour", "verified", 200),
+        (BERLIN_FALL, True, 60, "hour", "verified", 200),
+        (BERLIN_SPRING, False, 60, "hour", None, None),
+    ],
+)
+async def test_opt_in_clock_correction(
+    hass, monkeypatch, calendar_entry, due, gap, offset, mode_name, result, address
+):
+    entry, calls, _, clock, mode = calendar_entry
+    runtime = entry.runtime_data
+    stamp = 0
+    _gap_clock(monkeypatch, runtime, lambda: stamp, start=due - timedelta(seconds=322))
+
+    async def delay(seconds):
+        nonlocal stamp
+        stamp += seconds
+        if mode_name == "manual":
+            await runtime.async_read_clock()
+
+    if mode_name == "changed":
+        preflight = runtime.commands._preflight
+
+        async def change(check):
+            await preflight(check)
+            clock[1] += 1
+
+        monkeypatch.setattr(runtime.commands, "_preflight", change)
+    monkeypatch.setattr(t300, "_guard_sleep", delay)
+    polls = [(0, None), (30, "partial"), (300, None)] if gap else [(300, None)]
+    for when, mode[0] in polls:
+        stamp = when
+        await runtime.async_refresh()
+        await hass.async_block_till_done()
+        assert READ not in calls
+    stamp = 330
+    clock[:] = words(t300._utcnow(), offset)
+    mode[0] = mode_name
+    await runtime.async_refresh()
+    await hass.async_block_till_done()
+    report = runtime.read_diagnostics["reference"]["last_automatic_clock_check"]
+    assert report.get("correction", {}).get("status") == result
+    if result == "verified":
+        assert clock == words(t300._utcnow(), 0)
+        assert calls.count(READ) == 6  # pair, two preflight and two readback blocks
+    assert (runtime.commands.write_guard.pending is not None) == (
+        result == "unconfirmed"
+    )
+    stamp = 360
+    await runtime.async_refresh()
+    await hass.async_block_till_done()
+    if result == "unconfirmed":
+        # A new trigger must not retry or reconcile the earlier attempt.
+        pending = runtime.commands.write_guard.pending
+        read_count = calls.count(READ)
+        for when, mode[0] in [(390, "partial"), (660, None), (690, "sync")]:
+            stamp = when
+            clock[:] = words(t300._utcnow(), -3)
+            await runtime.async_refresh()
+            await hass.async_block_till_done()
+        assert runtime.commands.write_guard.pending == pending
+        assert calls.count(READ) == read_count
+    assert [op[1] for op in calls if op[0] in (6, 16)] == ([address] if address else [])

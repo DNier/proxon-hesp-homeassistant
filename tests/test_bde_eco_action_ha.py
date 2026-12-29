@@ -343,12 +343,28 @@ async def test_fixed_levels_in_both_eco_modes(panel, mode):
         state = after
 
 
-@pytest.mark.parametrize("mode,raw,stored", [(1, 1, 1), (2, 0, None), (1, 65535, None)])
-async def test_single_eco_read_under_controller_override(panel, mode, raw, stored):
-    state = replace(ECO3, mode=mode, level=1, controller=3, rpm=1200.0)
+@pytest.mark.parametrize("mode", [1, 2])
+async def test_fixed_eco_request_during_controller_override(panel, mode):
+    before = replace(ECO3, mode=mode, target=21.5, rpm=1900.0, controller=3)
+    after = replace(before, level=1, rpm=2200.0)
+    await panel.receive(100, b"".join(replay.cycle(before)))
+    await panel.transition(before, after)
+    assert panel.state == "1"
+    assert panel.stored == 1
+    assert panel.hass.states.get(panel.entity).attributes["controller_level"] == 3
+    assert panel.session.journal.record.status == "confirmed"
+
+
+@pytest.mark.parametrize(
+    "mode,raw,stored",
+    [(1, 1, 1), (2, 0, None), (1, 65535, None), (3, 2, 2), (3, 0, None)],
+)
+async def test_single_eco_read_independent_of_controller(panel, mode, raw, stored):
+    demand = 3 if mode == 3 else 1
+    state = replace(ECO3, mode=mode, level=demand, controller=3, rpm=1200.0)
     frames = replay.cycle(state)
     await panel.receive(100, b"".join(frames))
-    assert panel.state == "unavailable"
+    assert panel.state == ("unavailable" if mode == 3 else str(demand))
     task = asyncio.create_task(
         panel.hass.services.async_call(
             "proxon_hesp",
@@ -375,12 +391,15 @@ async def test_single_eco_read_under_controller_override(panel, mode, raw, store
                     break
         result = await task
     assert result == {
-        "mode": "eco_summer" if mode == 1 else "eco_winter",
+        "mode": {1: "eco_summer", 2: "eco_winter", 3: "comfort"}[mode],
         "raw_0196": raw,
         "stored_level": stored,
-        "requested_level": 1,
+        "requested_level": demand,
         "controller_level": 3,
     }
+    if mode == 3:
+        assert panel.state == "unavailable"
+        assert panel.session.runtime.eco_selection() is None
     assert panel.session.journal.record is None
     assert panel.session.attempted == panel.session.confirmed == 0
     panel.writer.write.assert_called_once_with(READ)

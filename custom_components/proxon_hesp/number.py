@@ -8,6 +8,7 @@ from .bde_controls import BdeControl, setup_bde_controls
 from .const import CONF_PROFILE, PROFILE, PROFILE_T300
 from .device_number import DeviceNumber
 from .hesp import bde_preset
+from .hesp.decoder import BDE_TARGETS
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -16,14 +17,15 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
         await async_setup_t300_numbers(hass, entry, async_add_entities)
     elif entry.data.get(CONF_PROFILE) == PROFILE:
-        factories = {"target": BdeRoomTarget}
-        if bde_preset.P2_PRESET_VERIFIED:
-            factories["duration"] = BdeBoostPreset
-        setup_bde_controls(entry, async_add_entities, factories)
+        setup_bde_controls(
+            entry,
+            async_add_entities,
+            {"target": BdeRoomTarget, "duration": BdeBoostPreset},
+        )
 
 
 class BdeBoostPreset(BdeControl, DeviceNumber):
-    """Saved Comfort duration. Only registered by the isolated HA simulation.
+    """Saved Comfort duration under the intensive ventilation permission.
 
     The receiver supplies a qualified, fresh preset and publishes changes.
     No optimistic state and no implicit start or stop of ventilation.
@@ -50,11 +52,11 @@ class BdeBoostPreset(BdeControl, DeviceNumber):
 
 
 class BdeRoomTarget(BdeControl, DeviceNumber):
-    """Central room setpoint in Comfort, limited to verified settings."""
+    """Central setpoint for the active panel mode."""
 
     _invalid_number_key = "bde_control_invalid"
-    _attr_native_min_value = 20.5
-    _attr_native_max_value = 21.0
+    _attr_native_min_value = BDE_TARGETS[0]
+    _attr_native_max_value = BDE_TARGETS[-1]
     _attr_native_step = 0.5
     _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
     _attr_device_class = NumberDeviceClass.TEMPERATURE
@@ -78,6 +80,6 @@ class BdeRoomTarget(BdeControl, DeviceNumber):
         return self._current_value()
 
     async def async_set_native_value(self, value: float) -> None:
-        if type(value) is not float or value not in (20.5, 21.0):
+        if type(value) is not float or value not in BDE_TARGETS:
             raise self._invalid_value()
         await self._async_command(value)

@@ -124,7 +124,7 @@ async def test_basic_to_extended_select_all_during_guard_check(
         assert review["step_id"] == "t300_controls"
         assert review["description_placeholders"] == {
             key: "✓ → ✓" if key == "legionella_config" else "– → ✓" for key in CHANGES
-        }
+        } | dict.fromkeys(c.T300_CLOCK_CHECKS, "– → –")
         assert entry.options == original
         result = await flow.async_configure(fid, {"confirm": True})
         assert result["type"] == "create_entry"

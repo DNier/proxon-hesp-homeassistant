@@ -39,21 +39,19 @@ Für die Anzeigen brauchst du kein Bedienrecht. Auch die Auswahl
 **BDE-Anzeige für P2-Referenzgerät** allein erteilt keines der fünf
 BDE-Rechte. Sie kann jedoch einen bereits aktivierten manuellen
 [Uhrabgleich](CLOCK_SYNC.md) wieder nutzbar machen.
-Unter **BDE-Bedienung konfigurieren** kannst du die fünf Rechte einzeln
+Unter **BDE-Bedienung konfigurieren** kannst du die sechs Rechte einzeln
 vergeben. Erst dann legt Home Assistant das jeweilige Bedienelement an.
 
-| Anzeige ohne Bedienrecht | Zusätzliches Bedienelement | Umfang in 1.0.0rc2 |
+| Anzeige ohne Bedienrecht | Zusätzliches Bedienelement | Umfang in 1.0.0rc3 |
 |---|---|---|
-| Betriebsart | BDE-Betriebsart | Komfort oder Eco Winter anzeigen. Der Wechsel bleibt [am BDE](DIAGNOSTICS.md#betriebsart-und-freigaben), bis der Erhalt der Freigaben geklärt ist. |
-| Angeforderte Luftstufe | Angeforderte BDE-Stufe in Eco | In Eco Winter und Eco Sommer die festen Stufen 1 bis 4 wählen. Auto und Wochenplan bleiben am BDE. |
-| Solltemperatur | BDE-Solltemperatur in Komfort | Zentralen Sollwert bei angeforderter Stufe 3 zwischen 20,5 und 21,0 °C ändern. |
-| Intensivlüftung aktiv | BDE-Intensivlüftung | In Komfort ein- und ausschalten. Am BDE müssen bereits 30 Minuten eingestellt sein. Die Vorwahl änderst du am BDE. |
-| Wärmeelementfreigabe an der Betriebsart | BDE-Wärmeelemente freigeben | In Komfort bei Stufe 3, 21 °C, ausgeschalteter Intensivlüftung und erlaubter Kühlung die zentrale Freigabe ändern. Die tatsächliche Heizleistung bleibt offen. |
+| Betriebsart | BDE-Betriebsart | Auswahl aus fünf Betriebsarten mit Prüfung der Freigaben. |
+| Angeforderte Luftstufe | BDE-Stufe in Eco | Feste Stufen 1 bis 4. Auto und Wochenplan am BDE. |
+| Solltemperatur | BDE-Solltemperatur | Zentraler Sollwert von 18 bis 30 °C. |
+| Intensivlüftung aktiv | BDE-Intensivlüftung und Vorwahl | In Komfort schalten und die Dauer ändern. |
+| Wärmeelementfreigabe | BDE-Wärmeelemente | Komfort, Eco Winter und Ofen. |
+| Kühlfreigabe | BDE-Aktivkühlung | Komfort und Eco Sommer. |
 
-Die [Bedienung aus Home Assistant](GETTING_STARTED.md#bedienteil-der-p2)
-ist experimentell und bislang offline geprüft. Die Bedienelemente können
-auch mit erteiltem Recht **Nicht verfügbar** anzeigen, etwa bei laufendem
-Verdichter. Die empfangenen Gerätewerte bleiben davon unabhängig.
+[Bedienung, Rückmeldungen und Grenzen](P2_CONTROL.md)
 
 Die **Gespeicherte Eco-Auswahl** braucht eine aktuelle Bestätigung vom BDE.
 Die Anforderung und die vom Regler gemeldete Stufe können voneinander

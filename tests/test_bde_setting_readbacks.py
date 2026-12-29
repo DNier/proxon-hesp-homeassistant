@@ -73,11 +73,11 @@ def test_wrong_route_selector_length_or_checksum_cannot_publish(dp, value):
         *(
             (TARGET, reply(0x194, value))
             for value in (
-                20,
+                17.5,
                 20.500002,
                 20.75,
                 20.999998,
-                21.5,
+                30.5,
                 0,
                 float("nan"),
                 float("inf"),

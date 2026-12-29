@@ -12,8 +12,10 @@ from homeassistant.util.file import WriteError
 from .const import CONF_PROFILE, DOMAIN, PROFILE
 from .hesp.bde_preset import PresetChange
 from .hesp.bde_transaction import FEEDBACK_FIELDS, BdeTransaction
-from .hesp.decoder import ECO_LEVELS, MODES, known_preset
+from .hesp.decoder import BDE_PRESET_MENU, BDE_TARGETS, ECO_LEVELS, MODES
 from .p2_journal import load_record, save_record
+
+_PERMISSIONS = ("ptc", "cooling")
 
 
 @dataclass(frozen=True)
@@ -49,22 +51,34 @@ class Intent:
 
     def validate(self) -> None:
         # Reuse the exact type and value checks for both ends of a transition.
-        if self.key == "ptc":
-            # The first directly observed pair may arrive only after reserve.
+        if self.key in _PERMISSIONS:
+            # A direct previous choice may arrive only after reservation.
             if (
                 type(self.requested) is not bool
                 or (self.previous is not None and type(self.previous) is not bool)
                 or self.resolution not in (None, "panel")
             ):
-                raise ValueError("Invalid heat-element reservation")
+                raise ValueError("Invalid permission reservation")
+        elif self.key == "mode":
+            if any(
+                type(value) is not str or value not in MODES.values()
+                for value in (self.previous, self.requested)
+            ):
+                raise ValueError("Invalid operating mode")
+        elif self.key == "target":
+            if any(
+                type(value) is not float or value not in BDE_TARGETS
+                for value in (self.previous, self.requested)
+            ):
+                raise ValueError("Invalid target temperature")
         elif self.key == "eco_level":
             BdeTransaction(self.key, self.requested, 0, previous_level=self.previous)
         elif self.key == "duration":
             PresetChange(self.previous, self.requested)
-            if not (known_preset(self.previous) and known_preset(self.requested)):
-                raise ValueError("Unverified duration")
             # Regular traffic alone cannot prove a saved duration.
-            if self.resolution is not None:
+            if self.resolution is not None and (
+                self.resolution != "panel" or self.observed not in BDE_PRESET_MENU
+            ):
                 raise ValueError("No qualified duration recovery")
         else:
             BdeTransaction(self.key, self.previous, 0)
@@ -72,7 +86,7 @@ class Intent:
         if (
             (
                 self.previous == self.requested
-                and not (self.key == "ptc" and self.status != "confirmed")
+                and not (self.key in _PERMISSIONS and self.status != "confirmed")
             )
             or not isinstance(self.unique_id, str)
             or not self.unique_id
@@ -84,7 +98,7 @@ class Intent:
             or (
                 self.status not in ("aborted", "confirmed", "unconfirmed")
                 and not (
-                    self.key == "ptc"
+                    self.key in _PERMISSIONS
                     and self.status == "unchanged"
                     and self.previous in (None, self.requested)
                     and self.conflict is None
@@ -106,15 +120,9 @@ class Intent:
                     or type(self.observed) is not type(self.requested)
                     or (self.key == "mode" and self.observed not in MODES.values())
                     or (self.key == "eco_level" and self.observed not in ECO_LEVELS)
-                    or (
-                        self.key == "target"
-                        and not (
-                            18 <= self.observed <= 30
-                            and (self.observed * 2).is_integer()
-                        )
-                    )
+                    or (self.key == "target" and self.observed not in BDE_TARGETS)
                     or (self.resolution in ("manual", "panel"))
-                    != (self.key in ("eco_level", "ptc"))
+                    != (self.key in ("eco_level", "duration", *_PERMISSIONS))
                 )
             )
         ):
@@ -217,14 +225,24 @@ class BdeJournal:
         missing: str | None,
         *,
         conflict: str | None = None,
-        heat_baseline: bool | None = None,
+        permission_baseline: bool | None = None,
     ) -> None:
         assert self.record is not None and self.record.unresolved
         record = self.record
-        if heat_baseline is not None:
-            if record.key != "ptc" or record.previous not in (None, heat_baseline):
-                raise ValueError("Inconsistent heat-element baseline")
-            record = replace(record, previous=heat_baseline)
+        if permission_baseline is not None:
+            if (
+                record.key not in _PERMISSIONS
+                or type(permission_baseline) is not bool
+                or record.previous not in (None, permission_baseline)
+            ):
+                raise ValueError("Inconsistent panel permission baseline")
+            record = replace(record, previous=permission_baseline)
+        if (
+            record.key in _PERMISSIONS
+            and status == "confirmed"
+            and record.previous is None
+        ):
+            raise ValueError("Missing panel permission baseline")
         await self._commit(
             replace(
                 record,

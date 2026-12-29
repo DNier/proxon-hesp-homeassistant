@@ -10,6 +10,7 @@ from custom_components.proxon_hesp.hesp.bde_transaction import (
     BdeTransaction,
     FeedbackMismatch,
 )
+from custom_components.proxon_hesp.hesp.decoder import DEFROST_VALVE_WORDS
 from tests.test_bde_ha_replay import cycle
 from tests.test_bde_transaction import BOOST, COMFORT, ECO3, frame, query, reply
 from tests.test_bde_window import _time
@@ -29,6 +30,19 @@ def regular(monkeypatch):
     frames = cycle(COMFORT)
     _use_cycle(monkeypatch, frames)
     return frames
+
+
+@pytest.mark.parametrize("word", sorted(DEFROST_VALVE_WORDS))
+def test_stable_valve_baseline_is_local_to_each_transaction(word):
+    action = BdeTransaction("boost", True, _time(0))
+    initial = frame("224000", 0x006C, bytes.fromhex(word))
+    action.check_reservation(initial)
+    action.check_reservation(initial)
+    changed = "a7000000" if word == "25000000" else "25000000"
+    with pytest.raises(FeedbackMismatch) as error:
+        action.check_reservation(frame("224000", 0x006C, bytes.fromhex(changed)))
+    assert error.value.field == "valves"
+    assert not action.write_attempted
 
 
 @pytest.mark.parametrize("word", ["a7000000", "65000000", "45000000"])

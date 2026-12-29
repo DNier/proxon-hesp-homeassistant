@@ -438,6 +438,16 @@ class ProxonRuntime:
                 self._observation_changed = True
             return
         if self._bde_session.reference:
+            if (
+                source == BDE_DURATION_KEY
+                and not readings
+                and self._bde_session.requested_preset(
+                    self.decoder.duration_code, received
+                )
+            ):
+                # The passive decoder keeps unverified codes separate. Only a
+                # matching 0195 GET on this receiver qualifies a menu setting.
+                readings = [Reading(source, self.decoder.duration_code)]
             self._bde_session.observe_setting(source, readings, received, now)
             self.boost_response.observe(source, readings, received, now)
             self.boost_timing.observe(
@@ -906,8 +916,12 @@ class ProxonRuntime:
             item[0] if item is not None and 0 <= now - item[1] < STALE_SECONDS else None
         )
 
-    def controller_fan_level(self, now: float) -> tuple[int | None, str | None]:
+    def controller_fan_level(
+        self, now: float | None = None
+    ) -> tuple[int | None, str | None]:
         """Report the stage with its source basis."""
+        if now is None:
+            now = time.monotonic()
         if not self.connected:
             return None, None
         status = self.values.get("raw_0208")

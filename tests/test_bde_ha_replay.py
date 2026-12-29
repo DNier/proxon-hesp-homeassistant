@@ -342,9 +342,9 @@ async def await_query(session, writer, receive, task, state, point):
     [
         (3, "comfort", 3, "comfort"),
         (2, "eco_winter", 2, "eco_winter"),
-        (1, "eco_summer", 1, None),
-        (4, "stove", 4, None),
-        (0, "off", 0, None),
+        (1, "eco_summer", 1, "eco_summer"),
+        (4, "stove", 4, "stove"),
+        (0, "off", 0, "off"),
         (3, "comfort", 2, "conflict"),
     ],
 )
@@ -393,7 +393,7 @@ async def test_single_mode_read(
         (COMFORT, 30, 0.0),
         (COMFORT, 30, None),
     ],
-    ids=("verified", "candidate", "heating", "off-grid", "predates-send", "duplicate"),
+    ids=("verified", "menu", "heating", "off-grid", "predates-send", "duplicate"),
 )
 async def test_single_boost_preset_read(
     hass, monkeypatch, hass_admin_user, state, raw, delay
@@ -420,8 +420,8 @@ async def test_single_boost_preset_read(
                         "mode": "comfort",
                         "active": state.boost,
                         "raw_0195": raw,
-                        "preset_readback_minutes": 30 if raw == 30 else None,
-                        "unconfirmed_preset_code": 35 if raw == 35 else None,
+                        "preset_readback_minutes": raw,
+                        "unconfirmed_preset_code": None,
                     }
         finally:
             task.cancel()
@@ -449,7 +449,7 @@ async def test_preset_read_requires_switch_access_and_grant(
 
 
 @pytest.mark.parametrize("state", [COMFORT, BOOST], ids=("start", "stop"))
-async def test_live_compressor_blocks_both_switch_directions(
+async def test_running_compressor_does_not_trigger_a_switch_command(
     hass, monkeypatch, tmp_path, state
 ):
     hass.config.config_dir = str(tmp_path)
@@ -458,10 +458,8 @@ async def test_live_compressor_blocks_both_switch_directions(
         writer,
         _,
     ):
-        assert hass.states.is_state(ids(hass)["boost"], "unavailable")
-        with pytest.raises(HomeAssistantError) as error:
-            await session.runtime.async_bde_control("boost", not state.boost)
-        assert error.value.translation_key == "bde_control_unavailable"
+        assert hass.states.is_state(ids(hass)["boost"], "on" if state.boost else "off")
+        await session.runtime.async_bde_control("boost", state.boost)
         assert not session.journal.record
         writer.write.assert_not_called()
 
