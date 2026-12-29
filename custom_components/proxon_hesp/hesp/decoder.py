@@ -143,17 +143,19 @@ def known_preset(value) -> bool:
 # Only settings observed on this route. Regular 020A supports more modes.
 BDE_MODES = {code: MODES[code] for code in (2, 3)}
 BDE_TARGETS = (20.5, 21.0)
-# Direct BDE replies only. Admit the observed levels per point, including
-# boost on request and feedback but never on the stored Eco selection.
+# Only 0196 encodes the fixed Eco choice. A fixed 4 does not imply boost.
+# 0192 and 019D retain their independently observed ranges.
 BDE_FAN_POINTS = {
     0x0192: "bde_controller_fan_level_readback",
     0x019D: "bde_requested_fan_level_readback",
     0x0196: "bde_eco_fan_level_readback",
 }
+ECO_LEVELS = (1, 2, 3, 4)
+ECO_MODES = ("eco_winter", "eco_summer")
 BDE_FAN_LEVELS = {
     BDE_FAN_POINTS[0x0192]: (2, 3, 4),
     BDE_FAN_POINTS[0x019D]: (2, 3, 4),
-    BDE_FAN_POINTS[0x0196]: (2, 3),
+    BDE_FAN_POINTS[0x0196]: ECO_LEVELS,
 }
 _POINTS_BY_IDENTITY = {
     b"\x22\x40\x00": RESPONSE_POINTS,

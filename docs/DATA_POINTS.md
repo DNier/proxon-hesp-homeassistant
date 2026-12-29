@@ -47,7 +47,7 @@ little-endian order unless stated otherwise.
 | Intensive time status and estimated minutes | Derived from confirmed HA start and regular 01F8 | Optional, disabled by default | Zero only on reported OFF. Active with uncertain timing reports unknown minutes |
 | BDE last reported controller level | 0192 / `124000` / 2 | uint16, 2–4 observed | [P2 diagnostic snapshot](BDE_READBACKS.md#p2-fan-level-readbacks). Matched the last 0208 level even after fan commands changed |
 | BDE requested level | 019D / `124000` / 2 | uint16, 2–4 observed | P2 diagnostic snapshot. Matched 00E1 during boost transitions |
-| BDE stored Eco level | 0196 / `124000` / 2 | uint16, 2 and 3 observed | Followed Eco Winter selection and stayed at 3 during Comfort boost. Optional `bde_eco_selection` requires a fresh reply in Eco Winter. Auto encoding unknown |
+| BDE stored Eco level | 0196 / `124000` / 2 | uint16, 1–4 fixed | Direct winter comparison 3 → 2 → 3. Stayed at 3 during Comfort boost. In both Eco modes, `bde_eco_selection` needs a fresh reply in the current mode. [Evidence](P2_CONTROL_QUALIFICATION.md#bedienung-ab-0220) |
 | Fan level comparison | 00E1 and 0208 in the same operating mode | `matching` or `different` | Optional `fan_level_comparison` uses fresh requests and reported levels only. No polling or adjustment |
 | Controller fan level | 0208 / C / 4 | Allowlisted uint32 words | Exact status words and P2-only fresh contexts; disabled by default |
 | Current supply/extract fan control | 00D7 / C / 8 plus fresh same-direction 00D2/00D3 stages | Matched configured stage / % | Raw control divided by 100 must match a fresh stage; each channel independent; no voltage, airflow or fan-level inference; disabled by default |

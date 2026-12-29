@@ -41,8 +41,8 @@ class State:
     controller: int | None = None
 
     def telemetry(self):
-        demand = {2: 4000, 3: 5200, 4: 10000}[self.level]
-        status = {2: "12100080", 3: "1a100080", 4: "22100080"}[
+        demand = {1: 2500, 2: 4000, 3: 5200, 4: 10000}[self.level]
+        status = {1: "0a100080", 2: "12100080", 3: "1a100080", 4: "22100080"}[
             self.controller or self.level
         ]
         return (
@@ -85,7 +85,9 @@ def slots(monkeypatch):
 
 class Trace:
     def __init__(self, key, value):
-        self.tx = BdeTransaction(key, value, 100.0)
+        self.tx = BdeTransaction(
+            key, value, 100.0, previous_level=5 - value if key == "eco_level" else None
+        )
         self.now = 100.0
 
     def cycle(self, state, *, slot=True):
@@ -181,8 +183,8 @@ def test_all_observed_transitions(key, value, before, after, dp, initial, reques
     [
         ("mode", "eco_summer"),
         ("mode", 3),
-        ("eco_level", 1),
-        ("eco_level", 4),
+        ("eco_level", 0),
+        ("eco_level", 5),
         ("eco_level", "2"),
         ("eco_level", True),
         ("target", 20.0),

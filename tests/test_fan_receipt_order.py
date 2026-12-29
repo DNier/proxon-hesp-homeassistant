@@ -11,7 +11,7 @@ from tests.test_bde_transaction import COMFORT, ECO3, frame, reply
 
 
 async def test_backdated_choice_cannot_undo_a_newer_rejected_level(panel, monkeypatch):
-    await panel.receive(101, reply(0x196, 4))
+    await panel.receive(101, reply(0x196, 5))
     assert panel.stored is None
     await queued(panel.receive, monkeypatch, 100.9, reply(0x196, 3), 0.2)
     await panel.receive(101.2, regular(ECO3))

@@ -9,7 +9,7 @@ Das Projekt wird unabhängig von Zimmermann entwickelt. Der Hersteller
 unterstützt die [externe HESP-Auswertung](docs/MANUFACTURER_INFORMATION.md)
 nicht. [English overview](README.en.md)
 
-**Versionsstand.** Diese Übersicht beschreibt die Vorabversion **0.21.0**.
+**Versionsstand.** Diese Übersicht beschreibt die Vorabversion **0.22.0**.
 Neu sind der [Sollwertvergleich](docs/GETTING_STARTED.md#zentralen-sollwert-vergleichen)
 und die Kennzeichnung unbestätigter [Vorwahlcodes](docs/GETTING_STARTED.md#zeit-der-intensivlüftung-anzeigen).
 Die Dauer der Intensivlüftung wählst du weiter am BDE.
@@ -86,8 +86,10 @@ Für das HESP-Profil:
   [Wechsel der Betriebsart](docs/DIAGNOSTICS.md#betriebsart-und-freigaben)
   sperrt HA auch für Automationen. Ob die Freigaben für Wärmeelemente und
   aktive Kühlung erhalten bleiben, ist offen. Wechsle am BDE und prüfe sie dort.
-  Du kannst in Eco Winter die **feste Stufe 2 oder 3** setzen
-  und in Komfort den **Sollwert 20,5 oder 21,0 °C** wählen oder die
+  Du kannst in Eco Winter und Eco Sommer die **festen Stufen 1 bis 4** wählen
+  und die gespeicherte Wahl mit `proxon_hesp.read_bde_eco_level` abfragen.
+  Auto und Wochenplan bleiben am BDE. In Komfort kannst du den
+  **Sollwert 20,5 oder 21,0 °C** wählen oder die
   **Intensivlüftung** mit voreingestellten 30 Minuten schalten.
   Änderungen erfordern einen stehenden Verdichter, die Meldung **Aus**
   für Abtau- und Umschaltventil und ein geeignetes Empfangsfenster. Für
@@ -231,6 +233,10 @@ Updates erscheinen unter **Einstellungen → Updates**. Behalte die bestehenden
 Einträge und starte HA nach einem Integrationsupdate neu. Vergleiche
 [Geräte, Rechte, Zähler und Verlauf](docs/CONTROL_UPGRADE.md#nach-jedem-wechsel),
 bevor du die Automationen wieder aktivierst.
+
+**Wechsel auf 0.22.0.** Die vorhandene Eco-Berechtigung umfasst jetzt beide
+Eco-Modi und vier Feststufen. Prüfe Automationen für nächste und vorherige
+Stufe sowie für Eco Sommer. [Rückweg und Journal](docs/CONTROL_UPGRADE.md#eco-stufen-ab-0220)
 
 **Rückweg von 0.21.0.** Ältere Stände können einen letzten P2-Auftrag
 für Wärmeelemente nicht lesen. Bewahre das Journal auf. [Hinweise zum

@@ -1,4 +1,4 @@
-"""Use the native HA select against a synthetic P2 Eco Winter receiver."""
+"""Use the native HA select against a synthetic P2 Eco receiver."""
 
 import asyncio
 from dataclasses import replace
@@ -61,13 +61,17 @@ class EcoPanel:
                         await task
                         pytest.fail("The Eco action did not start")
                     await asyncio.sleep(0)
-                for step in range(5 if conflict in ("pre", "panel", "mode") else 7):
+                for step in range(
+                    5 if conflict in ("pre", "panel", "mode", "summer") else 7
+                ):
                     state = before if step < 5 else after
                     if step == 4 and conflict == "panel":
                         # The panel changes 00E1 after the pre-read, before SET.
                         state = replace(after, controller=before.level)
                     if step == 4 and conflict == "mode":
                         state = COMFORT
+                    if step == 4 and conflict == "summer":
+                        state = replace(before, mode=1)
                     for index, raw in enumerate(replay.cycle(state)):
                         at = (
                             100
@@ -108,7 +112,12 @@ async def panel(hass, monkeypatch, tmp_path):
     ):
         assert session.permissions == {"eco_level"}
         peer = EcoPanel(hass, session, writer, receive)
-        assert hass.states.get(peer.entity).attributes["options"] == ["2", "3"]
+        assert hass.states.get(peer.entity).attributes["options"] == [
+            "1",
+            "2",
+            "3",
+            "4",
+        ]
         yield peer
         writer.writelines.assert_not_called()
 
@@ -136,6 +145,7 @@ async def test_eco_winter_round_trip_checks_stored_selection_both_ways(panel):
         ("pre", "bde_control_aborted", 0, False),
         ("panel", "bde_control_aborted", 0, False),
         ("mode", "bde_control_aborted", 0, False),
+        ("summer", "bde_control_aborted", 0, False),
         ("post", "bde_control_unconfirmed", 1, True),
     ],
 )
@@ -148,7 +158,9 @@ async def test_conflicting_feedback_stops_without_retry(
     assert panel.session.confirmed == 0
     assert panel.session.attempted == attempts
     assert panel.session.blocked is blocked
-    expected_conflict = {"panel": "level", "mode": "mode"}.get(conflict, "eco_level")
+    expected_conflict = {"panel": "level", "mode": "mode", "summer": "mode"}.get(
+        conflict, "eco_level"
+    )
     assert panel.session.journal.record.conflict == expected_conflict
     assert panel.writer.write.call_args_list == panel.expected
     if not attempts:
@@ -171,7 +183,7 @@ async def test_conflicting_feedback_stops_without_retry(
     "intervention",
     [
         reply(0x196, 2),
-        reply(0x196, 1),
+        reply(0x196, 5),
         frame("118000", 0xE1, b"\x02\0"),
         reply(0x196, 2) + reply(0x196, 3),
         frame("118000", 0xE1, b"\x02\0") + frame("118000", 0xE1, b"\x03\0"),
@@ -233,7 +245,7 @@ async def test_requested_three_alone_does_not_confirm_saved_three(
     elif evidence == "invalidated":
         await panel.receive(101, reply(0x196, 3))
         assert panel.state == "3"
-        await panel.receive(102, reply(0x196, 1))
+        await panel.receive(102, reply(0x196, 5))
     elif evidence == "stale":
         await panel.receive(101, reply(0x196, 3))
         assert panel.state == "3"
@@ -254,7 +266,11 @@ async def test_requested_three_alone_does_not_confirm_saved_three(
 
 
 @pytest.mark.parametrize(
-    ("state", "service"), [(ECO3, "select_next"), (ECO2, "select_previous")]
+    ("state", "service"),
+    [
+        (replace(ECO3, level=4), "select_next"),
+        (replace(ECO2, level=1), "select_previous"),
+    ],
 )
 @pytest.mark.parametrize("confirmed", [False, True])
 async def test_relative_selection_cannot_wrap_with_cycle_disabled(
@@ -282,7 +298,7 @@ async def test_relative_selection_cannot_wrap_with_cycle_disabled(
     assert panel.state == str(state.level)
 
 
-@pytest.mark.parametrize("option", ["1", "4", "auto"])
+@pytest.mark.parametrize("option", ["0", "5", "auto"])
 async def test_unverified_eco_options_are_rejected(panel, option):
     with pytest.raises(HomeAssistantError):
         await panel.select(option)
@@ -295,11 +311,10 @@ async def test_unverified_eco_options_are_rejected(panel, option):
     panel.writer.write.assert_not_called()
 
 
-async def test_eco_summer_cannot_use_winter_select_even_with_fresh_reply(panel):
-    summer = replace(ECO3, mode=1)
-    await panel.receive(101, b"".join(replay.cycle(summer)) + reply(0x196, 3))
+async def test_comfort_cannot_use_eco_select_even_with_fresh_reply(panel):
+    await panel.receive(101, b"".join(replay.cycle(COMFORT)) + reply(0x196, 3))
     runtime = panel.session.runtime
-    assert runtime.get("operating_mode").value == "eco_summer"
+    assert runtime.get("operating_mode").value == "comfort"
     assert panel.state == "unavailable"
     # HA skips unavailable targets. The runtime must independently reject them.
     await panel.select(2)
@@ -308,3 +323,64 @@ async def test_eco_summer_cannot_use_winter_select_even_with_fresh_reply(panel):
     assert exc.value.translation_key == "bde_control_unavailable"
     assert panel.session.journal.record is None
     panel.writer.write.assert_not_called()
+
+
+@pytest.mark.parametrize("mode", [1, 2])
+async def test_fixed_levels_in_both_eco_modes(panel, mode):
+    state = replace(ECO3, mode=mode)
+    await panel.receive(100, b"".join(replay.cycle(state)))
+    for level in (1, 4, 2, 3):
+        after = replace(state, level=level)
+        await panel.transition(state, after)
+        assert panel.state == str(level)
+        assert panel.stored == level
+        assert (
+            panel.hass.states.get(panel.entity).attributes["controller_level"] == level
+        )
+        assert panel.session.journal.record.previous == state.level
+        assert panel.session.journal.record.status == "confirmed"
+        assert panel.session.runtime.boost_status()["status"] == "off"
+        state = after
+
+
+@pytest.mark.parametrize("mode,raw,stored", [(1, 1, 1), (2, 0, None), (1, 65535, None)])
+async def test_single_eco_read_under_controller_override(panel, mode, raw, stored):
+    state = replace(ECO3, mode=mode, level=1, controller=3, rpm=1200.0)
+    frames = replay.cycle(state)
+    await panel.receive(100, b"".join(frames))
+    assert panel.state == "unavailable"
+    task = asyncio.create_task(
+        panel.hass.services.async_call(
+            "proxon_hesp",
+            "read_bde_eco_level",
+            {"config_entry_id": panel.session.entry.entry_id},
+            blocking=True,
+            return_response=True,
+        )
+    )
+    async with asyncio.timeout(4):
+        while panel.session._action is None:
+            if task.done():
+                await task
+                pytest.fail("No Eco read")
+            await asyncio.sleep(0)
+        for turn in range(5):
+            for i, packet in enumerate(frames):
+                at = 100 + turn * 4.9 + (i // 2 * 100 + i % 2 * 80) / 1000
+                await panel.receive(at, packet)
+                if turn == 4 and i == 0:
+                    panel.writer.write.assert_called_once_with(READ)
+                    await panel.receive(at + 0.021, reply(0x196, raw))
+                if turn == 4 and i == 1:
+                    break
+        result = await task
+    assert result == {
+        "mode": "eco_summer" if mode == 1 else "eco_winter",
+        "raw_0196": raw,
+        "stored_level": stored,
+        "requested_level": 1,
+        "controller_level": 3,
+    }
+    assert panel.session.journal.record is None
+    assert panel.session.attempted == panel.session.confirmed == 0
+    panel.writer.write.assert_called_once_with(READ)

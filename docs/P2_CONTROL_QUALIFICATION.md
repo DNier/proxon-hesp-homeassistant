@@ -24,7 +24,7 @@ eigenen Schlüssel. Er ist Teil der eindeutigen Kennung
 | HA-Typ und Freigabeschlüssel | Bedienung über HA | Direkter BDE-Punkt | Regelmäßige Meldung |
 |---|---|---|---|
 | `select` · `bde_control_mode` | Komfort ↔ Eco Winter bei angeforderter und gespeicherter Eco-Stufe 3 | `0191`, vorher `0196` prüfen | `020A` |
-| `select` · `bde_control_eco_level` | Eco Winter, feste Stufe 2 ↔ 3 | `0196` | `00E1` (Anforderung) |
+| `select` · `bde_control_eco_level` | Eco Winter und Eco Sommer, feste Stufen 1 bis 4 | `0196` | `00E1` (Anforderung) |
 | `number` · `bde_control_target` | Zentraler Sollwert in Komfort, 20,5 ↔ 21,0 °C | `0194` | `0227` |
 | `switch` · `bde_control_boost` | Intensivlüftung in Komfort, Aus ↔ Ein | `019A`, vorher `0195` auf 30 Minuten prüfen | `01F8` Bit 6 und `00E1` |
 
@@ -73,6 +73,22 @@ Der angezeigte Sollwert bleibt davon unabhängig.
   vollständigem Kalendervergleich am Display steht noch aus.
 
 ## Eco-Auswahl und Luftstufenvergleich
+
+### Bedienung ab 0.22.0
+
+Die Zuordnung der Feststufen 1 bis 4 stützt sich auf die
+[Eco-Bedienung in ioBroker](https://github.com/mkneppe/ioBroker.proxon-hesp/commit/4e051b448a8bf7a880ac354eec1efd605c2a479f)
+und den direkten Wintervergleich 3 → 2 → 3. Im Sommermitschnitt passten
+die vier regulären Reglerwörter bei 21 °C und stehendem Verdichter zu
+25, 40, 52 und 100 Prozent an beiden Lüftern. Die Zuordnung gilt für die
+Referenzanlage. Bei erneut geöffnetem Auto-Menü in Eco Winter standen
+Anforderung und Regler ebenfalls auf 1, beide Lüfter bei 25 Prozent.
+Es lag keine direkte Antwort auf `0196` für Auto vor. Die HA-Bedienung verlangt denselben Eco-Modus über den
+gesamten Auftrag und eine passende Direktantwort vor und nach dem Stellen.
+Eine Übersteuerung löst keine Nachregelung aus. Mit
+`proxon_hesp.read_bde_eco_level` lassen sich gespeicherter Wert,
+Anforderung und Reglerstufe auch bei laufendem Verdichter vergleichen.
+
 
 ### Auswertung für 0.22
 
@@ -235,8 +251,8 @@ keine HESP-Nutzdaten. Die Abnahme am Gerät steht aus.
 ### Automatischer Abgleich der Eco-Feststufe
 
 Nach einem ungeklärten Auftrag kann eine von selbst eintreffende Antwort
-auf `0196` die gespeicherte 2 oder 3 belegen. Dazu müssen auf derselben
-gebundenen P2 bereits vor dieser Antwort Eco Winter, Intensivlüftung Aus,
+auf `0196` die gespeicherte Stufe 1 bis 4 belegen. Dazu müssen auf derselben
+gebundenen P2 bereits vor dieser Antwort derselbe Eco-Modus, Intensivlüftung Aus,
 die passende Anforderung und die passende Reglerstufe in einem vollständigen
 Umlauf vorliegen. Starttelegramm, Antwort und anschließende reguläre Anfrage
 müssen einzeln und in ihrem jeweiligen Zeitfenster eintreffen.
@@ -272,8 +288,8 @@ bleibt offen, wann eine passende Antwort ohne zusätzliche Anfrage eintrifft.
 
 1. In beiden Eco-Modi jede feste Wahl 1–4 und Auto separat mit erneut
    geöffnetem BDE-Menü, direkter Rücklesung, Anforderung und Reglerstatus
-   vergleichen. Derzeit ist nur 2 ↔ 3 in Eco Winter für Bedienversuche
-   vorbereitet. Für die HA-Abnahme ist auch dieser Wechsel noch offen.
+   vergleichen. Für die HA-Abnahme sind die Wechsel der Feststufen
+   einschließlich 2 ↔ 3 in Eco Winter noch offen.
 2. Feststufe und Auto bei derselben angeforderten Stufe vergleichen, dann
    den nächsten Wechsel im vorhandenen Wochenprogramm abwarten. Die
    Bearbeitung des Programms bleibt am BDE.

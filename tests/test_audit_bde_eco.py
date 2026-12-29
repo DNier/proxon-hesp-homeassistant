@@ -127,7 +127,7 @@ def test_direct_comparison_respects_receipt_order_on_boost_edges(tmp_path, sourc
 
 
 @pytest.mark.parametrize("word", [0x8000101A, 0x8200931A, 0x9200131A])
-def test_eco_request_one_does_not_change_controller_or_prove_selection(tmp_path, word):
+def test_direct_eco_one_confirms_request_independently_of_controller(tmp_path, word):
     rows = [
         (0, ECO + OFF + status(word) + request(3)),
         (1000, request(1)),
@@ -147,9 +147,9 @@ def test_eco_request_one_does_not_change_controller_or_prove_selection(tmp_path,
     assert data["at_request"][pair] == data["at_controller"][pair] == 1
     assert data["request_changes"][f"{pair} from=3"] == 1
     assert data["controller_changes"] == {}
-    assert data["direct_vs_previous"] == {"0192 3/3": 1, "0196 3/3": 1}
-    assert data["selection_vs_request"] == {"eco_winter 3/3": 1}
-    assert data["values"][f"{STORED} unknown"] == 1
+    assert data["direct_vs_previous"] == {"0192 3/3": 1, "0196 3/3": 1, "0196 1/1": 1}
+    assert data["selection_vs_request"] == {"eco_winter 3/3": 1, "eco_winter 1/1": 1}
+    assert data["values"][f"{STORED} 1"] == 1
     assert data["values"][f"{STATUS} 3"] == 2
 
 

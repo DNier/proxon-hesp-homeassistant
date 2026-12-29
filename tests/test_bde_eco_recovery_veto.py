@@ -18,7 +18,7 @@ from tests.test_bde_transaction import ECO2, ECO3, TRIGGER, frame, reply
 ECO = BDE_FAN_POINTS[0x0196]
 
 
-@pytest.mark.parametrize("stored", (3, 4), ids=("different", "rejected"))
+@pytest.mark.parametrize("stored", (3, 5), ids=("different", "rejected"))
 @pytest.mark.parametrize("context", ("no-mode", "first-demand", "changed", "gap"))
 async def test_fresh_panel_reply_blocks_eco_repair_after_restart(
     hass, monkeypatch, tmp_path, stored, context

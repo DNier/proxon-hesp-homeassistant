@@ -368,7 +368,7 @@ async def test_missing_context_or_permission_refuses_even_stale_calls(hass, fram
             {"target": 20.5, "mode": "eco_winter"},
             {"rpm": 500.0, "boost": True, "requested": 4},
             {"rpm": 500.0, "mode": "eco_winter"},
-            {"mode": "eco_summer"},
+            {"mode": "eco_summer", "boost": True},
             {"mode": None},
             {"boost": None},
             {"requested": None},

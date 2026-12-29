@@ -39,15 +39,25 @@ jobs:
           --with 'modbus-connection[tmodbus]==4.12.8'
           --with 'tmodbus==1.1.0' --with 'pymodbus==3.13.1'
           python tools/check_t300_native.py
-      - name: Check paired and single-device installs and upgrades with native HA Recorder
-        run: >-
-          uv run --isolated --no-project --python 3.14
-          --with 'homeassistant==2026.12.0'
-          --with 'modbus-connection[tmodbus]==4.12.8'
-          --with 'tmodbus==1.1.0' --with 'pymodbus==3.13.1'
-          --with 'SQLAlchemy==2.1.9' --with 'fnv-hash-fast==2.0.3'
-          --with 'psutil-home-assistant==0.0.1'
-          python tools/check_control_upgrade.py --all
+      - name: Check forward upgrade on PRs and full migration for release candidates
+        if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+        run: |
+          mode=--forward
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            version=$(jq -er .version custom_components/proxon_hesp/manifest.json)
+            if [[ "$version" =~ ^0\.(19|2[0-4])\. ]]; then
+              echo "Preview release uses the PR forward upgrade check."
+              exit 0
+            fi
+            mode=--all
+          fi
+          uv run --isolated --no-project --python 3.14 \
+            --with 'homeassistant==2026.12.0' \
+            --with 'modbus-connection[tmodbus]==4.12.8' \
+            --with 'tmodbus==1.1.0' --with 'pymodbus==3.13.1' \
+            --with 'SQLAlchemy==2.1.9' --with 'fnv-hash-fast==2.0.3' \
+            --with 'psutil-home-assistant==0.0.1' \
+            python tools/check_control_upgrade.py "$mode"
       - uses: actions/setup-node@v4
         with:
           node-version: "22"

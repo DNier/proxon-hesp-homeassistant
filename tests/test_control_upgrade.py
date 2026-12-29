@@ -92,6 +92,7 @@ def test_missing_statistics_at_baseline_fail(tmp_path, stats_db, table):
 
 
 def test_paired_0190_round_trip_alone_and_at_the_end_of_all_runs():
+    assert upgrade._cases(["--forward"]) == [{"device": "rooms", "forward_only": True}]
     assert upgrade._cases(["--from-0190"]) == [{"from_0190": True}]
     assert upgrade._cases([]) == [{"basic": True}, {"basic": False}]
     assert upgrade._cases(["--all"]) == [

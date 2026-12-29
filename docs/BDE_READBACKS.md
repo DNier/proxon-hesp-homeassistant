@@ -249,8 +249,9 @@ replies matched the preceding request. In Comfort, one of the nine replies
 showed stored level 3 while both the request and the controller showed 4
 with intensive ventilation active.
 
-Since 0.19.0 the optional stored-choice sensor and the selector's `stored_level` require a fresh
-`0196` during the current Eco winter period. Responses from Comfort remain
+In 0.22.0 the optional stored-choice sensor and the selector's `stored_level`
+require a fresh `0196` in the current Eco mode (winter or summer).
+The action `proxon_hesp.read_bde_eco_level` reads this point once. Responses from Comfort remain
 visible in diagnostics only. The Eco selector itself reflects demand.
 Version 0.19.1 also checks [receipt order](../tests/test_fan_receipt_order.py).
 A late reply from before a mode change cannot establish a comparison in the

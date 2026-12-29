@@ -196,8 +196,10 @@
       "bde_eco_selection": {
         "name": "Stored Eco selection",
         "state": {
+          "1": "Fixed level 1",
           "2": "Fixed level 2",
-          "3": "Fixed level 3"
+          "3": "Fixed level 3",
+          "4": "Fixed level 4"
         }
       },
       "fan_level_comparison": {
@@ -891,15 +893,20 @@
         }
       },
       "bde_control_eco_level": {
-        "name": "Requested BDE level in Eco winter",
+        "name": "Requested BDE level in Eco",
         "state_attributes": {
           "stored_level": {
             "name": "Stored level"
+          },
+          "controller_level": {
+            "name": "Controller level"
           }
         },
         "state": {
+          "1": "Level 1",
           "2": "Level 2",
-          "3": "Level 3"
+          "3": "Level 3",
+          "4": "Level 4"
         }
       }
     }
@@ -978,14 +985,14 @@
         "description": "Only for a P2 with LT-ZIM V1.6 and BDE Comfort. Automations can also change the fan level, target temperature and intensive ventilation when permitted. Mode changes remain blocked. Saving sends nothing. Clear a checkbox to revoke that permission. Controls require the compressor to be stopped. Except for target adjustments, the target must be 21.0 °C. End intensive ventilation on the BDE if the switch is unavailable.",
         "data": {
           "bde_control_mode": "Operating mode (change on the BDE only)",
-          "bde_control_eco_level": "Change fixed fan level (Eco winter, 2 or 3)",
+          "bde_control_eco_level": "Change fixed fan level (Eco winter and summer, 1 to 4)",
           "bde_control_target": "Change central target temperature (Comfort, 20.5 or 21.0 °C)",
           "bde_control_boost": "Intensive ventilation and preset (Comfort)",
           "bde_control_ptc": "Allow heating elements (Comfort)"
         },
         "data_description": {
           "bde_control_mode": "The selector shows Comfort or Eco winter. Even with this permission, Home Assistant blocks mode changes because it is unclear whether the heating element and active cooling permissions are preserved.",
-          "bde_control_eco_level": "The selector shows the requested level. The stored level appears separately after a recent panel confirmation.",
+          "bde_control_eco_level": "The selector shows demand. Its details show the controller level and the level read directly from the panel. Use the panel for Auto and the weekly schedule.",
           "bde_control_boost": "On and off require 30 minutes. Use the panel to set the preset from 30 to 120 minutes in five-minute steps.",
           "bde_control_target": "Requires a measured room temperature from 20.5 to 22 °C.",
           "bde_control_ptc": "Allows automations to change the central heating element permission. Requires level 3, 21 °C, intensive ventilation off, compressor stopped and cooling allowed. Does not indicate heating power."
@@ -1100,8 +1107,8 @@
       }
     },
     "reconcile_bde_eco_level": {
-      "name": "Verify the stored Eco winter level",
-      "description": "After an uncertain change, compare the fixed selection on the BDE with fresh Eco winter readings. Only administrators can do this. No device request is sent.",
+      "name": "Verify the stored Eco level",
+      "description": "After an uncertain change, compare the fixed selection on the BDE with fresh Eco readings. Only administrators can do this. No device request is sent.",
       "fields": {
         "config_entry_id": {
           "name": "P2",
@@ -1302,6 +1309,16 @@
           "description": "On the BDE in Comfort and Eco summer. In Comfort, Yes can be required as a condition. Change cooling on the BDE."
         }
       }
+    },
+    "read_bde_eco_level": {
+      "name": "Read Eco selection from the panel",
+      "description": "Reads the panel once in Eco winter or summer. Returns the raw 0196 value, mapped fixed level, demand and controller level. Requires the Eco control permission. Changes no settings.",
+      "fields": {
+        "config_entry_id": {
+          "name": "P2",
+          "description": "The affected HESP entry."
+        }
+      }
     }
   },
   "exceptions": {
@@ -1471,7 +1488,7 @@
       "message": "Home Assistant could not secure the P2 operation record. Check storage and the BDE."
     },
     "bde_control_mismatch": {
-      "message": "Check the operation ID, the stored Eco winter selection and current reception. The selection must match fresh demand with boost off."
+      "message": "Check the operation ID, the stored Eco selection and current reception. The selection must match fresh demand with boost off."
     },
     "bde_mode_field": {
       "message": "This permission does not apply to the selected mode. Omit the field."
@@ -1483,8 +1500,10 @@
   "selector": {
     "bde_expected": {
       "options": {
+        "1": "Eco level 1",
         "2": "Eco level 2",
         "3": "Eco level 3",
+        "4": "Eco level 4",
         "on": "Boost on",
         "off": "Boost off",
         "comfort": "Comfort",
@@ -1575,7 +1594,7 @@
     },
     "bde_control_eco_level": {
       "title": "P2 controls locked for {name}",
-      "description": "Home Assistant is waiting for a direct report of the stored Eco winter level and three matching cycles. If this remains unresolved, check the saved selection in the BDE fan menu. For fixed level 2 or 3 with boost off, an administrator can run proxon_hesp.reconcile_bde_eco_level with operation ID {operation_id}. The action sends nothing."
+      "description": "Home Assistant is waiting for a direct report of the stored Eco level and three matching cycles. If this remains unresolved, check the saved selection in the BDE fan menu. For fixed levels 1 to 4 with boost off, an administrator can run proxon_hesp.reconcile_bde_eco_level with operation ID {operation_id}. The action sends nothing."
     },
     "bde_control_boost_stop_waiting": {
       "title": "Stop request for intensive ventilation on {name} unconfirmed",

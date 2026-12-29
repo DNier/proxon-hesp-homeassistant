@@ -44,7 +44,9 @@ def regular(monkeypatch):
 def test_restored_valves_in_one_receive_cannot_hide_a_change(
     regular, key, value, state, word
 ):
-    action = BdeTransaction(key, value, _time(0))
+    action = BdeTransaction(
+        key, value, _time(0), previous_level=state.level if key == "eco_level" else None
+    )
     frames = cycle(state)
     # This entire receive fits in one 4096-byte read. A last-value cache
     # sees only the regular 006C at the end of the next rotation.

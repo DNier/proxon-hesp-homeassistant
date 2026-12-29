@@ -3,6 +3,30 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 0.22.0 – Feste Luftstufen in Eco Winter und Eco Sommer
+
+Diese **Vorabversion** erweitert die vorhandene Eco-Auswahl der P2 mit BDE
+Comfort auf die festen Stufen 1 bis 4. Die bisherige Freigabe und die
+Entitätskennung bleiben erhalten. Prüfe vor dem Update Automationen, die
+„nächste“ oder „vorherige“ verwenden oder in Eco Sommer laufen.
+
+- Wähle die Betriebsart am BDE. Die Stufenwahl erfordert 21 °C Soll,
+  stehenden Verdichter, reguläre Ventilstellung und Intensivlüftung Aus.
+  Die feste 4 startet keine Intensivlüftung. In Komfort gibt es keine
+  Stufenwahl.
+- Das Auswahlfeld zeigt die Anforderung. Die Details zeigen die
+  Reglerstufe und die direkt bestätigte Wahl getrennt. Mit
+  `proxon_hesp.read_bde_eco_level` kannst du diese Werte einmal
+  abfragen, auch wenn der Regler die Anforderung übersteuert.
+- Bei einer Änderung prüft HA die bisherige Wahl am BDE und wartet auf
+  die direkte Rücklesung sowie die regulären Meldungen. Bei unklarer
+  Wirkung am BDE nachsehen und den Auftrag nicht wiederholen.
+- Die Schaltfolge über HA wurde simuliert. Der externe Versuch an der P2
+  belegt den Wechsel 3 → 2 → 3 in Eco Winter. Auto und Wochenplan
+  bleiben am BDE.
+- Ältere Versionen können einen letzten Eco-Auftrag mit Stufe 1 oder 4
+  nicht einlesen. Bewahre das Journal und die zugehörige Markierung auf.
+
 ## 0.21.0 – Wärmeelemente in Komfort freigeben
 
 Diese **Vorabversion** ergänzt die P2 mit BDE Comfort. Die bisherigen

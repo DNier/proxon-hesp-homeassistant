@@ -26,17 +26,17 @@ from .bde_window import (
     handoff_timing,
 )
 from .checksum import checksum
-from .decoder import BDE_BOOST_MINUTES, known_preset
+from .decoder import BDE_BOOST_MINUTES, ECO_LEVELS, ECO_MODES, known_preset
 
 TIMEOUT = 90
 _PRESET = bytes([BDE_BOOST_MINUTES])
 _PREREQUISITE = 30
 _BASELINE = 11
-# Exhaustive transitions. A desired value also pins the only allowed initial
-# value. No address, variable duration or arbitrary payload is accepted.
+# Only Eco has more than two choices. Pin its mode and previous level before
+# reserving, then require the exact matching panel response before SET.
 _SETTINGS = {
     "mode": (0x0191, str, ("comfort", "eco_winter"), "<H"),
-    "eco_level": (0x0196, int, (2, 3), "<H"),
+    "eco_level": (0x0196, int, ECO_LEVELS, "<H"),
     "boost": (0x019A, bool, (False, True), "<?"),
     "target": (0x0194, float, (20.5, 21.0), "<f"),
 }
@@ -97,18 +97,35 @@ class BoostReceipt:
 class BdeTransaction:
     """Preconditions, immediate ACK, independent cyclic echo and direct readback."""
 
-    def __init__(self, key: str, value, started: float) -> None:
+    def __init__(
+        self,
+        key: str,
+        value,
+        started: float,
+        *,
+        previous_level: int | None = None,
+        eco_mode: str = "eco_winter",
+    ) -> None:
         if type(key) is not str or key not in _SETTINGS or not math.isfinite(started):
             raise ValueError("Invalid BDE request")
         dp, kind, choices, fmt = _SETTINGS[key]
         if type(value) is not kind or value not in choices:
             raise ValueError("Unsupported BDE setting")
-        old = choices[1 - choices.index(value)]
+        if key == "eco_level":
+            old = previous_level
+            if (
+                type(old) is not int
+                or old not in ECO_LEVELS
+                or eco_mode not in ECO_MODES
+            ):
+                raise ValueError("Invalid Eco baseline")
+        else:
+            old = choices[1 - choices.index(value)]
         self.key = key
         self.requested = value
         self.deadline = started + TIMEOUT
-        self._initial = operating_context(key, old)
-        self._final = operating_context(key, value)
+        self._initial = operating_context(key, old, eco_mode=eco_mode)
+        self._final = operating_context(key, value, eco_mode=eco_mode)
         previous = struct.pack(fmt, CONTROL_MODES[old] if key == "mode" else old)
         desired = struct.pack(fmt, CONTROL_MODES[value] if key == "mode" else value)
         self._steps = []
@@ -444,6 +461,10 @@ class BdeTransaction:
                     if not known_preset(frames[0][8]):
                         raise FeedbackMismatch("duration")
                     self._preset_minutes = frames[0][8]
+                elif isinstance(self, EcoSelectionRead):
+                    # An isolated reply to an explicit read. No numeric value
+                    # outside the fixed choices is assigned schedule semantics.
+                    self.raw_selection = int.from_bytes(frames[0][8:-2], "little")
                 elif frames[0][:-2] != self._response:
                     raise FeedbackMismatch(
                         {0x0195: "duration", 0x0196: "eco_level"}.get(point, self.key),
@@ -530,3 +551,29 @@ class BdeTransaction:
             and self._final.keys() == self._observed.keys()
             and now - min(self._observed.values()) <= 5.5
         )
+
+
+class EcoSelectionRead(BdeTransaction):
+    """One bounded 0196 query, allowing the controller to override demand."""
+
+    def __init__(self, mode: str, requested_level: int, started: float):
+        if (
+            mode not in ECO_MODES
+            or type(requested_level) is not int
+            or requested_level not in ECO_LEVELS
+            or not math.isfinite(started)
+        ):
+            raise ValueError("Invalid Eco read context")
+        self.key = "eco_level"
+        self.requested = None
+        self.raw_selection: int | None = None
+        self.deadline = started + TIMEOUT
+        baseline = operating_context(self.key, requested_level, eco_mode=mode)
+        self._initial = {k: baseline[k] for k in ("mode", "level", "boost")}
+        self._final = self._initial
+        self._steps = [_Step(0x0196, bytes(2))]
+        self._start_window(started)
+
+    def _sample(self, frame: bytes) -> tuple[str, bytes] | None:
+        sample = super()._sample(frame)
+        return sample if sample and sample[0] in self._initial else None

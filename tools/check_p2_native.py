@@ -468,6 +468,8 @@ async def check(directory):
                 assert hass.states.is_state(stored, "unknown")
                 await select(eco, "3", "bde_control_eco_unknown")
                 assert hass.states.is_state(stored, "unknown")
+                # Exercise the new upper bound. Level 3 now has a successor.
+                await deliver(frame("118000", 0x00E1, bytes([4, 0])), eco, "4")
                 try:
                     await hass.services.async_call(
                         "select",
@@ -479,6 +481,7 @@ async def check(directory):
                     assert error.translation_key == "bde_control_eco_unknown"
                 else:
                     raise AssertionError("Unconfirmed selection accepted")
+                await deliver(telemetry(2), eco, "3")
                 report = await async_get_config_entry_diagnostics(hass, entry)
                 assert report["bde_controls"]["already_current"] is None
                 assert report["application_bytes_sent"] == 0 and not observed

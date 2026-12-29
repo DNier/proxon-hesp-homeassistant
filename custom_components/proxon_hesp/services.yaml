@@ -18,8 +18,10 @@ require_bde_result:
           options:
             - "on"
             - "off"
+            - "1"
             - "2"
             - "3"
+            - "4"
             - "comfort"
             - "eco_winter"
             - "target_20_5"
@@ -55,8 +57,10 @@ reconcile_bde_eco_level:
       selector:
         select:
           options:
+            - "1"
             - "2"
             - "3"
+            - "4"
 mark_observation:
   fields:
     config_entry_id:
@@ -226,6 +230,13 @@ reconcile_t300_clock_minute:
     expected_words:
       selector:
         object:
+read_bde_eco_level:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: proxon_hesp
 read_bde_permissions:
   fields:
     config_entry_id:

@@ -7,7 +7,7 @@ the system.
 
 This is an independent community project. [Deutsche Hauptdokumentation](README.md)
 
-**Version scope.** This guide covers the **0.21.0 pre-release**.
+**Version scope.** This guide covers the **0.22.0 pre-release**.
 The [central target comparison](docs/BDE_CONTROLS_UI.md#central-target-comparison)
 and [intensive ventilation timer](docs/BDE_CONTROLS_UI.md#intensive-ventilation-timer)
 show recent panel feedback. Use the panel to set the duration.
@@ -101,6 +101,11 @@ and restart Home Assistant after updating the integration. Compare
 [devices, permissions, counters and history](docs/CONTROL_UPGRADE.md#nach-jedem-wechsel)
 before resuming automations.
 
+**Upgrading to 0.22.0.** The existing Eco permission now covers both Eco
+modes and four fixed levels. Review relative commands and summer automations.
+Keep the journal and its marker. Earlier versions cannot read a last Eco
+operation involving level 1 or 4.
+
 **Rolling back from 0.21.0.** Earlier versions cannot read a P2 journal
 whose last command concerns heating elements. Preserve the journal and
 use a compatible version to resolve any outstanding command.
@@ -151,7 +156,10 @@ For the HESP profile:
   permissions. HA blocks mode changes, including those from automations.
   It is unclear whether heating element and active cooling permissions persist
   across a mode change. Change mode on the BDE and check both permissions there.
-  Select **fixed level 2 or 3** in Eco winter, or use Comfort to adjust the central **target
+  Select **fixed levels 1–4** in Eco winter or summer. Use
+  `proxon_hesp.read_bde_eco_level` to compare the stored level with demand
+  and controller feedback. Use the BDE for Auto and the weekly schedule.
+  In Comfort, adjust the central **target
   to 20.5 or 21.0 °C** and switch **intensive ventilation** with a preset
   duration of 30 minutes. Changes require a stopped compressor, both defrost
   and changeover valves reported **off**, and a suitable communication window.

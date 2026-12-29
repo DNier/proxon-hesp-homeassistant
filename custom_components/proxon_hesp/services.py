@@ -110,7 +110,18 @@ def async_register_services(hass: HomeAssistant) -> None:
                     str,
                     lambda value: _TARGET_OPTIONS.get(value, value),
                     vol.In(
-                        ("on", "off", "2", "3", "comfort", "eco_winter", "20.5", "21.0")
+                        (
+                            "on",
+                            "off",
+                            "1",
+                            "2",
+                            "3",
+                            "4",
+                            "comfort",
+                            "eco_winter",
+                            "20.5",
+                            "21.0",
+                        )
                     ),
                 ),
             }
@@ -142,6 +153,17 @@ def async_register_services(hass: HomeAssistant) -> None:
         raise ServiceValidationError(
             translation_domain=DOMAIN, translation_key="entry_not_loaded"
         )
+
+    async def read_bde_eco_level(call: ServiceCall) -> ServiceResponse:
+        return await panel_for_call(call).read_eco_level(call.context)
+
+    hass.services.async_register(
+        DOMAIN,
+        "read_bde_eco_level",
+        read_bde_eco_level,
+        schema=vol.Schema({vol.Required("config_entry_id"): str}),
+        supports_response=SupportsResponse.OPTIONAL,
+    )
 
     async def read_bde_permissions(call: ServiceCall) -> ServiceResponse:
         return await panel_for_call(call).read_permissions(call.context)
@@ -301,7 +323,7 @@ def async_register_services(hass: HomeAssistant) -> None:
                 vol.Required("operation_id"): vol.All(
                     str, vol.Match(r"[a-f0-9]{32}\Z")
                 ),
-                vol.Required("fixed_level"): vol.In(("2", "3")),
+                vol.Required("fixed_level"): vol.In(("1", "2", "3", "4")),
             }
         ),
     )
