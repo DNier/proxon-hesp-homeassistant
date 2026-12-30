@@ -622,7 +622,8 @@ async def test_unconfirmed_boost_resolves_to_new_panel_state_without_retries(
             with pytest.raises(HomeAssistantError) as error:
                 await task
         assert error.value.translation_key == "bde_control_unconfirmed"
-        assert hass.states.is_state(entity, "unavailable")
+        assert hass.states.is_state(entity, "off")
+        assert hass.states.get(entity).attributes["write_blocked"]
         assert (
             session.blocked
             and session.diagnostics()["missing_confirmation"] == "acknowledgement"

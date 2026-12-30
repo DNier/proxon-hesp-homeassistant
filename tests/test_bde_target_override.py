@@ -57,7 +57,8 @@ async def test_manual_override_at_readback_resolves_passively_on_same_link(
     assert panel.hass.states.is_state(sensor, str(manual.target))
     for _ in range(3):
         await panel.cycle(manual)
-        assert session.blocked and panel.state() == "unavailable"
+        assert session.blocked and panel.state() == control
+        assert panel.hass.states.get(panel.entity).attributes["write_blocked"]
     await panel.receive(100 + panel.turn * 4.9, TRIGGER)
     await panel.hass.async_block_till_done()
     assert not session.blocked and panel.state() == control

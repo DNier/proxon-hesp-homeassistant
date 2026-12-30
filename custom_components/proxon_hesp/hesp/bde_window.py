@@ -146,12 +146,11 @@ def reply_close(frame: bytes, elapsed_ns: int, since_reply_ns: int) -> bool:
     return frame[:-2] == _NEXT and reply_close_in_time(elapsed_ns, since_reply_ns)
 
 
-def reply_close_in_time(elapsed_ns: int, since_reply_ns: int) -> bool:
+def reply_close_in_time(
+    elapsed_ns: int, since_reply_ns: int, *, limit: int = _MAX_CLOSING
+) -> bool:
     """Timing only. The receiver separately checks the closing request."""
-    return (
-        since_reply_ns >= 12 * _MS
-        and MIN_CLOSING_MS * _MS <= elapsed_ns <= _MAX_CLOSING
-    )
+    return since_reply_ns >= 12 * _MS and MIN_CLOSING_MS * _MS <= elapsed_ns <= limit
 
 
 def is_lead_request(data: bytes) -> bool:
@@ -222,6 +221,9 @@ class BdeWindow(P2Sequence):
     """Check one continuous stream. No sockets, commands or retries."""
 
     _replies = _REPLIES
+    _allow_delayed_telemetry = False
+    _closing_request = _NEXT
+    _close_limit = _MAX_CLOSING
 
     def __init__(self) -> None:
         super().__init__()
@@ -265,8 +267,47 @@ class BdeWindow(P2Sequence):
             assert self._trigger is not None
             if self._replied is None:
                 return self._trigger + _REPLY_LIMIT
-            return self._trigger + _MAX_CLOSING + 1
-        return self._last + _MAX_GAP + 1
+            return self._trigger + self._close_limit + 1
+        deadline = self._last + _MAX_GAP + 1
+        if (
+            self._allow_delayed_telemetry
+            and self._trigger is not None
+            and self._count >= _CYCLE_SIZE
+            and not self._partial
+        ):
+            # Only between the closing request and the next lead-in. This
+            # grace period can receive telemetry, never qualify a send.
+            pos = (self._count - self._cycle.index(CYCLE_START)) % _CYCLE_SIZE
+            if 2 <= pos < _CYCLE_SIZE - _LEAD_FRAMES:
+                deadline = max(
+                    deadline,
+                    min(
+                        self._last + 1_000 * _MS,
+                        self._trigger + MIN_ROTATION_MS * _MS - _MAX_GAP,
+                    ),
+                )
+        return deadline
+
+    def _delayed_telemetry(self, data: bytes, at: int) -> bool:
+        """Only a complete interior batch can account for a long TCP gap."""
+        if (
+            not self._allow_delayed_telemetry
+            or self.pending
+            or self._last is None
+            or at >= self.silence_deadline_ns
+        ):
+            return False
+        frames = self.complete_frames(data)
+        if not self._interior_batch(data, frames):
+            return False
+        pos = (self._count - self._cycle.index(CYCLE_START)) % _CYCLE_SIZE
+        # Each regular request/reply pair accounts for at most one pair
+        # interval. Do not assign synthetic arrival times to its members.
+        pairs = (len(frames) + 1) // 2
+        return (
+            pos + len(frames) <= _CYCLE_SIZE - _LEAD_FRAMES
+            and at - self._last <= pairs * (MAX_REGULAR_CLOSE_MS + MAX_LEAD_MS) * _MS
+        )
 
     @property
     def at_frame_boundary(self) -> bool:
@@ -303,7 +344,12 @@ class BdeWindow(P2Sequence):
             if self._failed or not data or len(data) > 65536 or not math.isfinite(now):
                 raise ValueError("Invalid BDE stream")
             at = round(now * 1_000_000_000)
-            if self._last is not None and not 0 < at - self._last <= _MAX_GAP:
+            if self._last is not None and (
+                at <= self._last
+                or (
+                    at - self._last > _MAX_GAP and not self._delayed_telemetry(data, at)
+                )
+            ):
                 raise ValueError("BDE stream timing discontinuity")
             self._last = at
             if self._start is None:
@@ -332,14 +378,17 @@ class BdeWindow(P2Sequence):
         # isolated 02D9 → 02DF interval. Never include either boundary.
         return 2 <= pos and pos + len(frames) <= _CYCLE_SIZE
 
+    def _regular_close_batch(self, data: bytes, frames: list[bytes]) -> bool:
+        return False
+
     def _parse(self, data: bytes, at: int, frames: list[bytes]) -> list[bytes]:
         isolated = len(frames) == 1 and frames[0] == data
         if not isolated:
-            if self.pending:
+            if self.pending and not self._regular_close_batch(data, frames):
                 raise ValueError("Ambiguous BDE reply window")
             # A batch cannot provide timing evidence or qualify a send.
             self._recent.clear()
-            if not self._interior_batch(data, frames):
+            if not self.pending and not self._interior_batch(data, frames):
                 self._trigger = None
                 self._clean = self._pristine = 0
         for frame in frames:
@@ -395,7 +444,9 @@ class BdeWindow(P2Sequence):
                 raise ValueError("Unexpected or late BDE reply")
             self._replied = at
             return True
-        if not reply_close(frame, elapsed, at - self._replied):
+        if _identity(frame) != self._closing_request or not reply_close_in_time(
+            elapsed, at - self._replied, limit=self._close_limit
+        ):
             raise ValueError("Unclean end of BDE reply window")
         assert self._expected is not None
         if self._expected[0] == 0x13:
@@ -404,6 +455,109 @@ class BdeWindow(P2Sequence):
             self._readback = None
         self._expected = self._replied = None
         return False
+
+
+# On the P2 a short board read or an acknowledged cyclic report can
+# precede another regular exchange. The full sequence fingerprint and
+# exact request/reply headers are checked separately, on both clocks.
+_MODE_READS = {
+    # point: (request argument, reply bytes)
+    **dict.fromkeys((0x0160, 0x0168), (1, 1)),
+    **dict.fromkeys((0x0120, 0x0206, 0x0519, 0x0123, 0x020F), (1, 2)),
+    **dict.fromkeys(
+        (
+            0x006C,
+            0x0105,
+            0x0110,
+            0x0115,
+            0x011C,
+            0x01F5,
+            0x051C,
+            0x0208,
+            0x00ED,
+            0x00EE,
+            *range(0x02D0, 0x02D6),
+            0x02D7,
+            0x02D9,
+        ),
+        (1, 4),
+    ),
+    **dict.fromkeys((0x0116, 0x051D, 0x051E, 0x032E), (2, 4)),
+    0x0330: (0, 4),
+    0x00C9: (2, 8),
+    0x00D7: (2, 8),
+}
+_MODE_REPLIES = {
+    b"\x10\x80\0" + point.to_bytes(4, "little") + bytes((4, arg, 0)): b"\x22\x40\0"
+    + point.to_bytes(4, "little")
+    + bytes((2 * size,))
+    for point, (arg, size) in _MODE_READS.items()
+}
+_MODE_REPLIES.update(
+    {
+        b"\x11\x80\0" + point.to_bytes(4, "little") + bytes((2 * size,)): b"\x23\x40\0"
+        + point.to_bytes(4, "little")
+        + b"\0"
+        for size, points in (
+            (2, (0x020A, 0x022C, 0x00E1)),
+            (4, (0x0226, 0x0227, 0x0229, 0x022A, 0x01F8, 0x03B6)),
+        )
+        for point in points
+    }
+)
+
+
+def mode_lead(data: bytes) -> bool:
+    return len(data) in (12, 14) and _identity(data) in _MODE_REPLIES
+
+
+class ModeWindow(BdeWindow):
+    """Use only fresh isolated pairs from a recognized P2 rotation."""
+
+    _allow_delayed_telemetry = True
+
+    # The direct reply must still arrive on its own within 60 ms. Once it
+    # did, the next regular board exchange may arrive together over TCP.
+    # Check its exact identity and sequence. A batch supplies no lead-in.
+    _close_limit = _MAX_GAP
+
+    def _regular_close_batch(self, data: bytes, frames: list[bytes]) -> bool:
+        # A TCP callback may combine the closing pair and the next request.
+        # The solicited reply itself must have been isolated and on time.
+        # _split verified each CRC. Only an unbroken run of complete regular
+        # frames in the exact reference order may finish this reservation.
+        return (
+            self._replied is not None
+            and len(frames) >= 2
+            and b"".join(frames) == data
+            and _identity(frames[0]) == self._closing_request
+            and all(
+                _identity(frame) == self._cycle[(self._count + i) % _CYCLE_SIZE]
+                for i, frame in enumerate(frames)
+            )
+        )
+
+    def _timing(self, frame: bytes, at: int) -> None:
+        recent = self._recent
+        if (
+            self._count >= _CYCLE_SIZE
+            and frame[:3] in (b"\x22\x40\0", b"\x23\x40\0")
+            and len(recent) == _LEAD_FRAMES
+            and MIN_LEAD_MS * _MS <= at - recent[-1] <= MAX_LEAD_MS * _MS
+            and 90 * _MS <= at - recent[-2] <= 110 * _MS
+            and 190 * _MS <= at - recent[-4] <= 220 * _MS
+            and 71 * _MS <= recent[-1] - recent[-2] <= 91 * _MS
+        ):
+            request = self._cycle[(self._count - 2) % _CYCLE_SIZE]
+            following = self._cycle[self._count % _CYCLE_SIZE]
+            if _MODE_REPLIES.get(request) == frame[:8] and following[:3] in (
+                b"\x10\x80\0",
+                b"\x11\x80\0",
+            ):
+                self._trigger = at
+                self._closing_request = following
+                self._ready = True
+        recent.append(at)
 
 
 class DeliveryWindow:
@@ -448,24 +602,30 @@ class DeliveryWindow:
         self._delivery.expect(header)
         self._dispatch.expect(header)
 
-    def discard_unsent_read(self) -> None:
-        """Release only an untransmitted initial query, never a SET or readback."""
+    def discard_unsent_slot(self) -> None:
+        """Release only a reservation. Preserve the mandatory address after ACK."""
         for window in (self._delivery, self._dispatch):
             if (
                 not window.pending
-                or window._expected[0] != 0x12
                 or window._replied is not None
-                or window._readback is not None
+                or (
+                    not isinstance(window, ModeWindow)
+                    and (window._expected[0] != 0x12 or window._readback is not None)
+                )
             ):
-                raise ValueError("Not an unsent initial read")
+                raise ValueError("Not a deferrable slot")
             window._expected = None
         self._margin_ns = 0
         self._trigger_at = None
 
-    def restart_after_pause(self, now: float, delivered_at: float) -> bool:
+    def restart_after_pause(
+        self, now: float, delivered_at: float, data: bytes = b""
+    ) -> bool:
         """Rebuild both timing histories without losing byte or sequence checks."""
         if self.pending or not any(
-            w._last is not None and round(t * 1e9) - w._last > _MAX_GAP
+            w._last is not None
+            and round(t * 1e9) - w._last > _MAX_GAP
+            and not w._delayed_telemetry(data, round(t * 1e9))
             for w, t in ((self._delivery, delivered_at), (self._dispatch, now))
         ):
             return False
@@ -506,9 +666,11 @@ class DeliveryWindow:
         ):
             checked = None
         frames = self._dispatch._feed(data, now, checked)
-        if self._delivery.ready != self._dispatch.ready:
+        if self._delivery.ready != self._dispatch.ready and not isinstance(
+            self._delivery, ModeWindow
+        ):
             raise ValueError("Ambiguous BDE timing at reader dispatch")
-        if self._delivery.ready:
+        if self.ready:
             self._trigger_at = delivered_at
         if not self.pending:
             self._margin_ns = 0

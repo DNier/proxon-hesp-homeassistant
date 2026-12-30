@@ -45,7 +45,9 @@ async def test_no_set_after_change_and_no_old_conflict_on_noop(change, hass, sig
     assert status(hass).attributes["conflict"] == signal
     if signal == "mode":
         # Only the next rotation has a target received under fresh Comfort.
-        assert hass.states.is_state(change.entity, "unavailable")
+        switch = hass.states.get(change.entity)
+        assert switch.state == ("on" if change.before.boost else "off")
+        assert switch.attributes["write_blocked"]
         await change.rotation(change.before)
     if signal == "duration":
         # Regular cycles cannot resolve a direct 0195 conflict.

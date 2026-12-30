@@ -69,13 +69,15 @@ def bde_permissions(entry) -> frozenset[str]:
     return selected if selected and binding_matches(entry) else frozenset()
 
 
-def visible_controls(runtime, entry) -> frozenset[str]:
+def visible_controls(runtime, entry, *, for_display: bool = False) -> frozenset[str]:
     """Recheck the panel, grants and gateway before reporting HA controls."""
     if (
         entry is None
         or not runtime.bde_permissions
-        or runtime._bde_session.blocked
-        or runtime.clock.journal.blocked
+        or (
+            not for_display
+            and (runtime._bde_session.blocked or runtime.clock.journal.blocked)
+        )
         or getattr(entry, "runtime_data", None) is not runtime
         or (runtime.host, runtime.port)
         != (entry.data.get(CONF_HOST), entry.data.get(CONF_PORT))
@@ -176,6 +178,46 @@ def boost_feedback(runtime, active: bool | None, *, passive: bool = False) -> di
             if key != "status" and value is not None
         )
     return attrs
+
+
+def _reported_value(runtime, key: str) -> str | int | float | bool | None:
+    """Project fresh observations only. Never use this as a command baseline."""
+
+    def value(name: str):
+        reading = runtime.control_input(name)
+        return reading.value if reading is not None else None
+
+    mode = value("operating_mode")
+    if mode not in MODES.values():
+        return None
+    if key == "mode":
+        return runtime._bde_session.active_mode_readback() or mode
+    if mode == "off":
+        return None
+    if key == "target":
+        # A target received before the return to Comfort may belong to Eco.
+        if mode == "comfort" and not runtime._bde_session.comfort_target_ready:
+            return None
+        target = value("target_temperature")
+        return target if type(target) is float and target in BDE_TARGETS else None
+    if key == "eco_level" and mode in ECO_MODES:
+        # This select reports demand, never a stored program or regulator level.
+        level = value("fan_level")
+        if (
+            value("intensive_ventilation") is False
+            and type(level) is int
+            and level in ECO_LEVELS
+        ):
+            return level
+    if key in ("boost", "duration") and mode == "comfort":
+        active = value("intensive_ventilation")
+        if key == "boost":
+            return active if type(active) is bool else None
+        return (runtime.boost_status() or {}).get("preset_readback_minutes")
+    if key in ("ptc", "cooling") and key in PanelSettings(mode).menu_choices():
+        session = runtime._bde_session
+        return session.heat_readback() if key == "ptc" else session.cooling_readback()
+    return None
 
 
 def bde_current_value(runtime, key: str) -> str | int | float | bool | None:
@@ -302,18 +344,37 @@ class BdeControl(Entity):
     def available(self) -> bool:
         return self._current_value() is not None
 
+    @property
+    def extra_state_attributes(self):
+        if self._key == "mode" and self._runtime._bde_session.active_mode_readback():
+            return {"write_blocked": True, "source": "bde_readback"}
+        if self.available and self._command_type() is None:
+            return {"write_blocked": True}
+        return {}
+
     def _current_value(self) -> str | int | float | bool | None:
-        runtime = self._runtime
+        if not self._granted(for_display=True):
+            return None
+        return _reported_value(self._runtime, self._key)
+
+    def _command_type(self) -> type | None:
+        """Check command prerequisites independently of the displayed value."""
         if not self._granted():
             return None
-        return bde_current_value(runtime, self._key)
+        # The panel allows explicit Yes/No for heat elements without a
+        # current readback. A displayed value alone never authorizes a SET.
+        if self._key == "ptc":
+            return bool if permission_ready(self._runtime, self._key) else None
+        baseline = bde_current_value(self._runtime, self._key)
+        return type(baseline) if baseline is not None else None
 
-    def _granted(self) -> bool:
+    def _granted(self, *, for_display: bool = False) -> bool:
         runtime = self._runtime
         return not (
             self._retired
             or not self.enabled
-            or control_group(self._key) not in visible_controls(runtime, self._entry)
+            or control_group(self._key)
+            not in visible_controls(runtime, self._entry, for_display=for_display)
         )
 
     @staticmethod
@@ -327,11 +388,11 @@ class BdeControl(Entity):
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="bde_control_blocked"
             )
-        current = self._current_value()
+        expected = self._command_type()
         # A queued call can still hold the previous entity instance before
         # HA delivers the registry events for a disable and a re-enable.
         if (
-            (current is None and not (self._key == "ptc" and self.available))
+            expected is None
             or self.registry_entry is None
             or er.async_get(self._runtime.hass).async_get(self.entity_id)
             is not self.registry_entry
@@ -339,7 +400,7 @@ class BdeControl(Entity):
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="bde_control_unavailable"
             )
-        if type(value) is not (bool if self._key == "ptc" else type(current)):
+        if type(value) is not expected:
             raise self._invalid_value()
         # Only the session knows whether a contrary command is still pending.
         await self._runtime.async_bde_control(self._key, value, context=self._context)

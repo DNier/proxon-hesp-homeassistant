@@ -51,6 +51,39 @@ async def assert_refused(runtime, key, value):
     assert runtime._bde_session.command_status() == ("idle", None)
 
 
+async def test_unmapped_valves_block_writes_but_keep_observed_states(hass, controls):
+    runtime, entities, receive = controls
+    mode = entities["mode"]
+    start = hass.states.get(mode).last_changed
+    for at, word in enumerate(("67000000", "47000000"), 101):
+        await receive(at, frame("224000", 0x6C, bytes.fromhex(word)))
+        for key, expected in (
+            ("mode", "comfort"),
+            ("target", "21.0"),
+            ("boost", "off"),
+        ):
+            observed = hass.states.get(entities[key])
+            assert observed.state == expected
+            assert observed.attributes["write_blocked"] is True
+        with pytest.raises(HomeAssistantError) as error:
+            await hass.services.async_call(
+                "select",
+                "select_option",
+                {"entity_id": mode, "option": "eco_winter"},
+                blocking=True,
+            )
+        assert error.value.translation_key == "bde_control_unavailable"
+    await receive(103, frame("224000", 0x6C, bytes.fromhex("27000000")))
+    assert hass.states.get(mode).last_changed == start
+    assert "write_blocked" not in hass.states.get(mode).attributes
+    await receive(104, None)
+    assert not runtime.connected
+    assert all(
+        hass.states.is_state(entities[key], "unavailable")
+        for key in ("mode", "target", "boost")
+    )
+
+
 @pytest.mark.parametrize("batch", [False, True], ids=["separate", "same-receive"])
 @pytest.mark.parametrize(
     ("valid", "invalid"),
@@ -83,23 +116,32 @@ async def test_last_validated_sample_controls_availability(
     runtime, entities, receive = controls
     assert hass.states.is_state(entities["target"], "21.0")
     await receive(101, valid + invalid if batch else invalid)
-    assert hass.states.is_state(entities["target"], "unavailable")
+    if invalid == BAD_MODE or valid == TARGET:
+        assert hass.states.is_state(entities["target"], "unavailable")
+    else:
+        assert hass.states.is_state(entities["target"], "21.0")
+        assert hass.states.get(entities["target"]).attributes["write_blocked"] is True
     await assert_refused(runtime, "target", 21.0)  # No false "unchanged".
     await assert_refused(runtime, "target", 20.5)
-    if invalid == BAD_ROOM:
-        # The room measurement is an extra prerequisite only for temperature.
-        assert hass.states.is_state(entities["boost"], "off")
-        assert hass.states.is_state(entities["mode"], "comfort")
-    else:
+    if invalid == BAD_MODE:
         assert hass.states.is_state(entities["boost"], "unavailable")
         assert hass.states.is_state(entities["mode"], "unavailable")
+    else:
+        assert hass.states.is_state(entities["boost"], "off")
+        assert hass.states.is_state(entities["mode"], "comfort")
+        for key in ("boost", "mode"):
+            assert hass.states.get(entities[key]).attributes.get(
+                "write_blocked", False
+            ) is (invalid != BAD_ROOM)
+    if invalid != BAD_ROOM:
         await assert_refused(runtime, "boost", False)
         await assert_refused(runtime, "boost", True)
         await assert_refused(runtime, "mode", "comfort")
     await receive(102, valid)
     if invalid == BAD_MODE:
         # A fresh mode cannot assign an older 0227 to Comfort.
-        assert hass.states.is_state(entities["boost"], "unavailable")
+        assert hass.states.is_state(entities["boost"], "off")
+        assert hass.states.get(entities["boost"]).attributes["write_blocked"] is True
         await assert_refused(runtime, "boost", False)
         await assert_refused(runtime, "boost", True)
         assert hass.states.is_state(entities["mode"], "comfort")
@@ -123,16 +165,20 @@ async def test_independent_inputs_need_their_own_replacement(hass, controls):
     assert runtime.get("target_temperature").value == 21.0
     # A direct read of 0194 must never stand in for the missing cyclic 0227.
     await receive(102, reply(0x0194, 21.0) + STOPPED)
-    assert hass.states.is_state(entities["boost"], "unavailable")
+    assert hass.states.is_state(entities["target"], "unavailable")
+    assert hass.states.is_state(entities["boost"], "off")
+    assert hass.states.get(entities["boost"]).attributes["write_blocked"] is True
     await receive(103, TARGET)
     assert hass.states.is_state(entities["boost"], "off")
-    assert hass.states.is_state(entities["target"], "unavailable")
+    assert hass.states.is_state(entities["target"], "21.0")
+    assert hass.states.get(entities["target"]).attributes["write_blocked"] is True
     await assert_refused(runtime, "target", 20.5)
     assert runtime.diagnostics()["bde_controls"]["rejected_inputs"] == [
         "room_temperature"
     ]
     await receive(104, BAD_ROOM + ROOM)
     assert "rejected_inputs" not in runtime.diagnostics()["bde_controls"]
+    assert "write_blocked" not in hass.states.get(entities["target"]).attributes
     assert hass.states.is_state(entities["target"], "21.0")
 
 
@@ -160,7 +206,8 @@ async def test_invalid_common_input_also_inhibits_eco(hass, controls, invalid, v
     runtime, entities, receive = controls
     assert hass.states.is_state(entities["eco_level"], "3")
     await receive(101, invalid)
-    assert hass.states.is_state(entities["eco_level"], "unavailable")
+    assert hass.states.is_state(entities["eco_level"], "3")
+    assert hass.states.get(entities["eco_level"]).attributes["write_blocked"] is True
     await assert_refused(runtime, "eco_level", 2)
     await receive(102, valid)
     assert hass.states.is_state(entities["eco_level"], "3")

@@ -95,6 +95,7 @@ def test_status_detail_labels_cover_all_supported_values(name):
             "pending_input",
             "transport_not_ready",
             "time_budget",
+            "no_window",
         },
         "refusal_reason": {
             "duration",

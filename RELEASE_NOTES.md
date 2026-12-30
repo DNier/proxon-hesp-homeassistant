@@ -3,6 +3,13 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 1.0.2 – Schnellere Betriebsartwechsel an der P2
+
+- **Betriebsart.** Bei einem reinen Moduswechsel liest Home Assistant die Betriebsart, schreibt sie einmal und liest sie direkt zurück. Damit entfallen sechs Leseabfragen. Wer gleichzeitig eine Freigabe ändert, behält den Vergleich der gespeicherten Freigaben.
+- **Rückmeldung.** Der Wähler zeigt die vom BDE zurückgelesene Betriebsart sofort an. Die Bestätigung über die regulären Meldungen läuft im Hintergrund. Für abhängige Schritte können Automationen mit `proxon_hesp.require_bde_result` auf das endgültige Ergebnis warten. Gesendete Stellbefehle werden bei fehlender Bestätigung nicht wiederholt.
+- **Luftstromkarte und Verlauf.** Aktuelle P2-Werte bleiben bei vorübergehender Bediensperre sichtbar. Die Karte kennzeichnet gesperrte Bedienelemente mit einem Schloss. Bei Verbindungsverlust oder veralteten Daten bleibt die Anzeige „Nicht verfügbar“.
+- **Update.** Vor dem Neustart [Aufnahmen sichern](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/docs/CONTROL_UPGRADE.md#vor-dem-neuladen). Nach dem Update Home Assistant neu starten und das Dashboard neu laden. Die bisherigen Einstellungen bleiben erhalten.
+
 ## 1.0.1 – Bedienung in beiden Karten und zuverlässigere BDE-Sendefenster
 
 - **P2 mit BDE.** Wenn Home Assistant ein Sendefenster verpasst, kann die Integration vor dem ersten Senden das nächste geeignete Fenster nutzen. Sie prüft den aktuellen Zustand erneut. Bereits gesendete Befehle werden bei unklarer Antwort nicht automatisch wiederholt.

@@ -256,7 +256,8 @@ async def test_boost_waits_for_a_comfort_target_after_eco(hass, panel, old_targe
     )
     control = ids(hass)["boost"]
     # Even a 21 °C target in this batch precedes the return to Comfort.
-    assert hass.states.get(control).state == "unavailable"
+    assert hass.states.get(control).state == "off"
+    assert hass.states.get(control).attributes["write_blocked"]
     previous = Context()
     with pytest.raises(HomeAssistantError):
         await panel.session.runtime.async_bde_control("boost", False, context=previous)

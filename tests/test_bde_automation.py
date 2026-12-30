@@ -136,7 +136,8 @@ async def test_script_waits_for_its_own_confirmation(
         if reversal:
             assert command_state(hass) == ("unconfirmed", "boost")
             assert session.blocked
-            assert hass.states.is_state(ids(hass)["boost"], "unavailable")
+            switch = hass.states.get(ids(hass)["boost"])
+            assert switch.state == opposite and switch.attributes["write_blocked"]
             return
 
         # A previous success must not let the next step run if HA would skip

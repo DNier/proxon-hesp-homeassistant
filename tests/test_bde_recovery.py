@@ -183,7 +183,8 @@ async def restart(
     elif revoked:
         assert not any(ids(hass).values())
     else:
-        assert hass.states.is_state(ids(hass)["boost"], "unavailable")
+        switch = hass.states.get(ids(hass)["boost"])
+        assert switch.state == "off" and switch.attributes["write_blocked"]
 
     def feed(*frames):
         for raw in frames:
@@ -345,6 +346,13 @@ async def test_revoked_controls_need_three_new_cycles_after_identity_conflict(
         ("boost", True, False, ECO2, False),
         ("boost", False, True, ECO3, False),
         ("mode", "eco_winter", "comfort", ECO3, "eco_winter"),
+        (
+            "mode",
+            "eco_winter",
+            "comfort",
+            replace(ECO3, level=1, controller=3),
+            "eco_winter",
+        ),
         ("target", 20.5, 21.0, COOLER, 20.5),
         ("target", 20.5, 21.0, replace(COMFORT, target=22.0), 22.0),
     ],

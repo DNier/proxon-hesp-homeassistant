@@ -205,7 +205,7 @@ async def test_restart_uses_off_and_preserves_outcome(
     "key, value, previous",
     [("mode", "eco_winter", "comfort"), ("target", 20.5, 21.0), ("eco_level", 2, 3)],
 )
-async def test_context_never_unlocks_another_operation(
+async def test_only_independent_mode_reports_can_resolve_other_operations(
     hass, monkeypatch, tmp_path, key, value, previous
 ):
     async with restart(hass, monkeypatch, tmp_path, key, value, previous) as (
@@ -214,10 +214,21 @@ async def test_context_never_unlocks_another_operation(
         issue,
         clock,
     ):
+        original = session.journal.record
         feed(*(rotation() * 4), TRIGGER)
         await hass.async_block_till_done()
         assert session._recovery.stable(clock.now) is None
-        assert session.blocked and issue() is not None
+        assert session.attempted == session.confirmed == session.sent_bytes == 0
+        if key == "mode":
+            # 020A independently establishes the current mode, never the old SET.
+            assert not session.blocked and issue() is None
+            assert command_state(hass) == ("reconciled", key)
+            assert session.journal.record == replace(
+                original, resolution="passive", observed="comfort"
+            )
+            assert session.journal.record.status == "unconfirmed"
+        else:
+            assert session.blocked and issue() is not None
 
 
 @pytest.mark.parametrize("pin", [None, "bad"])

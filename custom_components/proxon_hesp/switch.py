@@ -12,7 +12,6 @@ from homeassistant.util import dt as dt_util
 from .bde_controls import (
     BdeControl,
     boost_feedback,
-    permission_ready,
     setup_bde_controls,
 )
 from .const import (
@@ -63,7 +62,10 @@ class BdeBoost(BdeControl, SwitchEntity):
     @property
     def extra_state_attributes(self):
         """Share the existing countdown, even when the timer sensors are disabled."""
-        return boost_feedback(self._runtime, self.is_on)
+        return {
+            **super().extra_state_attributes,
+            **boost_feedback(self._runtime, self.is_on),
+        }
 
     async def async_turn_on(self, **kwargs):
         await self._async_command(True)
@@ -80,7 +82,7 @@ class BdeHeatPermission(BdeControl, SwitchEntity):
 
     @property
     def available(self):
-        return self._granted() and permission_ready(self._runtime, self._key)
+        return super().available or self._command_type() is not None
 
     @property
     def is_on(self):

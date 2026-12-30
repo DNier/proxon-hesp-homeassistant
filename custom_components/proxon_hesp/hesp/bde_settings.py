@@ -2,11 +2,12 @@
 
 import math
 import struct
+from collections import deque
 
-from .bde_feedback import NORMAL_VALVES, operating_context
+from .bde_feedback import NORMAL_VALVES, cyclic_sample, operating_context
 from .bde_mode import PanelSettings
 from .bde_transaction import TIMEOUT, BdeTransaction, FeedbackMismatch, _Step
-from .bde_window import BdeWindow, DeliveryWindow
+from .bde_window import BdeWindow, DeliveryWindow, ModeWindow
 from .decoder import BDE_TARGETS, MODES
 
 _MODE, _TARGET, _COOL, _HEAT, _COPY = 0x0191, 0x0194, 0x022A, 0x023F, 0x028F
@@ -85,12 +86,69 @@ class _Delivery(DeliveryWindow):
     _window = _SettingsWindow
 
 
+class _PanelWindow(_SettingsWindow):
+    _allow_delayed_telemetry = True
+
+
+class _PanelDelivery(DeliveryWindow):
+    _window = _PanelWindow
+
+
+class _ModeWindow(ModeWindow):
+    _replies = _SettingsWindow._replies
+
+
+class ModeStream(DeliveryWindow):
+    """Carry passive sequence and current reports, never a send reservation."""
+
+    _window = _ModeWindow
+
+    def __init__(self):
+        super().__init__()
+        self.samples = {}
+        self._modes = deque(maxlen=3)
+
+    def stable_mode(self, now):
+        """Reconcile only 020A, independently of demand and forced fan stage."""
+        if len(self._modes) != 3 or not self.at_frame_boundary:
+            return None
+        values = {row[0] for row in self._modes}
+        if len(values) != 1:
+            return None
+        for column in (1, 2):
+            a, b, c = (row[column] for row in self._modes)
+            if not (
+                4.75 <= b - a <= 5.05 and 4.75 <= c - b <= 5.05 and 0 <= now - c < 5.05
+            ):
+                return None
+        return MODES.get(int.from_bytes(self._modes[-1][0], "little"))
+
+    def observe(self, data, now, delivered_at):
+        if self.restart_after_pause(now, delivered_at, data):
+            self.samples.clear()
+            self._modes.clear()
+        self.feed(data, now, delivered_at)
+
+    def feed(self, data, now, delivered_at):
+        """Continue observing regular reports while a mode change owns the stream."""
+        frames = super().feed(data, now, delivered_at)
+        for frame in frames:
+            sample = cyclic_sample(frame)
+            if sample and sample[0] in ("mode", "boost"):
+                self.samples[sample[0]] = (sample[1], delivered_at)
+                if sample[0] == "mode":
+                    if frame == data and 0 <= now - delivered_at < 0.1:
+                        self._modes.append((sample[1], delivered_at, now))
+                    else:
+                        self._modes.clear()
+        return frames
+
+
 class PanelChange(BdeTransaction):
     """Compare stored choices separately from heat output or fan activity.
 
-    Never synthesize a permission from the menu. A mode change sends 0191
-    alone, compares both stored choices across it and stops on a difference.
-    Only a separate, explicitly authorized step can change a permission.
+    A standalone mode change only accesses 0191. A combined change also
+    compares both stored permissions before applying explicit choices.
     """
 
     _delivery_window = _Delivery
@@ -140,8 +198,13 @@ class PanelChange(BdeTransaction):
             ):
                 raise ValueError("Invalid mode change")
             self._final["mode"] = _word(_CODES[requested])
-            # Read 0191 last to veto a local change immediately before SET.
-            flags = [_Step(dp, bytes(2)) for dp in (_COOL, _HEAT, _COPY)]
+            # A combined operation passes a retention map, initially empty.
+            # Keep 0191 immediately before SET to veto a local change.
+            flags = (
+                [_Step(dp, bytes(2)) for dp in (_COOL, _HEAT, _COPY)]
+                if retained is not None
+                else []
+            )
             self._steps = [
                 *flags,
                 context,
@@ -179,7 +242,30 @@ class PanelChange(BdeTransaction):
                 )
         else:
             raise ValueError("Unknown panel setting")
+        if key in ("mode", "target"):
+            self._delivery_window = _PanelDelivery
         self._start_window(started)
+
+    mode_readback: tuple[str, float] | None = None
+
+    def completed_mode_stream(self) -> ModeStream | None:
+        """Only return a verified cycle with no outstanding reply reservation."""
+        if self.rolling_mode and self.confirmed and not self._gate.pending:
+            return self._gate
+        return None
+
+    def use_mode_stream(self, stream, now):
+        """Take over the same connection only after journal reservation."""
+        if self.key != "mode" or stream.pending or not stream.at_frame_boundary:
+            raise ValueError("Invalid mode stream")
+        self.rolling_mode = True
+        self._gate = stream
+        for key, (value, received) in stream.samples.items():
+            if 0 <= now - received <= 5.5:
+                if value != self._initial[key]:
+                    raise FeedbackMismatch(key)
+                self._counts[key] = 1
+                self._observed[key] = received
 
     # An unchanged Eco selection can authorize a dependent HA automation.
     # A fresh contradictory 0196 or a broken selection invalidates the receipt.
@@ -189,6 +275,11 @@ class PanelChange(BdeTransaction):
         return self.eco_selection is not None
 
     def _sample(self, frame):
+        if self.rolling_mode and self.write_attempted:
+            # Valve operation can change as a consequence of 0191. After
+            # this single SET only reads remain. Keep the 020A and 01F8 veto.
+            sample = cyclic_sample(frame)
+            return sample if sample and sample[0] in self._initial else None
         if frame.startswith(_REPORT) and "cooling" in self._initial:
             return "cooling", frame[8:-2]
         sample = super()._sample(frame)
@@ -219,7 +310,21 @@ class PanelChange(BdeTransaction):
 
     def _matches_reply(self, point, frame):
         if point not in _FLAGS or self._steps[0].write:
-            return super()._matches_reply(point, frame)
+            match = super()._matches_reply(point, frame)
+            if (
+                match
+                and self.rolling_mode
+                and point == _MODE
+                and self.write_attempted
+                and not self._steps[0].write
+            ):
+                # Release the selector on the solicited 0191 after the ACK.
+                # A confirmed journal receipt still requires 020A and 01F8.
+                self.mode_readback = (
+                    MODES[int.from_bytes(frame[8:-2], "little")],
+                    self._previous,
+                )
+            return match
         key = _FLAGS[point]
         raw = frame[8:-2]
         if raw not in (bytes(2), b"\1\0"):

@@ -27,7 +27,11 @@ async def test_target_never_uses_an_observation_from_the_future(panel, point, va
     with pytest.raises(HomeAssistantError) as error:
         await panel.session.runtime.async_bde_control("target", 21.0)
     assert error.value.translation_key == "bde_control_unavailable"
-    assert panel.state() == "unavailable"
+    if point == 0x0227:
+        assert panel.state() == "unavailable"
+    else:
+        assert panel.state() == "21.0"
+        assert panel.hass.states.get(panel.entity).attributes["write_blocked"]
     await panel.receive(102, sample)
     assert panel.state() == "21.0"
     panel.writer.write.assert_not_called()

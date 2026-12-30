@@ -283,9 +283,9 @@ async def test_native_commands_use_only_passive_state_and_do_not_predict_success
         assert states()[3] == "off"
         panel_state(runtime, boost=True, requested=4)
         assert states() == [
+            "comfort",
             "unavailable",
-            "unavailable",
-            "unavailable",
+            "21.0",
             "on",
             "unavailable",
             "unavailable",
@@ -436,8 +436,9 @@ async def test_missing_context_or_permission_refuses_even_stale_calls(hass, fram
         ]:
             panel_state(runtime, **state)
             assert all(
-                hass.states.is_state(entity, "unavailable")
-                for entity in ids(hass).values()
+                entity.state == "unavailable"
+                or entity.attributes.get("write_blocked") is True
+                for entity in map(hass.states.get, ids(hass).values())
             )
             with pytest.raises(HomeAssistantError):
                 await switch.async_turn_on()
@@ -466,7 +467,8 @@ async def test_expired_compressor_sample_blocks_even_before_the_ha_sweep(hass, f
         assert mode.available
         key = "compressor_rpm"
         runtime.values[key] = (Reading(key, 0.0), time.monotonic() - c.STALE_SECONDS)
-        assert not mode.available
+        assert mode.current_option == "comfort"
+        assert mode.extra_state_attributes["write_blocked"] is True
         with pytest.raises(HomeAssistantError):
             await mode.async_select_option("eco_winter")
         command.assert_not_awaited()

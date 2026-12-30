@@ -208,9 +208,11 @@ async def test_local_eco_takeover_after_restart_never_replays_a_boost(
         assert attrs["requested_level"] == attrs["controller_level"] == 2
         # A local return to Comfort needs its own fresh Comfort target.
         await receive(115, b"".join(cycle(COMFORT)))
-        assert hass.states.is_state(switch, "unavailable")
+        assert hass.states.is_state(switch, "off")
+        assert hass.states.get(switch).attributes["write_blocked"]
         await receive(120, b"".join(cycle(COMFORT)))
         assert hass.states.is_state(switch, "off")
+        assert "write_blocked" not in hass.states.get(switch).attributes
         assert hass.states.get(active).attributes["remaining_minutes"] == 0
         assert "operating_limit" not in hass.states.get(active).attributes
         assert (
@@ -290,7 +292,12 @@ async def test_incomplete_confirmation_keeps_the_interlock(change, hass, conflic
         for _ in range(3):
             await change.rotation(change.lagging)
     await change.rejected("readback" if conflict == "readback" else "cyclic_values")
-    assert hass.states.is_state(change.entity, "unavailable")
+    if conflict == "disconnect":
+        assert hass.states.is_state(change.entity, "unavailable")
+    else:
+        observed = change.before if conflict == "panel" else change.after
+        assert hass.states.is_state(change.entity, "on" if observed.boost else "off")
+        assert hass.states.get(change.entity).attributes["write_blocked"]
 
 
 @pytest.mark.parametrize("outcome", ["reversed", "delayed", "missing_drive"])
@@ -354,7 +361,8 @@ async def test_same_block_return_to_target_cannot_hide_panel_change(
     assert rt.get("intensive_ventilation").value is change.after.boost
     assert rt.get("fan_level").value == change.after.level
     assert rt.boost_status()["remaining_minutes"] == (None if change.after.boost else 0)
-    assert hass.states.is_state(change.entity, "unavailable")
+    assert hass.states.is_state(change.entity, "on" if change.after.boost else "off")
+    assert hass.states.get(change.entity).attributes["write_blocked"]
 
 
 async def test_return_to_target_inside_direct_readback_is_ambiguous(change):

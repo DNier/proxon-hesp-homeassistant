@@ -165,7 +165,8 @@
               "timing_order": "Empfangszeiten widersprechen sich",
               "pending_input": "Weitere Daten warten auf Verarbeitung",
               "transport_not_ready": "Verbindung nicht sendebereit",
-              "time_budget": "Zeitfenster oder verbleibende Zeit nicht ausreichend"
+              "time_budget": "Zeitfenster oder verbleibende Zeit nicht ausreichend",
+              "no_window": "Kein passendes Zeitfenster für die erste Abfrage"
             }
           },
           "missing_confirmation": {
@@ -1312,7 +1313,7 @@
     },
     "set_bde_mode": {
       "name": "BDE-Betriebsart und Freigaben prüfen und anwenden",
-      "description": "Ändert nur ausgewählte Einstellungen. Prüft den Zielmodus und liest die Freigaben vor und nach dem Wechsel aus. Bei Widersprüchen stoppen weitere Schritte.",
+      "description": "Ändert nur ausgewählte Einstellungen. Prüft den Zielmodus. Bei Auswahl einer Freigabe vergleicht HA auch die gespeicherten Freigaben. Bei Widersprüchen stoppen weitere Schritte.",
       "fields": {
         "config_entry_id": {
           "name": "P2-Eintrag"
@@ -1511,7 +1512,10 @@
       "message": "Dieser Wert ist für die BDE-Bedienung nicht freigegeben."
     },
     "bde_control_busy": {
-      "message": "Die BDE-Bedienung ist belegt oder gesperrt. Es wurde kein weiterer Befehl gestartet."
+      "message": "Die BDE-Bedienung ist belegt oder gesperrt. Prüfe den BDE-Auftragsstatus. Home Assistant hat keinen weiteren Auftrag gestartet."
+    },
+    "bde_control_no_window": {
+      "message": "Für die erste Abfrage blieb kein passendes Zeitfenster. Home Assistant hat nichts ans BDE gesendet."
     },
     "bde_control_aborted": {
       "message": "Zeitfenster oder Gerätezustand passten nicht. Es wurde kein Stellbefehl gesendet. Der BDE-Auftragsstatus zeigt erkannte Abweichungen."
