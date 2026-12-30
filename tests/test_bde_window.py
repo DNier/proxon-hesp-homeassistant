@@ -183,13 +183,24 @@ def test_telemetry_value_changes_without_changing_identity(qualified, cycle):
 
 
 @pytest.mark.parametrize("delta", [-0.015, 0.016])
-@pytest.mark.parametrize("index", [99, 197, 295, 292, 390, 391, 392])
-def test_three_consistent_intervals_and_pristine_lead_ins(cycle, delta, index):
+@pytest.mark.parametrize("index", [99, 197, 295, 390, 391, 392])
+def test_three_consistent_intervals_and_pristine_current_lead(cycle, delta, index):
     gate = BdeWindow()
     _feed(gate, cycle, 0, index)
     gate.feed(cycle[index % 98], _time(index) + delta)
     _feed(gate, cycle, index + 1, 393)
     assert not gate.ready
+
+
+def test_short_lead_skips_only_its_own_slot(cycle):
+    gate = BdeWindow()
+    _feed(gate, cycle, 0, 391)
+    # 12 ms to the trigger, then an isolated 80 ms gap as recorded in HA.
+    gate.feed(REQUEST, _time(391) + 0.008)
+    gate.feed(TRIGGER, _time(392))
+    assert not gate.ready
+    _feed(gate, cycle, 393, 491)
+    assert gate.ready
 
 
 def test_drift_between_otherwise_clean_slots(cycle):
@@ -399,7 +410,8 @@ def test_pre_read_does_not_relax_subsequent_write_slot(qualified, cycle):
     qualified.feed(REPLY, _time(392) + 0.024)
     _feed(qualified, cycle, 393, 489)
     qualified.feed(REQUEST, _time(489) - 0.006)
-    _feed(qualified, cycle, 490, 589)
+    # Check the SET at the spoiled trigger itself, before the next clean one.
+    _feed(qualified, cycle, 490, 491)
     assert not qualified.ready
     with pytest.raises(ValueError, match="qualified"):
         qualified.expect(ACK[:8])

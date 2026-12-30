@@ -1044,7 +1044,7 @@ Der Wert 31 aus dem [FWT-Beispiel](https://gist.github.com/mkneppe/71c6040ef9a59
 liegt außerhalb dieses Menüs. Die Angaben zum Menü belegen keinen
 Schreibvorgang auf der P2.
 
-Der [simulierte Auftrag](../custom_components/proxon_hesp/hesp/bde_preset.py)
+Der [Auftrag](../custom_components/proxon_hesp/hesp/bde_preset.py)
 liest die bisherige Vorwahl, stellt einmal nur `0195` und verlangt nach der
 Quittung eine eigene passende Antwort. Die zyklischen Werte müssen dazu
 weiterhin den gleichen Betriebszustand melden. Schalter und Vorwahl verwenden
@@ -1053,16 +1053,14 @@ Bedienteil zurückgelesenen Wert. Eine neue Vorwahl verändert die geschätzte
 Restzeit eines bereits begonnenen Laufs nicht.
 
 Im [isolierten HA-Aufbau](../tests/test_bde_preset.py) stehen alle 19 Werte
-zur Auswahl. Über die direkte BDE-Antwort auf der P2 sind bislang nur 30
-Minuten lesend bestätigt. Deshalb erscheint dort noch kein einstellbares Zahlenfeld.
+zur Auswahl. An der P2 ist die Änderung
+[30 → 35 → 30 Minuten](#vorwahl-über-home-assistant-am-30-dezember-2026)
+über HA bestätigt. Die passive Auswertung erkennt diese beiden Vorwahlen.
 Ein unterbrochener Auftrag wird nach einem Neustart nicht wiederholt.
 Die zyklische Lüftermeldung allein bestätigt keine gespeicherte Vorwahl.
 
-Als nächste Gegenprobe in Komfort bei ausgeschalteter Intensivlüftung am
-BDE die Vorwahl 30 → 35 → 30 mit den jeweiligen Direktantworten vergleichen.
 Die Sichtbeobachtung beim Wechsel von 120 auf 30 Minuten ist weiter unten
-beschrieben. Für HA fehlt die Bestätigung der Schreibcodierung. Eine
-Änderung der Vorwahl im simulierten HA löst weder Start noch Stopp aus.
+beschrieben. Eine Änderung der Vorwahl löst weder Start noch Stopp aus.
 Die Anzeige trennt einen unbestätigten Code aus dem BDE-Menü von der
 bestätigten Vorwahl und verwendet ihn nicht für die Restzeit.
 
@@ -1441,6 +1439,76 @@ mit 5 ms in der Mitte des Intervalls. Bei einer Einzelabfrage kann HA
 ein bereits verspätetes Fenster vor der Reservierung auslassen. Die
 Gesamtfrist bleibt bestehen. Einen versendeten Befehl wiederholt HA
 nicht automatisch.
+
+### Verpasste Fenster vor der ersten Anfrage
+
+Nach 1.0.0 plant HA das Aufwachen des Timers eine Millisekunde vor
+Beginn des erlaubten Intervalls ein. Bis dahin gibt der Auftrag bei
+jedem Durchlauf die Kontrolle an HA zurück. Die Prüfung unmittelbar
+vor der Übergabe an den Adapter lässt weiterhin nur 4 bis unter 6 ms
+nach der Reservierung zu. Die Reservierung selbst muss innerhalb von
+1,5 ms erfolgen.
+
+In einer passiven Messung entfielen von 1,534 ms bereits 1,185 ms auf
+die Zeit seit der letzten Beobachtung eines leeren Eingangs. Deshalb
+prüft HA bei einem aktiven Auftrag den Eingang zwischen 14 und 24 ms
+nach der Anfrage 02D9 in jedem Durchlauf der Ereignisschleife. Die
+Prüfung endet mit dem ersten Eingang und liest selbst keine Bytes.
+Im passiven Betrieb läuft diese engere Abtastung nicht.
+
+Solange HA noch kein Byte des Auftrags gesendet hat, darf es bei einer
+Zeitüberschreitung das ungenutzte Fenster verwerfen. Nach einer Pause
+über 350 ms müssen beide Zeitmessungen und die regelmäßigen Zustandswerte
+neu zusammenpassen. Die Prüfung der Telegrammfolge läuft dabei weiter.
+Der Auftrag behält seine ursprüngliche Frist von 90 Sekunden.
+`skipped_initial_slots` zählt verworfene Reservierungen seit dem Start.
+
+Bei einer Einzelabfrage von Betriebsart, Stufe oder Intensivdauer braucht
+HA nur Zeit für die Direktantwort und den Abschluss mit 02DF. Die
+22 Sekunden Reserve für die Bestätigung eines Stellbefehls gelten
+weiterhin für Schreibaufträge einschließlich ihrer Vorabfragen.
+
+Am 30. Dezember maß HA vor einer Antwort auf 02D9 nur 11,9 ms.
+Der Vorlauf war zu kurz, die anschließende Pause bis 02DF mit 80 ms
+dagegen regulär. Im aufgezeichneten 90-Sekunden-Auftrag verhinderte
+die Forderung nach drei aufeinanderfolgenden fehlerfreien Vorläufen
+jede Vorabfrage. Bei der Wiedergabe passen die Vorläufe nach 19,3 und
+24,2 Sekunden. Die gebündelten Telegramme nach 29,1 Sekunden bleiben
+ungeeignet. Das sind mögliche Zeitfenster im Mitschnitt.
+
+HA prüft den Vorlauf deshalb für das jeweils aktuelle Fenster. Auf
+beiden Zeitachsen müssen die vier vorausgehenden Telegramme und der
+Auslöser einzeln mit passenden Abständen eintreffen. Die letzten drei
+abgeschlossenen Pausen zwischen 02D9 und 02DF müssen weiterhin regulär
+sein. Ein Paket mit mehreren Telegrammen liefert keinen Vorlauf.
+Enthält es eine der beiden Pausengrenzen, beginnt die Zählung neu.
+
+Ab der ersten gesendeten Anfrage gelten die bisherigen Antwortfristen.
+Eine fehlende Antwort, eine geänderte Bedienvorgabe oder ein
+Verbindungsabbruch löst keine Wiederholung aus.
+
+### Vorwahl über Home Assistant am 30. Dezember 2026
+
+Am P2-Referenzgerät in Komfort blieb die Intensivlüftung ausgeschaltet.
+HA änderte nur die Vorwahl. Die Antworten kamen direkt vom BDE.
+
+| Vorgang | Vorabfrage 124000/0195 | Quittung 13C000/0195 | Rücklesung 124000/0195 |
+| --- | --- | --- | --- |
+| 30 auf 35 Minuten | `1e` | 11:48:56 MEZ | `23` um 11:49:01 |
+| 35 auf 30 Minuten | `23` | 11:50:29 MEZ | `1e` um 11:50:34 |
+
+Beim ersten Rückstellversuch war der Eingang bei Zustellung zuletzt vor
+2,438 ms leer. HA verwarf das Fenster und sendete keinen Stellbefehl.
+Eine neue Abfrage bestätigte die 35 Minuten vor der Rückstellung.
+
+Die anschließende Korrektur für diesen Fall wurde mit einem simulierten
+HA-Auftrag geprüft. Ist das lokale Zeitbudget bereits beim Einlesen des
+Auslösers erschöpft, kann HA vor der Reservierung eines Stellbefehls
+den nächsten Umlauf abwarten. Die direkte Vorabfrage bleibt höchstens
+11 Sekunden gültig. Eine weitere Rotation muss einschließlich der
+Bestätigungsreserve in die ursprünglichen Fristen passen. Ein Eingriff
+am BDE beendet den Auftrag. Die zusammenhängende Vergleichsfolge für
+die Wärmeelementfreigabe bleibt ausgenommen.
 
 ### Gruppierte Messmeldungen in Home Assistant
 

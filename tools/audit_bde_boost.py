@@ -27,7 +27,7 @@ from pathlib import Path
 
 from custom_components.proxon_hesp.boost_timing import RunPresets
 from custom_components.proxon_hesp.hesp.decoder import (
-    BDE_BOOST_MINUTES,
+    BDE_PRESET_READBACKS,
     decode_bde_boost,
     intensive_flag,
 )
@@ -38,6 +38,7 @@ from tools.inventory_capture import inventory
 # Passive continuity follows the 01F8 rotation even during quiet receives.
 # The active transaction's receive limit is independent of this audit.
 ROTATION_MS = 6_500
+OBSERVED_MINUTES = {f"observed_{value}": value for value in BDE_PRESET_READBACKS}
 PRESET_MS = 30_000
 
 
@@ -106,7 +107,9 @@ def _code(payload):
     if len(payload) != 2:
         return "invalid_length"
     value = int(payload, 16)
-    return "observed_30" if value == 30 else f"unconfirmed_{value}"
+    return (
+        f"observed_{value}" if value in BDE_PRESET_READBACKS else f"unconfirmed_{value}"
+    )
 
 
 def _intervals(first, last):
@@ -121,7 +124,7 @@ class _Run:
     preceding_off: dict
     first_on: dict
     before: str
-    dated_preset: bool
+    dated_preset: int | None
     samples: RunPresets = field(default_factory=RunPresets)
 
     def compare(self, last_on, first_off, split_signal, last_during):
@@ -141,9 +144,7 @@ class _Run:
                 strict=True,
             ):
                 bounds.append((low_us / 1_000_000, high_us / 1_000_000))
-        return self.samples.compare(
-            BDE_BOOST_MINUTES if self.dated_preset else None, None, bounds
-        )
+        return self.samples.compare(self.dated_preset, None, bounds)
 
 
 def _observe_code(previous, now, code):
@@ -258,14 +259,14 @@ def _scan(batch, counts, routes, runs, distinct, observations):
         if row["dp"] == 0x0195:
             routes[row["identity"]] += 1
             if row["header"] == "124000":
-                # Only one byte equal to 30 is supported by P2 evidence.
                 code = _code(row["payload_hex"])
-                known = code == "observed_30"
+                minutes = OBSERVED_MINUTES.get(code)
                 if split or now["size"] != size:
                     uncertain_preset = now["index"]
-                counts["bde_30min" if known else "bde_unmapped"] += 1
-                if known and utc is not None:
-                    distinct["bde_30min"].add(utc)
+                bucket = f"bde_{minutes}min" if minutes else "bde_unmapped"
+                counts[bucket] = counts.get(bucket, 0) + 1
+                if minutes and utc is not None:
+                    distinct.setdefault(bucket, set()).add(utc)
                 phase = "unassigned"
                 # Between a leading 019A and its matching 01F8, a preset
                 # belongs to neither the previous phase nor the next one.
@@ -288,9 +289,8 @@ def _scan(batch, counts, routes, runs, distinct, observations):
                     elif start is not None:
                         during = _observe_code(during, now, code)
                         start.samples.observe(
-                            BDE_BOOST_MINUTES
-                            if known
-                            and uncertain_preset < now["index"]
+                            minutes
+                            if uncertain_preset < now["index"]
                             and min(_intervals(start.first_on, now)) > 0
                             else None
                         )
@@ -334,8 +334,11 @@ def _scan(batch, counts, routes, runs, distinct, observations):
                 distinct["starts"].add(utc)
                 if candidate:
                     distinct["starts_with_30min_candidate"].add(utc)
-            dated = candidate and preset[0]["index"] > max(
-                split_signal, uncertain_preset
+            # Keep the historical 30-minute counters specific to that preset.
+            dated = (
+                OBSERVED_MINUTES.get(before)
+                if preset and preset[0]["index"] > max(split_signal, uncertain_preset)
+                else None
             )
             start = _Run(last, now, before, dated)
             preset = during = completed = None

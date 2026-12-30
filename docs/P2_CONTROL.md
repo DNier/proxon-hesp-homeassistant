@@ -66,10 +66,12 @@ zweiten Stellbefehl.
 Die P2 meldete alle fünf Betriebsarten über 020A. Direkte Wechsel zwischen
 Komfort und Eco Winter, Sollwerte von 20,5 und 21 °C und die Wärmeelemente
 über 023F mit Kontrolle an 028F wurden am Referenzgerät beobachtet.
-Die weiteren Moduscodes, die Daueränderung über 0195, die direkte
+Die weiteren Moduscodes, die direkte
 Kühlfreigabe über 022A sowie der Erhalt beider Freigaben beim Moduswechsel
 sind bisher in HA simuliert.
 HA las in Komfort die Betriebsart über 0191, die Vorwahl über 0195
 und die Kühlfreigabe über 022A. Die Rückmeldung 022C zur Kühlung ist
-ein eigener Messwert. Bei einem abgebrochenen Versuch zur Änderung der
-Dauer blieb der Zähler für gesendete Stellbefehle auf null.
+ein eigener Messwert. Mit der lokalen Zeitfensterkorrektur nach 1.0.0
+änderte HA die [Vorwahl von 30 auf 35 Minuten und zurück](P2_CONTROL_QUALIFICATION.md#vorwahl-über-home-assistant-am-30-dezember-2026).
+Das BDE bestätigte beide Werte durch direkte Rücklesung. Die
+Intensivlüftung blieb ausgeschaltet.

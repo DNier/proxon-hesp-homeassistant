@@ -5,6 +5,20 @@ und die [Speicherkarte](../custom_components/proxon_hesp/frontend/proxon-t300-ca
 Das persönliche Raumklima-Dashboard, Diagramme und die Zuordnung der eigenen
 Raumkarten bleiben in Home Assistant.
 
+## Bedienung
+
+Die Karten ordnen die HA-Bedienelemente über Gerät, Integration, Domäne und
+Übersetzungsschlüssel zu. Ein Messwert öffnet weiterhin seinen Sensor.
+Der Schalter oder das Zahlenfeld daneben kann denselben Schlüssel tragen.
+Die Bedienung öffnet den nativen HA-Dialog der zugehörigen Entität.
+Ein unbekannter Zustand gilt nie als „Aus“.
+
+Nur ein ausdrücklicher Tipp auf **Auslesen** ruft bei der P2
+`read_bde_boost_preset` oder `read_bde_permissions` auf. Öffnen,
+Aufklappen und Aktualisieren der Karte lösen keine Abfrage aus.
+`hide_controls: true` blendet die Bedienung dieser Karte aus.
+Die Bedienrechte verwaltet weiterhin der Integrationseintrag.
+
 ## Was als aktuell gilt
 
 | Eingang | Erwartung |

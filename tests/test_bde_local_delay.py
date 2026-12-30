@@ -37,6 +37,8 @@ async def test_time_before_callback_and_in_queue_share_one_budget(
     change, monkeypatch, age, queue, permitted
 ):
     at = await prepare(change)
+    # Verify the handoff on the final possible SET opportunity.
+    change.session._action.deadline = at + 23
     lead = change.session._lead
     sample(lead, monkeypatch, at - age)
     assert lead.empty_at == at - age
@@ -87,6 +89,9 @@ async def test_readable_socket_keeps_the_earlier_sample(change, monkeypatch):
         sample(lead, monkeypatch, at - 0.0001)
         assert lead.empty_at == at - 0.002
     await change.receive(at, TRIGGER)
+    assert change.writer.write.call_args_list == change.expected
+    assert not change.session._action.write_attempted
+    change.session.abort()
     await change.rejected()
 
 

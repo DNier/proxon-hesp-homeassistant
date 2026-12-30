@@ -41,13 +41,16 @@ little-endian order unless stated otherwise.
 | Bypass switching state | 0160 / C / 1 | Boolean, 00 or 01 | Reported switching state; not measured flap position |
 | Intensive ventilation active | 01F8 / P / 4 | Bit 6 of uint32 | Activation, automatic end and manual-level-4 counterexample checked; other bits ignored |
 | BDE intensive ventilation readback | 019A / `124000` / 1 | Boolean, 00 or 01 | [Reference P2 in Comfort](BDE_READBACKS.md#p2-intensive-ventilation-readback). The diagnostic snapshot triggers no query and never substitutes for 01F8. An explicit boost change checks its own direct reply |
-| BDE intensive preset | 0195 / `124000` / 1 | 30 minutes | [Observed preset](BDE_READBACKS.md#preset-and-central-target), other menu codes remain unconfirmed |
+| BDE intensive preset | 0195 / `124000` / 1 | uint8 / minutes | [Passive decoding](BDE_READBACKS.md#preset-and-central-target) accepts 30 and 35. A separate [HA trial](P2_CONTROL_QUALIFICATION.md#vorwahl-über-home-assistant-am-30-dezember-2026) confirmed 30 → 35 → 30 by direct readback |
 | BDE operating mode readback | 0191 / `124000` / 2 | uint16, 2 Eco winter, 3 Comfort | [Direct panel reply](BDE_READBACKS.md#operating-mode). Does not replace 020A or decode the separate 118007 observation |
 | BDE central target | 0194 / `124000` / 4 | Float32, 20.5 or 21.0 °C | [Comparison with 0227](BDE_CONTROLS_UI.md#central-target-comparison). Only 0227 supplies the entity value |
 | Intensive time status and estimated minutes | Derived from confirmed HA start and regular 01F8 | Optional, disabled by default | Zero only on reported OFF. Active with uncertain timing reports unknown minutes |
 | BDE last reported controller level | 0192 / `124000` / 2 | uint16, 2–4 observed | [P2 diagnostic snapshot](BDE_READBACKS.md#p2-fan-level-readbacks). Matched the last 0208 level even after fan commands changed |
 | BDE requested level | 019D / `124000` / 2 | uint16, 2–4 observed | P2 diagnostic snapshot. Matched 00E1 during boost transitions |
 | BDE stored Eco level | 0196 / `124000` / 2 | uint16, 1–4 fixed | Direct winter comparison 3 → 2 → 3. Stayed at 3 during Comfort boost. In both Eco modes, `bde_eco_selection` needs a fresh reply in the current mode. [Evidence](P2_CONTROL_QUALIFICATION.md#bedienung-ab-0220) |
+| BDE cooling permission | 022A / `124000` / 2 | uint16, 0 or 1 | [Comfort selection](BDE_READBACKS.md#cooling-selection-in-comfort) matched `118000/022C/2`. The float on `118000/022A/4` is unrelated |
+| BDE heat-element permission | 023F / `124000` / 2 | uint16, 0 or 1 | [External Comfort trial](BDE_READBACKS.md#heat-element-permission-in-comfort) at level 3, 21 °C and compressor standstill. Only 023F was written. An empty ACK alone cannot confirm the selection |
+| BDE heat-element cross-check | 028F / `124000` / 2 | uint16, 0 or 1 | Read separately after 023F. A missing or conflicting reply leaves the change unconfirmed. Neither word reports room heater activity |
 | Fan level comparison | 00E1 and 0208 in the same operating mode | `matching` or `different` | Optional `fan_level_comparison` uses fresh requests and reported levels only. No polling or adjustment |
 | Controller fan level | 0208 / C / 4 | Allowlisted uint32 words | Exact status words and P2-only fresh contexts; disabled by default |
 | Current supply/extract fan control | 00D7 / C / 8 plus fresh same-direction 00D2/00D3 stages | Matched configured stage / % | Raw control divided by 100 must match a fresh stage; each channel independent; no voltage, airflow or fan-level inference; disabled by default |
@@ -75,6 +78,28 @@ to update. Normal freshness and disconnect rules remain in force. See
 Counter mappings are: `02D0–02D3` fan levels 1–4, `02D4` heat pump heating,
 `02D5` heat pump cooling, `02D7` controller, `02D9` preheating.
 The value `FFFFFFFF` is rejected for counters and filter days.
+
+## P2 panel catalogue cross-check
+
+The 30 December 2026 catalogue confirms the ten direct `124000` points above
+within their observed limits. The [telemetry decoder](../custom_components/proxon_hesp/hesp/decoder.py)
+handles eight. The [paired observer](../custom_components/proxon_hesp/hesp/bde_ptc.py)
+checks 023F and 028F separately. The catalogue also records 21 partial
+findings on `124000`. The examples below give the hex point and payload size in bytes.
+
+- `007D/4` and `0394/4` each matched one controller sample pair for the
+  calendar and remaining filter days. Equal fan curves on `039A/16` and
+  `039B/16` and equal outputs on `03A0/8` leave the channel order open.
+- `0399/22` carries signed tenths and `039F/44` uses floats. One T4 float
+  rounded to −0.1 °C while `224000/03B7/22` showed `FFFF`. This leaves fault
+  handling unresolved.
+- [`025B/4`](P2_CONTROL_QUALIFICATION.md#gegenprobe-zur-freigabe-der-wärmeelemente)
+  matched `118000/03B6/4` across nine observations, including opposite
+  heat-element choices.
+
+Other hypotheses remain open. The only `124000/038A/4` sample fits both T4
+and T6. FWT scans of `034B/4` and `034C/4` establish neither a counting rule
+nor a direct P2 mapping.
 
 ## Heat recovery estimate
 

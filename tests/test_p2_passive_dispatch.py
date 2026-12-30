@@ -44,10 +44,15 @@ def delayed_check(monkeypatch, seconds, queue=0.0):
 
 
 async def test_active_gate_expires_during_trigger_check(change, monkeypatch):
+    deadline = change.session._action.deadline
     with delayed_check(monkeypatch, 0.0015):
         await change.receive(100 + change.turn * 4.9, TRIGGER)
-    await change.rejected()
     change.writer.write.assert_not_called()
+    assert change.session.diagnostics()["skipped_initial_slots"] == 1
+    assert not change.session.pending.done()
+    assert change.session._action.deadline == deadline
+    change.session.abort()
+    await change.rejected()
 
 
 async def prime(feed):

@@ -209,6 +209,35 @@ class BdeTransaction:
         """Re-evaluate the step limit after the serial turnaround interval."""
         return self._send_limit() if not self._failed and not self.confirmed else None
 
+    def observe_pause(self, now: float, delivered_at: float) -> None:
+        """A stalled reader before the first query earns no qualification credit."""
+        if self._first is None and self._gate.restart_after_pause(now, delivered_at):
+            self._counts = dict.fromkeys(self._initial, 0)
+            self._observed.clear()
+
+    def can_wait_for_set(self, now: float) -> bool:
+        """Only before an unsent SET, while the same direct read stays fresh."""
+        if (
+            self.write_attempted
+            or self._pre_read is None
+            or self._response is not None
+            or not self._steps
+            or not self._steps[0].write
+            or self.key == "ptc"  # This comparison requires consecutive rotations.
+        ):
+            return False
+        limit = self._send_limit()
+        # A second missed rotation cannot fit the 11 s baseline. All actual
+        # deadlines are checked again at reservation and at the socket.
+        return limit is not None and now + MAX_ROTATION_MS / 1000 < limit
+
+    def discard_unsent_read(self) -> None:
+        """The caller still owns the original deadline and has sent zero bytes."""
+        if self.write_attempted or self._first != self._last or self._failed:
+            raise ValueError("BDE transaction already in progress")
+        self._gate.discard_unsent_read()
+        self._first = self._last = self._response = self.handoff_budget = None
+
     def dispatch_time(
         self,
         earliest: float,
@@ -582,7 +611,9 @@ class BdeTransaction:
         limit = self._send_limit()
         if limit is None or not now <= limit:
             raise ValueError("No time left for confirmation")
-        if queued_past_slot and isinstance(self, SelectionRead):
+        if queued_past_slot and (
+            isinstance(self, SelectionRead) or self.can_wait_for_set(now)
+        ):
             return None
         if (
             queued_past_slot
@@ -623,6 +654,12 @@ class BdeTransaction:
 
 class SelectionRead(BdeTransaction):
     """The saved selection depends on mode, demand and boost, not compressor RPM."""
+
+    def _send_limit(self) -> float | None:
+        # A standalone GET ends at 02DF. It has no SET or cyclic confirmation
+        # to reserve another 22 seconds for. Both reply clocks still apply.
+        closing = self._previous + MIN_CLOSING_MS / 1000
+        return math.inf if self._steps and closing < self.deadline else None
 
     def _start_read(self, baseline: dict[str, bytes], step: _Step, started: float):
         if step.write or not math.isfinite(started):

@@ -940,7 +940,7 @@
           "event_capture_enabled": "Puffert bis zu 180 Sekunden vor und nach Verdichterstart, Verdichterstopp oder einem Wechsel von Bit 28 (0x0208). Die vier neuesten Aufnahmen bleiben beim Neuladen desselben Anschlusses im Arbeitsspeicher. Vor einem HA-Neustart herunterladen.",
           "p2_reference_display": "Nur für P2 mit LT-ZIM V1.6 und BDE Comfort. Setzt das Modell auf PROXON P2 (HESP) und erweitert die Auswertung der oberen grünen LED, der Betriebsanzeige und der Luftstufe laut Steuerung. Eine aktivierte Schaltfläche für den Zeitabgleich kann damit auch für bestehende Automationen wieder nutzbar werden.",
           "outdoor_temperature_sensor": "Unabhängigen, möglichst schattigen Außenfühler in °C oder °F wählen. Für den Vergleich die Diagnose „Frischluftabweichung“ am Gerät aktivieren. Leeren beendet den Vergleich.",
-          "configure_bde_controls": "Öffnet die fünf BDE-Berechtigungen im nächsten Schritt. Sonst bleiben sie unverändert. Wenn du die P2-Anzeige abwählst, entziehst du alle fünf Rechte und schaltest den automatischen Zeitabgleich bei Zeitumstellung und Wiederverbindung aus."
+          "configure_bde_controls": "Öffnet die sechs BDE-Berechtigungen im nächsten Schritt. Sonst bleiben sie unverändert. Wenn du die P2-Anzeige abwählst, entziehst du alle sechs Rechte und schaltest den automatischen Zeitabgleich bei Zeitumstellung und Wiederverbindung aus."
         }
       },
       "t300": {

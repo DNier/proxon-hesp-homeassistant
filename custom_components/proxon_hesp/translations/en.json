@@ -940,7 +940,7 @@
           "event_capture_enabled": "Buffers up to 180 seconds before and after a compressor start, stop or change of bit 28 (0x0208). Keeps the four latest recordings in memory across reloads of the same connection. Download them before restarting Home Assistant.",
           "p2_reference_display": "Only for a P2 with LT-ZIM V1.6 and BDE Comfort. Sets the model to PROXON P2 (HESP) and extends interpretation of the upper green LED, panel display and controller fan level. If enabled, the clock sync button may become available to existing automations again.",
           "outdoor_temperature_sensor": "Choose an independent outdoor sensor in °C or °F, preferably in shade. Enable the “Fresh air deviation” diagnostic on the device. Clear this field to stop comparing.",
-          "configure_bde_controls": "Review the five BDE permissions in the next step. Otherwise they stay unchanged. Deselecting the P2 display revokes all five permissions and turns off automatic clock sync for both daylight saving changes and reconnections."
+          "configure_bde_controls": "Review the six BDE permissions in the next step. Otherwise they stay unchanged. Deselecting the P2 display revokes all six permissions and turns off automatic clock sync for both daylight saving changes and reconnections."
         }
       },
       "t300": {

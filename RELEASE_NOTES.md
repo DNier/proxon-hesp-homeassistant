@@ -3,6 +3,13 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 1.0.1 – Bedienung in beiden Karten und zuverlässigere BDE-Sendefenster
+
+- **P2 mit BDE.** Wenn Home Assistant ein Sendefenster verpasst, kann die Integration vor dem ersten Senden das nächste geeignete Fenster nutzen. Sie prüft den aktuellen Zustand erneut. Bereits gesendete Befehle werden bei unklarer Antwort nicht automatisch wiederholt.
+- **Luftstromkarte und T300-Karte.** Beide Karten zeigen die in Home Assistant freigegebenen Bedienelemente direkt am Gerät. Das Öffnen der Karte löst keinen Befehl aus. Mit `hide_controls: true` bleibt die bisherige reine Anzeige erhalten.
+- **Intensivlüftung.** Die P2 erkennt auch eine Dauer von 35 Minuten in der passiven Rückmeldung.
+- **Update.** Vor dem Neustart [laufende Aufnahmen sichern](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/docs/CONTROL_UPGRADE.md#vor-dem-neuladen). Nach dem Update Home Assistant neu starten und das Dashboard neu laden. Bestehende Freigaben bleiben erhalten.
+
 ## 1.0.0 – P2 im Alltag bedienen und die Geräteuhren abgleichen
 
 - **P2 mit BDE.** Fünf Betriebsarten, zentraler Sollwert von 18 bis 30 °C sowie getrennte Freigaben für Wärmeelemente und aktive Kühlung. Die Freigaben lassen sich auch beim Moduswechsel ausdrücklich mitgeben. Eingriffe am Bedienteil haben Vorrang.

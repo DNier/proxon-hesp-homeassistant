@@ -9,7 +9,7 @@ Das Projekt wird unabhängig von Zimmermann entwickelt. Der Hersteller
 unterstützt die [externe HESP-Auswertung](docs/MANUFACTURER_INFORMATION.md)
 nicht. [English overview](README.en.md)
 
-**Version 1.0.0 für die P2 mit BDE und die T300 mit Software 0038.**
+**Version 1.0.1 für die P2 mit BDE und die T300 mit Software 0038.**
 Die [P2-Bedienung](docs/P2_CONTROL.md) umfasst fünf
 Betriebsarten, getrennte Freigaben für Wärmeelemente und aktive Kühlung,
 den zentralen Sollwert, feste Eco-Stufen und die Intensivlüftung mit Dauer.
@@ -23,19 +23,13 @@ Ab Version 0.17.0 kann eine separat angeschlossene **PROXON T300** mit
 Softwarekennung `0038` als eigenes Gerät eingerichtet werden. Home Assistant liest
 die Modbus-Register der T300 alle 30 Sekunden.
 
-> An einer Referenzanlage reagierte das **Bedienteil der T300 mehrfach
-> nicht auf Eingaben**, auch im reinen Leseprofil mit sieben Blöcken.
-> Die Ursache ist offen. Reagiert das Display auch auf ESC nicht, deaktiviere
-> den T300-Eintrag in Home Assistant. Wenn du nur die Aufnahme stoppst,
-> laufen die Abfragen weiter.
-> Vor dem Einrichten die [Hinweise zum Bedienausfall](docs/T300.md#zeitweiser-bedienausfall) lesen.
-
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./docs/images/proxon-airflow-card.png">
   <img src="./docs/images/proxon-airflow-card-light.png" width="1038" alt="PROXON-Luftstromkarte mit vier farbigen Luftwegen, Temperaturen und Lüfterdrehzahlen">
 </picture>
 
-*Luftstromkarte mit simulierten Messwerten.* [Zur separaten T300-Karte](#warmwasserspeicher-t300)
+*Luftstromkarte mit simulierten Messwerten und freigegebener Bedienung.*
+[Zur separaten T300-Karte](#warmwasserspeicher-t300)
 
 Vorlage für die Luftwege und die Anordnung der Bauteile ist das Schaubild von
 Zimmermann. [Luftstromschema in der PROXON-Bedienungsanleitung (PDF, Seite 2)](https://www.zimmermann-lueftung.de/fileadmin/user_upload/downloads/20200402-ZIM-Bedienung-PSerie-T300-V02.pdf#page=2).
@@ -309,8 +303,20 @@ Die Karte blendet nicht zugeordnete Entitäten aus.
 
 Ein Klick auf einen Messwert öffnet die Details der Entität. Für den Status
 **Empfang aktiv** die Diagnose-Entitäten **Gateway-Verbindung** und
-**Letzter gültiger Datenempfang** am PROXON-Gerät aktivieren. Die Karte liest
-Home-Assistant-Zustände und sendet keine Anlagenbefehle.
+**Letzter gültiger Datenempfang** am PROXON-Gerät aktivieren.
+
+Mit [freigegebener P2-Bedienung](docs/P2_CONTROL.md) öffnest du unter
+der Grafik die HA-Dialoge für **Betriebsart** und **Solltemperatur**.
+In Komfort kannst du die **Intensivlüftung** schalten, in Eco Winter und
+Eco Sommer die **Eco-Stufe** von 1 bis 4 anfordern. Die Reglerstufe kann
+davon abweichen. Unter **Weitere Einstellungen** findest du je nach
+Betriebsart die Intensivdauer und die Freigaben für Wärmeelemente und Kühlung.
+Ein Moduswechsel allein ändert diese Freigaben nicht.
+
+Beim Öffnen der Karte wird kein Befehl gesendet. Steht dort **Auslesen**,
+ruft ein Tipp die Vorwahl oder die Freigaben vom BDE ab. Tippe danach auf
+den aktuellen Wert, um ihn in Home Assistant zu ändern. Mit **Bedienung
+ausblenden** (`hide_controls: true`) bleibt die Karte eine reine Anzeige.
 
 In YAML genügt bei einer Anlage `type: custom:proxon-airflow-card`. Optional
 lassen sich `name`, `device_id`, `max_age_seconds` (1–30 Sekunden, Standard
@@ -334,8 +340,12 @@ Im Dashboard unter **Karte hinzufügen** nach **PROXON T300** suchen.
 Bei einem Speicher genügt `type: custom:proxon-t300-card`. Bei mehreren
 Speichern das gewünschte Gerät auswählen. Die Karte nutzt vorhandene
 HA-Entitäten. Ein Tipp auf einen Messwert öffnet dessen Details.
-Unter der Grafik erscheinen die Einstellungen für Legionellenschutz
-und Boost, sofern ihre Binärsensoren vorhanden sind.
+Mit [Bedienrechten](docs/T300.md#t300-bedienen-oder-prüfen) öffnest du direkt
+unter der Grafik die HA-Dialoge für **Warmwasser-Soll**, **Betrieb** und
+**Boost**. Unter **Weitere Einstellungen** stehen Heizstab-Soll, PV-Vorrang,
+Legionellenschutz und Display-Standby. Die Karte zeigt nur eingerichtete
+Bedienelemente. Auch hier blendet `hide_controls: true` die Bedienung aus,
+ohne die Rechte für andere Karten oder Automationen zu ändern.
 
 Aktivierst du am T300-Gerät **Heizende Warmwasser (Schätzung)**, zeigt die
 Karte bei einem geeigneten Heizverlauf automatisch eine Uhrzeit wie

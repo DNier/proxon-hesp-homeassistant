@@ -76,6 +76,14 @@ def test_split_and_bundled_reports_bracket_two_runs_separately(tmp_path, source)
     ]
 
 
+def test_35_minute_readback_does_not_count_as_30_or_as_unmapped(tmp_path):
+    rows = [(0, OFF), (500, reply(0x0195, 35)), (1000, ON), (2000, OFF)]
+    report = audit([_export(tmp_path / "verified", rows)])
+    assert report["bde_35min"] == 1
+    assert report["bde_30min"] == report["bde_unmapped"] == 0
+    assert report["preset_observations"]["starts"][0]["before"] == "observed_35"
+
+
 def test_separate_0195_routes_types_lengths_and_no_derived_minutes(tmp_path):
     other = frame("224000", 0x0195, b"\x1e\x00\x00\x00")
     query = frame("104000", 0x0195, b"\x01\x00")

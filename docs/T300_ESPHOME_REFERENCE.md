@@ -1,9 +1,7 @@
 # Reproducing the T300 ESPHome reference request plan
 
 This is an offline source-execution check. It does not open a gateway, run a
-Home Assistant service, flash an ESP32 or test a T300. See the separate
-[field observations and stop criteria (German)](T300.md#zeitweiser-bedienausfall)
-before running a supervised appliance test.
+Home Assistant service, flash an ESP32 or test a T300.
 
 ## Pinned inputs
 

@@ -216,7 +216,7 @@ async def test_direct_read_only_reconciles_pending_preset(
         assert record.resolution == "panel" and record.observed == 45
 
 
-async def test_unsolicited_menu_codes_do_not_unlock_writes(hass, monkeypatch):
+async def test_only_field_verified_unsolicited_presets_are_available(hass, monkeypatch):
     assert list(bde_preset.MINUTES) == list(range(30, 121, 5))
     async with replay(hass, monkeypatch, COMFORT) as (session, writer, receive):
         registry = er.async_get(hass)
@@ -233,14 +233,16 @@ async def test_unsolicited_menu_codes_do_not_unlock_writes(hass, monkeypatch):
             for entity in (switch, active):
                 attrs = hass.states.get(entity).attributes
                 assert attrs.get("preset_readback_minutes") == (
-                    30 if code == 30 else None
+                    code if code in (30, 35) else None
                 )
                 assert attrs.get("unconfirmed_preset_code") == (
-                    code if code in range(35, 121, 5) else None
+                    code if code in range(40, 121, 5) else None
                 )
                 assert "duration_at_start_minutes" not in attrs
                 assert attrs["remaining_minutes"] == 0
-            if code != 30:
+            if code in (30, 35):
+                assert float(hass.states.get(number).state) == code
+            else:
                 assert hass.states.is_state(number, "unavailable")
                 with pytest.raises(HomeAssistantError):
                     await session.runtime.async_bde_control("duration", code)

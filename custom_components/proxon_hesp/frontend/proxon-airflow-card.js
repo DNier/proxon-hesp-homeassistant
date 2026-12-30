@@ -41,6 +41,29 @@
     { key: "heat_cool_valve", name: "Umschaltventil" },
   ];
   const BINARY_KEYS = new Set(["connection", "bypass_status", ...SWITCH_STATES.map(({ key }) => key)]);
+  const PANEL = [
+    ["mode", "select", "Betriebsart", "tune-variant"],
+    ["target", "number", "Solltemperatur", "thermostat"],
+    ["eco_level", "select", "Eco-Stufe", "fan"],
+    ["boost", "switch", "Intensivlüftung", "fan-plus"],
+    ["duration", "number", "Intensivdauer", "timer-outline"],
+    ["ptc", "switch", "Wärmeelemente", "radiator"],
+    ["cooling", "switch", "Aktive Kühlung", "snowflake"],
+  ];
+  const MODES = { comfort: "Komfort", eco_winter: "Eco Winter", eco_summer: "Eco Sommer", stove: "Ofen", off: "Aus" };
+  const MENUS = {
+    comfort: ["target", "boost", "duration", "ptc", "cooling"],
+    eco_winter: ["target", "eco_level", "ptc"],
+    eco_summer: ["target", "eco_level", "cooling"],
+    stove: ["target", "ptc"],
+    off: [],
+  };
+  const BASELINES = { duration: "read_bde_boost_preset", ptc: "read_bde_permissions", cooling: "read_bde_permissions" };
+  const panelButtons = rows => rows.map(([key, , label, icon]) => `
+    <button type="button" data-panel="${key}" hidden disabled>
+      <ha-icon icon="mdi:${icon}" aria-hidden="true"></ha-icon>
+      <div><small data-label="${label}"></small><b></b></div>
+    </button>`).join("");
   const PRIMARY = [...TEMPERATURES, ...DRIVES, BYPASS];
   const OPTIONAL_READINGS = [...COMPONENTS, ...AIR_PROBES];
   const COMPRESSOR_DETAILS = DRIVES[2].details;
@@ -74,6 +97,8 @@
     ["compressor_command_percent", "compressor_command_percent"],
     ["bypass_status", "bypass_status"],
     ["filter_days", "filter_days"],
+    ["operating_mode", "operating_mode"],
+    ...PANEL.map(([key]) => [`bde_control_${key}`, `control_${key}`]),
     ...SWITCH_STATES.map(({ key }) => [key, key]),
   ]);
   const GATEWAY_ROLES = [...TEMPERATURES.map(({ key }) => key), "connection", "last_update"];
@@ -118,6 +143,22 @@
     "Daten veraltet": "Data is stale",
     "Empfang aktiv": "Reception active",
     "Schaltzustände anzeigen": "Show switching states",
+    "Bedienung ausblenden": "Hide controls",
+    "Betriebsart": "Operating mode",
+    "Solltemperatur": "Room setpoint",
+    "Eco-Stufe": "Eco level",
+    "Intensivlüftung": "Boost ventilation",
+    "Intensivdauer": "Boost duration",
+    "Wärmeelemente": "Heating elements",
+    "Aktive Kühlung": "Active cooling",
+    "Weitere Einstellungen": "More settings",
+    "Freigegeben": "Allowed",
+    "Gesperrt": "Blocked",
+    "Auslesen": "Read from panel",
+    "Wird gelesen …": "Reading …",
+    "Wert konnte nicht gelesen werden.": "Could not read the value.",
+    "Nicht verfügbar": "Unavailable",
+    "Komfort": "Comfort", "Eco Winter": "Eco winter", "Eco Sommer": "Eco summer", "Ofen": "Stove",
     "Schaltzustände": "Switching states",
     "BDE-LED": "BDE LED",
     "Abtauventil": "Defrost valve",
@@ -263,6 +304,40 @@
       }
       [hidden] { display: none !important; }
       ha-card { display: block; padding: var(--card-padding); color: var(--ink); }
+      .panel { margin-top: 16px; }
+      .panel-grid { display: flex; flex-wrap: wrap; gap: 8px; }
+      .panel details { margin-top: 8px; }
+      .panel summary {
+        display: flex; align-items: center; gap: 6px; min-height: 44px; cursor: pointer;
+        color: var(--muted); font-size: .88rem; font-weight: 550; list-style: none;
+      }
+      .panel summary::-webkit-details-marker { display: none; }
+      .panel summary::after, .panel button::after {
+        content: ""; flex: none; width: 6px; height: 6px; margin-inline: auto 4px;
+        border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg);
+      }
+      .panel summary::after { transform: rotate(45deg); }
+      .panel details[open] summary::after { transform: rotate(225deg); }
+      .panel button {
+        display: flex; align-items: center; gap: 10px; text-align: start; font: inherit; line-height: 1.3;
+        box-sizing: border-box; flex: 1 1 150px; min-width: 0; min-height: 58px; cursor: pointer;
+        color: var(--ink); background: var(--well); border: 1px solid var(--line); border-radius: 12px;
+        padding: 9px 12px;
+      }
+      .panel ha-icon { color: var(--primary-color, #4684b3); --mdc-icon-size: 21px; flex: none; }
+      .panel small, .panel b { display: block; overflow-wrap: anywhere; }
+      .panel small { color: var(--muted); font-size: .76rem; }
+      .panel b { margin-top: 2px; font-size: .95rem; font-weight: 620; font-variant-numeric: tabular-nums; }
+      .panel button:disabled { cursor: default; color: var(--muted); }
+      .panel button:disabled ha-icon { color: inherit; }
+      .panel button:disabled::after { visibility: hidden; }
+      .panel button:enabled:hover { background: var(--tint); }
+      .panel :focus-visible { outline: 2px solid var(--primary-color, #4684b3); outline-offset: -2px; }
+      @container (width < 490px) {
+        .panel button { flex-basis: 124px; padding: 8px; gap: 6px; }
+        .panel ha-icon { --mdc-icon-size: 18px; }
+      }
+      .panel [role="status"] { font-size: .86rem; color: var(--error-color, #c73a43); }
   `;
   const TEMPLATE = `
     <style>
@@ -936,6 +1011,14 @@
         </svg>
         <span data-label="Filterwechsel fällig"></span>
       </button>
+      <div class="panel" hidden>
+        <div class="panel-grid">${panelButtons(PANEL.slice(0, 4))}</div>
+        <details>
+          <summary data-label="Weitere Einstellungen"></summary>
+          <div class="panel-grid">${panelButtons(PANEL.slice(4))}</div>
+          <div role="status"></div>
+        </details>
+      </div>
     </ha-card>`;
 
   function resolveBindings(registry, { deviceId, overrides }) {
@@ -945,7 +1028,8 @@
       if (entity?.platform !== DOMAIN || !entity.device_id || typeof entity.entity_id !== "string") continue;
       const role = ROLES.get(entity.translation_key);
       if (!role) continue;
-      const domain = BINARY_KEYS.has(role) ? "binary_sensor" : "sensor";
+      const domain = PANEL.find(([key]) => role === `control_${key}`)?.[1]
+        ?? (BINARY_KEYS.has(role) ? "binary_sensor" : "sensor");
       if (!entity.entity_id.startsWith(`${domain}.`)) continue;
       // The registry can move an ID to the selected unit before the new
       // state arrives. Track its source even while another unit is selected.
@@ -979,6 +1063,10 @@
     }
     return {
       selected,
+      // YAML overrides are readings only. Never offer operating controls for a
+      // different unit when the displayed measurements span multiple devices.
+      panelDevice: detected && selected === gatewayUnit && Object.values(overrides).every(id =>
+        !id || registry?.[id]?.platform !== DOMAIN || registry[id].device_id === selected) ? selected : undefined,
       detected,
       gatewayUnit,
       connections,
@@ -1139,6 +1227,12 @@
       this.receiver = this.shadowRoot.querySelector(".receiver");
       this.receiver.addEventListener("click", () => this.openDetails("connection"));
       this.switchRow = this.shadowRoot.querySelector(".switch-states");
+      this.panel = this.shadowRoot.querySelector(".panel");
+      this.panelButtons = PANEL.map(([key, domain, name]) => {
+        const button = this.shadowRoot.querySelector(`[data-panel="${key}"]`);
+        button.addEventListener("click", () => this.openControl(key));
+        return { key, domain, name, button, value: button.querySelector("b") };
+      });
       this.switches = SWITCH_STATES.map(({ key, name }) => ({ key, name, ...this.bindReading(key) }));
       this.filterNotice = this.shadowRoot.querySelector(".filter-notice");
       this.filterNotice.addEventListener("click", () => this.openDetails("filter_days"));
@@ -1193,9 +1287,11 @@
           },
           { name: "name", selector: { text: {} } },
           { name: "show_switch_states", selector: { boolean: {} } },
+          { name: "hide_controls", selector: { boolean: {} } },
         ],
         computeLabel: (field) => {
           if (field.name === "show_switch_states") return translate("Schaltzustände anzeigen", language);
+          if (field.name === "hide_controls") return translate("Bedienung ausblenden", language);
           if (field.name === "device_id") return translate("PROXON-Zentralgerät", language);
           return undefined;
         },
@@ -1243,6 +1339,7 @@
         name: typeof config.name === "string" && config.name.trim() ? config.name : undefined,
         deviceId: config.device_id,
         showSwitchStates: config.show_switch_states === true,
+        hideControls: config.hide_controls === true,
         overrides,
         maximumAge: maximumAge * SECOND,
       };
@@ -1375,8 +1472,80 @@
       // Retain those boundaries, but only paint and schedule expiry when mounted.
       if (!this.isConnected) return;
       this.renderReadings(this.reports, this.bindings.entities, receiver, receiver.fresh === true);
+      this.renderPanel(receiver.fresh === true);
       clearTimeout(this.timer);
       this.timer = receiver.expires === undefined ? undefined : setTimeout(() => this.render(), receiver.expires - now);
+    }
+
+    // The edit dialog belongs to HA. Only an explicit "Read" tap may ask
+    // the integration for a missing baseline. A read never opens an editor.
+    async openControl(key) {
+      const control = this.panelButtons.find(item => item.key === key);
+      if (this.panel.hidden || control.button.hidden || control.button.disabled || !this.isConnected) return;
+      if (!control.read) return this.openDetails(`control_${key}`);
+      const { panelDevice } = this.bindings;
+      const status = this.panel.querySelector('[role="status"]');
+      this.reading = key;
+      status.textContent = "";
+      this.render();
+      try {
+        await this.ha.callService(DOMAIN, control.read, { config_entry_id: control.entry });
+      } catch (error) {
+        if (this.bindings?.panelDevice === panelDevice) {
+          status.textContent = error?.message || this.text("Wert konnte nicht gelesen werden.");
+        }
+      } finally {
+        this.reading = null;
+        this.render();
+      }
+    }
+
+    renderPanel(fresh) {
+      const { entities, panelDevice } = this.bindings;
+      const state = key => stateOf(this.reports[entities[key]]);
+      const observed = state("operating_mode");
+      const mode = Object.hasOwn(MODES, observed) ? observed : state("control_mode");
+      const menu = Object.hasOwn(MENUS, mode) ? MENUS[mode] : null;
+      const active = state("control_boost") === "on";
+      const entries = this.ha.devices?.[panelDevice]?.config_entries;
+      let visible = false, more = false;
+      for (const control of this.panelButtons) {
+        const { key, name, domain, button, value } = control;
+        const id = entities[`control_${key}`];
+        const source = this.reports[id];
+        const raw = stateOf(source);
+        const permission = key === "ptc" || key === "cooling";
+        // A user may have hidden the optional mode sensor. A valid entity
+        // still identifies an action allowed by the integration in this mode.
+        const known = domain === "number" ? numericState(source) !== null
+          : domain === "switch" ? ["on", "off"].includes(raw)
+          : key === "mode" ? Object.hasOwn(MODES, raw) : ["1", "2", "3", "4"].includes(raw);
+        const applicable = key === "mode" || (menu ? menu.includes(key) : known);
+        setIfChanged(button, "hidden", !panelDevice || this.config.hideControls || !raw || !applicable);
+        if (button.hidden) continue;
+        visible = true;
+        more ||= permission || key === "duration";
+        control.entry = this.ha.entities[id].config_entry_id ?? (entries?.length === 1 ? entries[0] : null);
+        control.read = !known && control.entry && typeof this.ha.callService === "function" ? BASELINES[key] : null;
+        const usable = fresh && (known || control.read) && (!active || key === "boost");
+        setIfChanged(button, "disabled", !usable || !!this.reading);
+        let label;
+        if (this.reading === key) label = this.text("Wird gelesen …");
+        else if (!usable) label = this.text("Nicht verfügbar");
+        else if (control.read) label = this.text("Auslesen");
+        else if (permission) label = this.text(raw === "on" ? "Freigegeben" : "Gesperrt");
+        else if (key === "mode") label = this.text(MODES[raw]);
+        else if (key === "boost") {
+          label = this.text(active ? "Ein" : "Aus");
+          const minutes = source.attributes?.remaining_minutes;
+          if (active && Number.isInteger(minutes) && minutes > 0) label += ` · ≈ ${minutes} min`;
+        } else if (key === "eco_level") label = raw;
+        else label = this.ha.formatEntityState?.(source) ?? `${raw} ${source.attributes?.unit_of_measurement ?? ""}`;
+        setIfChanged(value, "textContent", label);
+        setAriaLabel(button, `${this.text(name)}, ${label}`);
+      }
+      setIfChanged(this.panel.querySelector("details"), "hidden", !more);
+      setIfChanged(this.panel, "hidden", !visible);
     }
 
     renderSwitchStates(states, entities, fresh) {

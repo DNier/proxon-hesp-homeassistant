@@ -47,7 +47,8 @@ async def test_second_read_needs_room_for_set_before_preset_expiry(change, extra
             change,
             first + offset * 5.05 + (extra if offset else 0),
             5.05 if offset else 5.05 + extra,
-            spoil_lead=offset < 2,
+            # Keep each of the first four following triggers ineligible.
+            spoil_lead=offset < 4,
             direct=None if offset else (PRESET, reply(0x195, 30)),
         )
     assert not change.session.pending.done()
@@ -76,7 +77,7 @@ async def test_socket_readiness_cannot_outlive_the_preset(change, monkeypatch, o
             change,
             first + offset * period,
             period,
-            spoil_lead=offset < 2,
+            spoil_lead=offset < 4,
             direct=direct,
         )
 
@@ -110,7 +111,7 @@ async def test_first_candidate_just_before_overall_deadline_never_queries(change
     period = (end - start) / 14
     for offset in range(14):
         await late_cycle(
-            change, start + offset * period, period, spoil_lead=offset < 11
+            change, start + offset * period, period, spoil_lead=offset < 13
         )
     assert not change.session.pending.done()
     await change.receive(end, TRIGGER)

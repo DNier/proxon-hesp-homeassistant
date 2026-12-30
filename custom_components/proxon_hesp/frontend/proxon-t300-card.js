@@ -27,11 +27,21 @@
     ["fan_relay", "fan_percent"], ["compressor_relay", "temp_compressor"],
     ["temp_evaporator", "temp_before_evaporator", "defrost_relay"], ["heat_rod_relay", "heat_rod_target"]
   ];
-  // Only bind the reported settings, never the optional control switch.
+  // Keep the reported settings separate from their writable counterparts.
   const settings = {
     legionella_configured: ["Gespeicherte Einstellung D04", "Saved D04 setting"],
     boost_configured: ["Gespeicherte Einstellung in Menü C", "Saved setting in menu C"],
   };
+  const controls = [
+    ["target_temperature", "number", "thermostat", "Warmwasser-Soll", "Water setpoint"],
+    ["operation_enabled", "switch", "power", "Betrieb", "Operation"],
+    ["boost_configured", "switch", "rocket-launch-outline", "Boost", "Boost"],
+    ["heat_rod_target", "number", "radiator", "Heizstab-Soll", "Heater setpoint"],
+    ["pv_priority_configured", "switch", "solar-power", "PV-Vorrang", "PV priority"],
+    ["legionella_config", "switch", "bacteria-outline", "Legionellenschutz", "Legionella protection"],
+    ["display_standby", "number", "monitor-off", "Display-Standby", "Display standby"],
+  ];
+  const controlRoles = new Map(controls.map(([key, domain]) => [domain + ".t300_" + key, "edit_" + key]));
   const domain = k => k.endsWith("_relay") || k in settings || k === "operation_enabled" ? "binary_sensor" : "sensor";
 
   // Registry keys survive both a translation change and renamed entity IDs.
@@ -40,9 +50,13 @@
     const devices = new Map();
     const sources = [];
     for (const entity of Object.values(registry || {})) {
-      const key = roles.get(entity.translation_key);
-      if (!key || entity.platform !== "proxon_hesp" || !entity.device_id ||
-          !entity.entity_id?.startsWith(domain(key) + ".")) continue;
+      if (entity.platform !== "proxon_hesp" || !entity.device_id || !entity.entity_id) continue;
+      // Sensors and numbers share translation keys, as do several switches
+      // and binary sensors. A read-only profile must never produce an editor.
+      const kind = entity.entity_id.split(".")[0];
+      const edit = controlRoles.get(kind + "." + entity.translation_key);
+      const key = edit ?? roles.get(entity.translation_key);
+      if (!key || (!edit && kind !== domain(key))) continue;
       // Remember the source even for unselected tanks. HA can reassign an ID
       // before replacing the state object that belonged to the previous tank.
       sources.push([entity.device_id, key, entity.entity_id, entity.config_entry_id, entity.disabled_by]);
@@ -50,6 +64,9 @@
       if (!devices.has(entity.device_id)) devices.set(entity.device_id, new Map());
       const fields = devices.get(entity.device_id);
       fields.set(key, fields.has(key) ? null : entity.entity_id);
+    }
+    for (const [id, fields] of devices) {
+      if (![...fields.keys()].some(k => !k.startsWith("edit_"))) devices.delete(id);
     }
     return { selected: devices.size === 1 ? devices.keys().next().value : undefined,
              fields: devices.size === 1 ? devices.values().next().value : new Map(),
@@ -148,6 +165,11 @@
 
   const section = (key, kind = "reading") => '<button type="button" disabled data-key="' + key +
     '" class="' + kind + '"><span></span><strong>–</strong></button>';
+  const panelButtons = rows => rows.map(([key, , icon]) => `
+    <button type="button" data-panel="${key}" hidden disabled>
+      <ha-icon icon="mdi:${icon}" aria-hidden="true"></ha-icon>
+      <div><small></small><b></b></div>
+    </button>`).join("");
   const callouts = groups.map(([key, ...details]) => '<div class="tile ' + key + '">' +
     section(key) + details.map(detail => section(detail, "detail")).join("") + '</div>').join("");
   const footer = Object.keys(settings).map(key => section(key, "setting")).join("");
@@ -504,6 +526,40 @@ button strong{font-size:clamp(.93rem,1.66cqw,1.22rem);font-weight:650;font-varia
   }
 }
 .settings{display:flex;gap:2px;margin:6px 0 -10px}
+.panel { margin-top: 16px; }
+.panel-grid { display: flex; flex-wrap: wrap; gap: 8px; }
+.panel details { margin-top: 8px; }
+.panel summary {
+  display: flex; align-items: center; gap: 6px; min-height: 44px; cursor: pointer;
+  color: var(--muted); font-size: .88rem; font-weight: 550; list-style: none;
+}
+.panel summary::-webkit-details-marker { display: none; }
+.panel summary::after, .panel button::after {
+  content: ""; flex: none; width: 6px; height: 6px; margin-inline: auto 4px;
+  border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg);
+}
+.panel summary::after { transform: rotate(45deg); }
+.panel details[open] summary::after { transform: rotate(225deg); }
+.panel button {
+  display: flex; align-items: center; gap: 10px; text-align: start; font: inherit; line-height: 1.3;
+  box-sizing: border-box; flex: 1 1 130px; min-width: 0; min-height: 58px; cursor: pointer;
+  color: var(--ink); background: var(--well); border: 1px solid var(--line); border-radius: 12px;
+  padding: 9px 12px;
+}
+.panel ha-icon { color: var(--primary-color, #4684b3); --mdc-icon-size: 21px; flex: none; }
+.panel small, .panel b { display: block; overflow-wrap: anywhere; }
+.panel small { color: var(--muted); font-size: .76rem; }
+.panel b { margin-top: 2px; font-size: .95rem; font-weight: 620; font-variant-numeric: tabular-nums; }
+.panel button:disabled { cursor: default; color: var(--muted); }
+.panel button:disabled ha-icon { color: inherit; }
+.panel button:disabled::after { visibility: hidden; }
+.panel button:enabled:hover { background: var(--tint); }
+.panel :focus-visible { outline: 2px solid var(--primary-color, #4684b3); outline-offset: -2px; }
+@container (width < 490px) {
+  .panel button { flex-basis: 124px; padding: 8px; gap: 6px; }
+  .panel ha-icon { --mdc-icon-size: 18px; }
+}
+.panel details button{flex-basis:42%}
 .settings:not(:has(button:not([hidden]))){display:none}
 .setting{flex:1;justify-content:center;min-height:44px;gap:7px;padding:4px 6px}
 .setting span{font-size:.82rem;font-weight:400;gap:7px}
@@ -523,16 +579,29 @@ button strong{font-size:clamp(.93rem,1.66cqw,1.22rem);font-weight:650;font-varia
     '<h2></h2><span class="status" role="status"><span class="long"></span><span class="short"></span></span></header><div class="schematic"><div class="diagram">' +
     '<div class="plot">' + schematic + '<svg class="leads" viewBox="0 0 1000 408" preserveAspectRatio="none" aria-hidden="true">' +
     '<path/>' +
-    '</svg>' + callouts + forecast + '</div></div></div><div class="settings">' + footer + '</div></ha-card>';
+    '</svg>' + callouts + forecast + '</div></div></div><div class="settings">' + footer + `</div>
+      <div class="panel" hidden>
+        <div class="panel-grid">${panelButtons(controls.slice(0, 3))}</div>
+        <details>
+          <summary></summary>
+          <div class="panel-grid">${panelButtons(controls.slice(3))}</div>
+        </details>
+      </div>
+    </ha-card>`;
 
   class TankCard extends HTMLElement {
     static getConfigForm() {
       return {
         schema: [
           {name:"device_id",selector:{device:{filter:[{integration:"proxon_hesp",model:"PROXON T300"}]}}},
-          {name:"name",selector:{text:{}}}
+          {name:"name",selector:{text:{}}},
+          {name:"hide_controls",selector:{boolean:{}}}
         ],
-        computeLabel: field => field.name === "device_id" ? "PROXON T300" : undefined
+        computeLabel: field => {
+          if (field.name === "device_id") return "PROXON T300";
+          if (field.name === "hide_controls") return document.documentElement.lang?.startsWith("en")
+            ? "Hide controls" : "Bedienung ausblenden";
+        }
       };
     }
 
@@ -543,7 +612,11 @@ button strong{font-size:clamp(.93rem,1.66cqw,1.22rem);font-weight:650;font-varia
       this.forecastInputs = new WeakMap();
       this.session = 0;
       this.attachShadow({ mode: "open" }).append(template.content.cloneNode(true));
-      this.buttons = [...this.shadowRoot.querySelectorAll("button")];
+      this.buttons = [...this.shadowRoot.querySelectorAll("button")].filter(b => b.dataset.key);
+      this.panel = this.shadowRoot.querySelector(".panel");
+      this.panelButtons = controls.map(([key, domain, , ...names]) => ({
+        key, domain, names, button: this.shadowRoot.querySelector(`[data-panel="${key}"]`)
+      }));
       this.shadowRoot.addEventListener("click", event => {
         const button = event.target.closest("button");
         if (!button?.disabled && button?.dataset.entity) {
@@ -558,6 +631,7 @@ button strong{font-size:clamp(.93rem,1.66cqw,1.22rem);font-weight:650;font-varia
         throw new Error("Invalid PROXON T300 device_id");
       }
       this.device = config.device_id;
+      this.hideControls = config.hide_controls === true;
       this.titleText = typeof config.name === "string" ? config.name.trim() : "";
       this.bindings = null;
       this.render();
@@ -689,6 +763,31 @@ button strong{font-size:clamp(.93rem,1.66cqw,1.22rem);font-weight:650;font-varia
       return reports;
     }
 
+    renderPanel(fields, states, lang) {
+      let visible = false, more = false;
+      for (const [index, { key, domain, names, button }] of this.panelButtons.entries()) {
+        const id = fields.get("edit_" + key);
+        const obj = reported(states, id);
+        setIfChanged(button, "hidden", this.hideControls || !obj);
+        setIfChanged(button.dataset, "entity", obj && !this.hideControls ? id : "");
+        if (button.hidden) continue;
+        visible = true;
+        more ||= index >= 3;
+        const available = domain === "switch" ? ["on", "off"].includes(obj.state)
+          : /^-?\d+(?:\.\d+)?$/.test(obj.state);
+        const value = !available ? ["Nicht verfügbar", "Unavailable"][lang]
+          : domain === "switch" ? (obj.state === "on" ? ["Ein", "On"] : ["Aus", "Off"])[lang]
+          : this.ha.formatEntityState?.(obj) ?? `${obj.state} ${obj.attributes?.unit_of_measurement ?? ""}`;
+        setIfChanged(button, "disabled", !available);
+        setIfChanged(button.querySelector("small"), "textContent", names[lang]);
+        setIfChanged(button.querySelector("b"), "textContent", value);
+        setAttributeIfChanged(button, "aria-label", names[lang] + ", " + value);
+      }
+      setIfChanged(this.panel.querySelector("summary"), "textContent", ["Weitere Einstellungen", "More settings"][lang]);
+      setIfChanged(this.panel.querySelector("details"), "hidden", !more);
+      setIfChanged(this.panel, "hidden", !visible);
+    }
+
     render(previous) {
       if (!this.ha) return;
       const { entities, language, themes } = this.ha;
@@ -700,6 +799,7 @@ button strong{font-size:clamp(.93rem,1.66cqw,1.22rem);font-weight:650;font-varia
       }
       const { fields, ambiguous } = this.bindings;
       const states = this.currentReports(online, previous);
+      this.renderPanel(fields, states, lang);
       const root = this.shadowRoot;
       const plot = root.querySelector(".plot");
       setIfChanged(plot.dataset, "theme", themes?.darkMode ? "dark" : "light");
@@ -728,7 +828,12 @@ button strong{font-size:clamp(.93rem,1.66cqw,1.22rem);font-weight:650;font-varia
         const detail = button.classList.contains("detail");
         const setting = settings[k]?.[lang];
         if (setting) setIfChanged(button, "title", setting);
-        setIfChanged(button, "hidden", (detail || setting || k === "target_temperature") && !id);
+        // Avoid repeating the same saved switch value in the status row.
+        // Keep the sensor visible when the switch is missing, locked or differs.
+        const edit = k === "legionella_configured" ? "edit_legionella_config" : "edit_" + k;
+        const repeated = setting && !this.hideControls && text !== null &&
+          reported(states, fields.get(edit))?.state === obj.state;
+        setIfChanged(button, "hidden", !!repeated || ((detail || setting || k === "target_temperature") && !id));
         setAttributeIfChanged(button, "aria-label", (detail ? labels[button.parentElement.classList[1]][lang] + ", " : "") +
           label + ", " + (setting ? setting + ", " : "") + (text ?? ["Nicht verfügbar","Unavailable"][lang]));
         if (k === "tank_bottom" || k === "tank_middle") tankValues += Number(text !== null);

@@ -21,9 +21,7 @@ in Home Assistant. Prüfe dabei auch Automationen, die alle Schalter einschalten
 Eine separat angeschlossene **T300 mit Softwarekennung `0038`** kann als
 weiterer Integrationseintrag mit eigenem Gerät hinzukommen. Home Assistant liest
 die Modbus-Register der T300 alle 30 Sekunden.
-An einer Referenzanlage war die T300 während des Abfragebetriebs mehrfach
-vorübergehend auch am Gerät nicht bedienbar. Vor der Einrichtung die
-[Hinweise zum Bedienausfall](T300.md#zeitweiser-bedienausfall) lesen.
+[Voraussetzungen und Einrichtung der T300](T300.md#voraussetzungen-und-einrichtung)
 
 ## Versionsstand
 
@@ -369,26 +367,24 @@ Dauer in Komfort einmal abrufen, auch bei laufendem Verdichter.
 Wähle den P2-Eintrag. Der Schalter muss freigegeben sein und du musst
 ihn bedienen dürfen. Erforderlich ist eine stabile Anforderung von 3
 bei ausgeschalteter oder 4 bei eingeschalteter Intensivlüftung.
-`raw_0195` ist der direkte Code. Bei 30 liefert die Aktion die bestätigte
-Dauer in `preset_readback_minutes`. Ein anderer möglicher Menüwert wie 35
-erscheint nur in `unconfirmed_preset_code`. Laufzeit und Vorwahl bleiben
-unverändert. Beide Leseaktionen nutzen die geschützten BDE-Zeitfenster.
+`raw_0195` ist der direkte Code. Die Aktion liefert die eindeutig gelesene
+Dauer in `preset_readback_minutes`. Laufzeit und Vorwahl bleiben unverändert.
+Beide Leseaktionen nutzen die geschützten BDE-Zeitfenster.
 Fehlt ein sicheres Fenster, endet der Auftrag ohne Ergebnis.
 
 Die Einstellung **Intensivlüftung und Vorwahl (Komfort)** verwendet das
-bisherige Bedienrecht. Stelle die Dauer am BDE auf 30 bis 120 Minuten
-in Fünferschritten ein. Für den HA-Schalter sind bisher nur 30 Minuten
-belegt. Ein **unbestätigter BDE-Code für die Vorwahl** passt ins
-Menüraster, ist aber keine bestätigte Minutenangabe. Der Code löst weder
-einen Start noch eine Änderung der Dauer aus. Das Zahlenfeld für die
-Vorwahl bleibt bis zum [Gerätenachweis](P2_CONTROL_QUALIFICATION.md#dauer-und-restzeit)
-in HA gesperrt und wird nicht angelegt.
+bisherige Bedienrecht. Unter **Weitere Einstellungen → Intensivdauer**
+kannst du die Vorwahl in der Luftstromkarte auslesen und anschließend
+im HA-Zahlenfeld zwischen 30 und 120 Minuten in Fünferschritten einstellen.
+Beim passiven Empfang gelten die [belegten Werte 30 und 35](P2_CONTROL_QUALIFICATION.md#vorwahl-über-home-assistant-am-30-dezember-2026)
+als Minutenangaben. Andere passende Menüwerte erscheinen dabei nur als
+`unconfirmed_preset_code`. Die Vorwahl allein startet keine Lüftung.
 
 Am P2-Referenzgerät lassen sich unter **Entitäten** die beiden zunächst
 deaktivierten Sensoren **Intensivlüftung · Zeitstatus** und
 **Intensivlüftung · Restzeit (Schätzung)** einschalten. Das erteilt keine
 Bedienfreigabe. Die Minuten erscheinen nur, wenn HA den Start selbst
-bestätigt hat und die Vorwahl von 30 Minuten kennt. Bei einem Start am BDE
+bestätigt hat und die Vorwahl beim Start kennt. Bei einem Start am BDE
 oder nach einem Neustart kann der Zeitstatus daher **Aktiv · Restzeit
 unbekannt** anzeigen. Die zuletzt gelesene Vorwahl erscheint für höchstens
 30 Sekunden als Attribut des Zeitstatus. Die Vorwahl beim bestätigten
