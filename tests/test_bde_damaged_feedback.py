@@ -189,7 +189,11 @@ async def test_panel_reselection_needs_fresh_operating_inputs(hass, panel, index
     entity = ids(hass)["mode"]
     assert hass.states.is_state(entity, "unavailable")
     await panel.receive(102, b"".join(ECO[:index] + ECO[index + 1 :]))
-    assert hass.states.is_state(entity, "unavailable")
+    if index == 59:  # The operating mode itself is missing.
+        assert hass.states.is_state(entity, "unavailable")
+    else:
+        state = hass.states.get(entity)
+        assert state.state == "eco_winter" and state.attributes["write_blocked"]
     with pytest.raises(HomeAssistantError):
         await runtime.async_bde_control("mode", "eco_winter", context=Context())
     await panel.receive(103, ECO[index])

@@ -73,7 +73,10 @@ def test_unknown_but_repeatable_cycle_is_rejected():
 def test_panel_pause_only_allows_complete_interior_telemetry(cycle, fault):
     from custom_components.proxon_hesp.hesp.bde_settings import PanelChange
 
-    action = PanelChange("mode", "eco_winter", 100, mode="comfort", previous="comfort")
+    # Combined mode changes still use the full delivery window for both grants.
+    action = PanelChange(
+        "mode", "eco_winter", 100, mode="comfort", previous="comfort", retained={}
+    )
     assert action.latest_pre_read() == 149
     window = action._gate._delivery
     _feed(window, cycle, 0, 393)

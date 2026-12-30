@@ -1067,10 +1067,11 @@ class BdeSession:
                 time.monotonic(),
             )
 
-    def _result_matches(self, key: str, value) -> bool:
-        if key == "mode":
-            # A valve transition cannot invalidate an observed mode. Every
-            # subsequent command still has to pass its own start conditions.
+    def _result_matches(self, result: _ActionResult) -> bool:
+        key, value = result.action.key, result.action.requested
+        if key == "mode" and result.status == "confirmed":
+            # Only a confirmed SET can cause a valve transition. An unchanged
+            # selection still depends on the entire original baseline.
             boost = self.runtime.control_input("intensive_ventilation")
             return (
                 self.panel_mode() == value
@@ -1103,7 +1104,7 @@ class BdeSession:
             or not self._allowed(key)
             or self.command_status() != (result.status, key)
             or self._unprocessed_input()
-            or not self._result_matches(key, value)
+            or not self._result_matches(result)
         ):
             return None
         return {"setting": key, "status": result.status, "value": actual}
@@ -1989,10 +1990,8 @@ class BdeSession:
         # expired prerequisite (including 0196). The same batch may finish
         # a transaction with new fan feedback that is not yet in the cache.
         # observe_reservation still checks each frame for contradictions.
-        if self._result is not None:
-            previous = self._result.action
-            if not self._result_matches(previous.key, previous.requested):
-                self._result = None
+        if self._result is not None and not self._result_matches(self._result):
+            self._result = None
         if self.reference and self._action is None and "mode" in self.permissions:
             if received_at is None or self.runtime._clock_pending is not None:
                 self._mode_stream = ModeStream()

@@ -186,7 +186,8 @@ async def check(directory):
         # 0227 precedes 020A in telemetry(). This one can still belong to Eco.
         await deliver(telemetry(3), selector, "comfort")
         assert hass.states.is_state(target, "unavailable")
-        assert hass.states.is_state(boost, "unavailable")
+        assert hass.states.is_state(boost, "off")
+        assert hass.states.get(boost).attributes["write_blocked"]
 
         async def repeat_off(context):
             await hass.services.async_call(

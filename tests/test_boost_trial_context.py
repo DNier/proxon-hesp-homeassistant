@@ -41,6 +41,11 @@ async def test_later_cyclic_conflict_after_completed_boost_edges(
         assert change.session.runtime.control_input(field).value == value
         changed = await async_get_config_entry_diagnostics(hass, change.session.entry)
         await change.rotation(COMFORT)
+        if field == "operating_mode":
+            # Wait for a Comfort target before the trial's no-op service call.
+            switch = hass.states.get(change.entity)
+            assert switch.state == "off" and switch.attributes["write_blocked"]
+            await change.rotation(COMFORT)
 
     changed = None
     before, on, off = await capture_trial(
@@ -78,9 +83,11 @@ async def test_reverted_context_change_between_confirmed_boost_operations(
         assert runtime.control_input(field).value == previous
         if field == "operating_mode":
             # This rotation's 0227 still preceded the return to Comfort.
-            assert hass.states.is_state(change.entity, "unavailable")
+            switch = hass.states.get(change.entity)
+            assert switch.state == "on" and switch.attributes["write_blocked"]
             await change.rotation(BOOST)
             assert hass.states.is_state(change.entity, "on")
+            assert "write_blocked" not in hass.states.get(change.entity).attributes
 
     trial = await capture_trial(
         hass, monkeypatch, tmp_path, interrupted=False, between=between
