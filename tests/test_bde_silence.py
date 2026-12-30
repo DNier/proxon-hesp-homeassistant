@@ -158,14 +158,21 @@ async def test_socket_check_cannot_consume_the_set_reserve(
     change, monkeypatch, remaining
 ):
     at = await prepare(change)
-    change.session._action.deadline = at + 0.001 + remaining
+    # Budget one millisecond for socket readiness and five for turnaround.
+    ready = at + 0.001
+    change.session._action.deadline = ready + 0.005 + remaining
+    checks = 0
 
     def delay(*args):
-        monkeypatch.setattr(bde_session.time, "monotonic", lambda: at + 0.001)
+        nonlocal checks
+        checks += 1
+        if checks == 1:
+            monkeypatch.setattr(bde_session.time, "monotonic", lambda: ready)
         return [], args[1], []
 
     monkeypatch.setattr(bde_session, "select", delay)
     await change.receive(at, TRIGGER)
+    assert checks == 2  # The final recheck must enforce the full reserve.
     if remaining == 22:
         change.expected.append(call(change.command))
         change.session.abort()

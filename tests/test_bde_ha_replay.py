@@ -113,21 +113,18 @@ async def replay(
     session = runtime._bde_session
     schedule = session._schedule_turnaround
 
-    def advance_serial_clock(action, writer, frame, reserved):
-        nonlocal now
+    scheduled = None
+
+    def reserve_slot(action, writer, frame, reserved):
+        nonlocal scheduled
         schedule(action, writer, frame, reserved)
         session._turnaround.cancel()
-        now = reserved + 0.005
-        # The callback runs on its own turn, after any simulated delay in
-        # the receiving coroutine. Keep the delivery clock independent.
-        with monkeypatch.context() as tick:
-            tick.setattr(bde_session.time, "monotonic", lambda: now)
-            session._send_reserved(action, writer, frame, reserved)
+        scheduled = action, writer, frame, reserved
 
-    monkeypatch.setattr(session, "_schedule_turnaround", advance_serial_clock)
+    monkeypatch.setattr(session, "_schedule_turnaround", reserve_slot)
 
     async def receive(at, raw, *, final=False):
-        nonlocal now
+        nonlocal now, scheduled
         now = at
         # Virtual time advances directly to a delivery. Exercise the final
         # timer callback before the receiver acquires those bytes.
@@ -155,6 +152,14 @@ async def replay(
         # One isolated receive per trigger or reply, including the real decoder.
         await asyncio.sleep(0)
         assert decoder.stats.bytes_received == expected
+        # The receiver timestamps the trigger before the serial timer fires.
+        if scheduled is not None:
+            action, output, frame, reserved = scheduled
+            scheduled = None
+            now = reserved + 0.005
+            with monkeypatch.context() as tick:
+                tick.setattr(bde_session.time, "monotonic", lambda: now)
+                session._send_reserved(action, output, frame, reserved)
         if final:
             assert not runtime.connected
         else:

@@ -301,15 +301,15 @@ async def test_fan_response_requires_both_speeds_by_second_follow_up(
 async def test_minimum_separation_in_exported_microseconds(hass, monkeypatch, tmp_path):
     reports = await capture_trial(hass, monkeypatch, tmp_path, interrupted=False)
     timing = reports[2]["bde_boost_operations"]["off"]["ms_from_set"]
-    # 4750 ms between triggers, replies within 60 ms, dispatch within 1.5 ms.
+    # 4750 ms between triggers, 4–60 ms for replies and 4–7.5 ms for SET.
     # Endpoints can round to the boundary in the microsecond-resolution export.
     for preset, previous, readback, field in (
-        (-9569, -4879, 4921, "preset"),
-        (-9779, -4690, 4921, "previous"),
-        (-9779, -4879, 4748.5, "readback"),
-        (-9440, -4740, 4921, "preset"),
-        (-9779, -4691.5, 4748.5, "previous"),
-        (-9441.5, -4700, 4748.5, "preset"),
+        (-9573, -4879, 4921, "preset"),
+        (-9779, -4694, 4921, "previous"),
+        (-9779, -4879, 4746.5, "readback"),
+        (-9444, -4740, 4921, "preset"),
+        (-9779, -4697.5, 4746.5, "previous"),
+        (-9447.5, -4700, 4746.5, "preset"),
     ):
         timing.update(preset=preset, previous=previous, readback=readback)
         audit._trial(*reports)
@@ -340,10 +340,10 @@ async def test_deferred_baseline_needs_an_extra_rotation(
             data["bde_boost_operations"][direction]["ms_from_set"].update(changes)
 
     for preset, previous, readback, field in (
-        (-14319, -4879, 4921, "preset"),
-        (-14190, -4740, 4921, "preset"),
-        (-14191.5, -4700, 4748.5, "preset"),
-        (-14590, -4690, 4921, "previous"),
+        (-14323, -4879, 4921, "preset"),
+        (-14194, -4740, 4921, "preset"),
+        (-14197.5, -4700, 4746.5, "preset"),
+        (-14590, -4694, 4921, "previous"),
     ):
         timing = dict(preset=preset, previous=previous, readback=readback)
         update(**timing)
@@ -391,14 +391,15 @@ async def test_start_confirmation_and_off_preparation_cannot_overlap(
         hass, monkeypatch, tmp_path, interrupted=False
     )
 
-    # The OFF preset was received 30.941 s after the first ON flag.
+    # The OFF preset arrives 30.941 s after the first ON flag, which is
+    # 3375 ms after SET with the 5 ms turnaround.
     def update_start(**changes):
         for data in (on, off):
             data["bde_boost_operations"]["on"]["ms_from_set"].update(changes)
 
-    update_start(confirmed=34321.002)
+    update_start(confirmed=34316.002)
     audit._trial(before, on, off)
-    update_start(confirmed=34321.003)
+    update_start(confirmed=34316.003)
     with pytest.raises(audit.Incomplete, match="^run_time$"):
         audit._trial(before, on, off)
     # The preset cannot have been bound if SET preceded the last OFF flag.
@@ -414,13 +415,13 @@ async def test_controller_confirmation_needs_its_own_following_flag(
     hass, monkeypatch, tmp_path, direction
 ):
     reports = await capture_trial(hass, monkeypatch, tmp_path, interrupted=False)
-    # The first controller match is followed by 01F8 at 3380 + 4900 ms.
+    # The first controller match is followed by 01F8 at 3375 + 4900 ms.
     # Separate timestamps are rounded to microseconds on export.
     for data in reports[1:] if direction == "on" else reports[2:]:
-        data["bde_boost_operations"][direction]["ms_from_set"]["confirmed"] = 8279.998
+        data["bde_boost_operations"][direction]["ms_from_set"]["confirmed"] = 8274.998
     audit._trial(*reports)
     for data in reports[1:] if direction == "on" else reports[2:]:
-        data["bde_boost_operations"][direction]["ms_from_set"]["confirmed"] = 8279.997
+        data["bde_boost_operations"][direction]["ms_from_set"]["confirmed"] = 8274.997
     with pytest.raises(audit.Incomplete, match="^controller_time$"):
         audit._trial(*reports)
 

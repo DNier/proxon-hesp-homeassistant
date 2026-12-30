@@ -6,12 +6,12 @@ import pytest
 
 from tests.test_bde_ha_boost_transitions import BoostChange
 from tests.test_bde_ha_replay import cycle, replay
-from tests.test_bde_transaction import BOOST, COMFORT, TRIGGER, reply
+from tests.test_bde_transaction import BOOST, COMFORT, reply
 
 
 @pytest.mark.parametrize(("before", "after"), [(COMFORT, BOOST), (BOOST, COMFORT)])
 @pytest.mark.parametrize("unsolicited", [False, True])
-async def test_early_batch_requires_new_gaps_and_no_unrequested_reply(
+async def test_interior_batch_preserves_gaps_but_never_authorizes_a_reply(
     hass, monkeypatch, tmp_path, before, after, unsolicited
 ):
     hass.config.config_dir = str(tmp_path)
@@ -40,17 +40,13 @@ async def test_early_batch_requires_new_gaps_and_no_unrequested_reply(
             action.turn += 1
             action.writer.write.assert_not_called()
             if unsolicited:
-                # A fixed recording might contain this direct response
-                # even though we skipped the corresponding pre-read.
-                await action.receive(base + 4.9, TRIGGER)
-                await action.receive(base + 4.921, reply(0x195, 30))
+                # A direct reply before the next trigger is still unsolicited.
+                await action.receive(base + 4.89, reply(0x195, 30))
                 await action.rejected()
                 assert action.session.diagnostics()["handoff_rejections"] == {}
             else:
-                # A responsive peer only replies after an actual request.
-                for _ in range(3):
-                    await action.rotation(before)
-                action.writer.write.assert_not_called()
+                # Complete interior telemetry leaves the isolated lead-in
+                # intact. The next trigger can now carry the first query.
                 await action.early_readback()
                 await action.rotation(after, converging=True)
                 await action.confirmed()

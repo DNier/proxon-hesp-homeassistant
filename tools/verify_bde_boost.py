@@ -182,11 +182,12 @@ def _operation(data, key, active):
         "timing",
     )
     # BdeWindow requires at least one 4750 ms rotation between triggers.
-    # Exported offsets refer to reply delivery (<60 ms after the trigger)
-    # except for SET itself, where zero is the dispatch (<1.5 ms). Check
-    # every pair so one intermediate reply cannot use both delay extremes.
+    # For 1.0, subtract the common 4 ms minimum turnaround. Replies still
+    # arrive within 60 ms of the trigger. SET dispatch is within 1.5 + 6 ms.
+    # Older captures used immediate dispatch. Keep their original limits.
     events = (preset, previous, 0, readback)
-    delays = (60, 60, 1.5)
+    legacy = data["integration_version"].startswith(("0.", "1.0.0rc"))
+    delays = (60, 60, 1.5) if legacy else (56, 56, 3.5)
     deferred = _deferred_baseline(control)
     for i, j in combinations(range(len(events)), 2):
         gap = round(events[j] - events[i], 3)  # integer microsecond precision
