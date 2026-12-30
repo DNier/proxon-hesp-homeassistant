@@ -39,7 +39,12 @@ from .hesp.bde_feedback import comfort_stage, operating_context
 from .hesp.bde_heat import HeatPermission
 from .hesp.bde_mode import PanelSettings
 from .hesp.bde_recovery import DeliveryRecovery
-from .hesp.bde_settings import PanelChange, target_fan_conflict, target_fan_context
+from .hesp.bde_settings import (
+    ModeStream,
+    PanelChange,
+    target_fan_conflict,
+    target_fan_context,
+)
 from .hesp.bde_timing import PASSIVE_TICK_SECONDS, BdeTiming
 from .hesp.bde_transaction import (
     TIMEOUT,
@@ -57,6 +62,7 @@ from .hesp.bde_window import (
     SEND_BUDGET,
     P2Sequence,
     is_lead_request,
+    mode_lead,
 )
 from .hesp.decoder import (
     BDE_BOOST_KEY,
@@ -290,8 +296,8 @@ class _TriggerLead(_InputSample):
     def _next_sample(self):
         # A sub-millisecond timer can take longer than the 1.5 ms budget.
         # Yield to the socket and other tasks on every loop turn instead.
-        # Only while a service call is active, from 14 to 24 ms after 02D9
-        # (at most 10 ms per ~4.9 s rotation), ending at the first input.
+        # Only while a service call is active, from 14 to 24 ms after a
+        # qualifying request, ending at the first input.
         return asyncio.get_running_loop().call_soon(self.sample)
 
     def __init__(self, session, at: float) -> None:
@@ -338,6 +344,7 @@ class BdeSession:
         self._identity = None
         self.permissions = frozenset()
         self.pending = None
+        self._mode_read: asyncio.Future[None] | None = None
         self._revision: _ControlRevision | None = None
         self._reserving: BdeTransaction | None = None
         self._conflict: str | None = None
@@ -374,6 +381,7 @@ class BdeSession:
         self._lead: _TriggerLead | None = None
         self._probe: tuple[ReceiptReader, ReadinessProbe] | None = None
         self._probe_lead: _ProbeLead | None = None
+        self._mode_stream = ModeStream()
         self._timing = BdeTiming()
         self._settling = False
         self._idle = asyncio.Event()
@@ -397,6 +405,7 @@ class BdeSession:
         await self._idle.wait()
 
     def disconnect(self) -> None:
+        self._mode_stream = ModeStream()
         self._result = None
         self.already_current = None
         self._panel_replies.clear()
@@ -678,6 +687,7 @@ class BdeSession:
             else frozenset()
         )
         if self.permissions != granted:
+            self._mode_stream = ModeStream()
             self.abort()
             self._refusal = None
         self.permissions = granted
@@ -1058,6 +1068,15 @@ class BdeSession:
             )
 
     def _result_matches(self, key: str, value) -> bool:
+        if key == "mode":
+            # A valve transition cannot invalidate an observed mode. Every
+            # subsequent command still has to pass its own start conditions.
+            boost = self.runtime.control_input("intensive_ventilation")
+            return (
+                self.panel_mode() == value
+                and boost is not None
+                and boost.value is False
+            )
         return (
             bde_current_value(self.runtime, key) == value
             and self._fan_conflict(key, value) is None
@@ -1092,15 +1111,77 @@ class BdeSession:
     async def execute(self, key: str, value, *, context: Context | None = None) -> None:
         self._result = None
         try:
-            await self._execute(key, value, context)
+            if key == "mode":
+                await self._select_mode(value, context)
+            else:
+                await self._execute(key, value, context)
         except BaseException:
             # A cancelled service may still have durably confirmed the change.
             # Keep that record, but never let a failed call authorize a next step.
             self._result = None
             raise
 
+    async def _select_mode(self, value: str, context: Context | None) -> None:
+        """Return on direct readback. Keep the session until passive confirmation."""
+        readback = asyncio.get_running_loop().create_future()
+
+        async def change() -> None:
+            try:
+                await self._execute("mode", value, context, mode_read=readback)
+            except HomeAssistantError:
+                if not readback.done():
+                    raise
+                # A later failure is visible in the journal and command sensor.
+                # No further writes are possible after the direct readback.
+
+        task = self.runtime.hass.async_create_task(change(), eager_start=True)
+        try:
+            done, _ = await asyncio.wait(
+                (task, readback), return_when=asyncio.FIRST_COMPLETED
+            )
+        except asyncio.CancelledError:
+            if not readback.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+            raise
+        if task in done:
+            await task  # Unchanged, rejected, or failed before direct readback.
+
+    async def wait_for_mode_result(self, context: Context) -> None:
+        """Only the calling automation may wait for its own pending receipt."""
+        owner = self.command_context
+        if (
+            self._mode_read is not None
+            and self._mode_read.done()
+            and owner is not None
+            and owner.id == context.id
+            and owner.user_id == context.user_id
+        ):
+            await self._idle.wait()
+
     def abort_result(self) -> None:
         self._result = None
+
+    def active_mode_readback(self) -> str | None:
+        """Display a validated 0191 until the next regular mode report."""
+        action = self._action
+        if (
+            not isinstance(action, PanelChange)
+            or action.mode_readback is None
+            or self.pending is None
+            or self.pending.done()
+            or self._panel_report is None
+        ):
+            return None
+        value, at = action.mode_readback
+        _, reported_at = self._panel_report
+        if (
+            reported_at is not None
+            and reported_at < at
+            and 0 <= time.monotonic() - at <= 5.5
+        ):
+            return value
+        return None
 
     def panel_mode(self) -> str | None:
         menu = self._panel_options()
@@ -1163,7 +1244,7 @@ class BdeSession:
             if context.user_id:
                 await rev.bind_user(self.runtime.hass, context)
             revisions[key] = rev
-        retained = {}
+        retained = {} if len(changes) > 1 else None
         applied = {}
         expected = start
         self._result = None
@@ -1184,7 +1265,7 @@ class BdeSession:
                 expected = target
                 if self.panel_mode() != expected or self.runtime.writer is not writer:
                     raise _error("aborted")
-                if result:
+                if result and retained is not None:
                     retained.update(result)
                 applied[key] = (
                     "unchanged" if self.already_current == key else "confirmed"
@@ -1283,6 +1364,7 @@ class BdeSession:
         read_only: bool = False,
         retained: dict | None = None,
         revision: _ControlRevision | None = None,
+        mode_read: asyncio.Future[None] | None = None,
     ) -> dict | None:
         try:
             if key in ("ptc", "cooling"):
@@ -1322,6 +1404,22 @@ class BdeSession:
                 raise _error("busy")
         if not revision.matches(self.entry):
             raise _error("unavailable")
+        if key == "mode" and not read_only and self._unprocessed_input():
+            # A normal receive can be queued when the service starts. Let
+            # the owner consume it before selecting a fresh baseline.
+            writer = self.runtime.writer
+            for _ in range(3):
+                await asyncio.sleep(0)
+                if not self._unprocessed_input():
+                    break
+            if (
+                self.pending is not None
+                or self.blocked
+                or self.runtime.writer is not writer
+                or not self._allowed(key)
+                or not revision.matches(self.entry)
+            ):
+                raise _error("unavailable")
         current = self._baseline(key, read_only)
         if key in ("ptc", "cooling"):
             mode = self.panel_mode()
@@ -1479,6 +1577,7 @@ class BdeSession:
         self.command_context = context
         self._revision = revision
         self.pending = asyncio.get_running_loop().create_future()
+        self._mode_read = mode_read
         self.status = "pending"
         completed = False
         try:
@@ -1486,7 +1585,7 @@ class BdeSession:
             try:
                 async with asyncio.timeout(TIMEOUT):
                     # No packet can be sent while persistence yields to HA.
-                    # Reserve before collecting timing evidence, not in a slot.
+                    # Reuse passive history only. Every handoff needs a new lead.
                     # Keep zero-byte failures visible after the next receipt.
                     if not read_only:
                         self.reservations_started += 1
@@ -1516,8 +1615,22 @@ class BdeSession:
                             )
                         )
                     ):
+                        if isinstance(action, PanelChange) and key == "mode":
+                            stream, self._mode_stream = self._mode_stream, ModeStream()
+                            try:
+                                action.use_mode_stream(stream, time.monotonic())
+                            except ValueError:
+                                raise _error("aborted") from None
+                        else:
+                            self._mode_stream = ModeStream()
                         self._action = action
-                        completed = await self.pending
+                        if isinstance(action, PanelChange) and key in (
+                            "mode",
+                            "target",
+                        ):
+                            completed = await self._wait_for_panel(action)
+                        else:
+                            completed = await self.pending
             except TimeoutError:
                 pass
             except ValueError as exc:
@@ -1622,6 +1735,12 @@ class BdeSession:
                     raise _error("unconfirmed")
                 if key == "boost" and value is False and self._conflict is None:
                     raise _error("boost_stop_aborted")
+                if (
+                    self._last_request is None
+                    and self._handoff_details(self.journal.record).get("abort_reason")
+                    == "no_window"
+                ):
+                    raise _error("no_window")
                 raise _error("aborted")
             if isinstance(action, PanelChange) and action.choices:
                 self._last_choices = (
@@ -1638,6 +1757,16 @@ class BdeSession:
             self._cancel_silence_timer()
             self._reserving = None
             writer = self._writer
+            if (
+                isinstance(action, PanelChange)
+                and self.status == "confirmed"
+                and writer is self.runtime.writer
+                and self._allowed("mode")
+                and (stream := action.completed_mode_stream()) is not None
+            ):
+                # Don't make a subsequent command learn the same 98 frames
+                # again. Every new send still needs a fresh idle sample.
+                self._mode_stream = stream
             self._action = self._writer = None
             if self.status == "pending":
                 self.status = "unconfirmed" if self._set_started else "aborted"
@@ -1675,6 +1804,7 @@ class BdeSession:
                 raise _error("storage") from exc
             finally:
                 self.pending = None
+                self._mode_read = None
                 self._revision = None
                 self._idle.set()
                 self._recovery.reset()
@@ -1763,6 +1893,15 @@ class BdeSession:
         pinned = CONF_P2_BINDING in self.entry.options and binding_matches(self.entry)
         if record.key in ("ptc", "cooling", "duration"):
             # Neither stored selection can be recovered from cyclic values.
+            return
+        if record.key == "mode" and "mode" in self.permissions and self.reference:
+            mode = self._mode_stream.stable_mode(time.monotonic())
+            if mode and not self._unprocessed_input():
+                # This confirms only the current operating mode, never the
+                # earlier command, the fan setting or the stored permissions.
+                self.runtime.hass.async_create_task(
+                    self._resolve("passive", mode), eager_start=True
+                )
             return
         reference_boost = record.key == "boost" and pinned
         snapshot = self._recovery.feed(
@@ -1854,6 +1993,14 @@ class BdeSession:
             previous = self._result.action
             if not self._result_matches(previous.key, previous.requested):
                 self._result = None
+        if self.reference and self._action is None and "mode" in self.permissions:
+            if received_at is None or self.runtime._clock_pending is not None:
+                self._mode_stream = ModeStream()
+            else:
+                try:
+                    self._mode_stream.observe(data, time.monotonic(), received_at)
+                except ValueError:
+                    self._mode_stream = ModeStream()
         if self.pending is None:
             if self.reference and self.runtime._clock_pending is None:
                 if self._timer is None and self.entry is not None:
@@ -1915,11 +2062,13 @@ class BdeSession:
             if self.runtime.writer is not writer or not self._allowed(action.key):
                 self.abort()
                 return
-            if not bde_operating_conditions(self.runtime, action.key):
+            if not (
+                action.rolling_mode and self._set_started
+            ) and not bde_operating_conditions(self.runtime, action.key):
                 self.abort()
                 return
             if self._last_request is None:
-                action.observe_pause(now, received_at)
+                action.observe_pause(now, received_at, data)
             # An isolated trigger arrived inside its slot but the short HA
             # queue consumed the rest. Never extend the slot or reuse it.
             queued_past_slot = (
@@ -1945,9 +2094,24 @@ class BdeSession:
                 )
             ):
                 queued_past_slot = True
+            if action.rolling_mode:
+                # The passive observer never supplies a socket sample. Skip
+                # any lead that arrived before the action or missed its turn.
+                queued_past_slot = (
+                    not previous_in_time
+                    or empty_at is None
+                    or not empty_at <= received_at <= now < empty_at + SEND_BUDGET
+                )
             frame = action.feed(
                 data, now, delivered_at=received_at, queued_past_slot=queued_past_slot
             )
+            if (
+                self._mode_read is not None
+                and not self._mode_read.done()
+                and isinstance(action, PanelChange)
+                and action.mode_readback is not None
+            ):
+                self._mode_read.set_result(None)
             if action.confirmed:
                 timely = now <= time.monotonic() < action.deadline
                 if timely and action.requested is not None:
@@ -1966,7 +2130,8 @@ class BdeSession:
             if frame is None and not (queued_past_slot and action.waiting_for_baseline):
                 if self._silence_timer is None:
                     self._watch_silence(action)
-                if is_lead_request(data):
+                lead_request = mode_lead if action.rolling_mode else is_lead_request
+                if lead_request(data):
                     self._lead = _TriggerLead(self, received_at)
                 return
             # A zero-time readiness check consumes no bytes. Refuse when
@@ -2020,11 +2185,11 @@ class BdeSession:
                 return
             if dispatch is None:
                 if (
-                    self._last_request is None
+                    (self._last_request is None or action.rolling_mode)
                     and action.transmission_limit() is not None
                     and now <= time.monotonic() < action.deadline
                 ):
-                    self._skip_initial_slot(action)
+                    self._skip_unsent_slot(action)
                     return
                 self._reject_handoff(action, "time_budget")
                 return
@@ -2035,11 +2200,30 @@ class BdeSession:
         except ValueError, OSError, RuntimeError, AttributeError, TypeError:
             self.abort()
 
-    def _skip_initial_slot(self, action) -> None:
+    async def _wait_for_panel(self, action: PanelChange) -> bool:
+        """Never wait past the last feasible first read for a panel change."""
+        latest = action.latest_pre_read()
+        if latest is None:
+            return await self.pending
+
+        def expire_unsent() -> None:
+            if self._last_request is None:
+                self._reject_handoff(action, "no_window")
+
+        timer = asyncio.get_running_loop().call_later(
+            max(0, latest - time.monotonic()), expire_unsent
+        )
+        try:
+            return await self.pending
+        finally:
+            timer.cancel()
+
+    def _skip_unsent_slot(self, action) -> None:
         # No packet was handed to the socket. Keep observing this exact
         # operation, its baseline, sequence, permissions and original deadline.
-        action.discard_unsent_read()
-        self._skipped_slots += 1
+        action.discard_unsent_slot()
+        if self._last_request is None:
+            self._skipped_slots += 1
 
     def _schedule_turnaround(self, action, writer, frame, reserved) -> None:
         # Wake one timer tick early. The final millisecond yields to HA
@@ -2068,7 +2252,10 @@ class BdeSession:
             if (
                 self.runtime.writer is not writer
                 or not self._allowed(action.key)
-                or not bde_operating_conditions(self.runtime, action.key)
+                or (
+                    not (action.rolling_mode and self._set_started)
+                    and not bde_operating_conditions(self.runtime, action.key)
+                )
                 or self._unprocessed_input()
                 or writer.transport.get_write_buffer_size()
             ):
@@ -2092,8 +2279,10 @@ class BdeSession:
                 self._reject_handoff(action, "time_budget")
                 return
             if not reserved + _TURNAROUND <= now < reserved + _MAX_TURNAROUND:
-                if self._last_request is None and now >= reserved + _MAX_TURNAROUND:
-                    self._skip_initial_slot(action)
+                if (
+                    self._last_request is None or action.rolling_mode
+                ) and now >= reserved + _MAX_TURNAROUND:
+                    self._skip_unsent_slot(action)
                 else:
                     self._reject_handoff(action, "time_budget")
                 return
@@ -2110,6 +2299,8 @@ class BdeSession:
 
     def _write_frame(self, action, writer, frame: bytes, dispatch: float) -> None:
         if frame[0] == 0x31:
+            if action.rolling_mode:
+                action.mark_write_attempted()
             self._set_started = True
             self.attempted += 1
         writer.write(frame)

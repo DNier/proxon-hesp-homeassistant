@@ -103,6 +103,8 @@ class BoostReceipt:
 class BdeTransaction:
     """Preconditions, immediate ACK, independent cyclic echo and direct readback."""
 
+    rolling_mode = False
+
     def __init__(
         self,
         key: str,
@@ -173,6 +175,21 @@ class BdeTransaction:
         """A missing frame fails even if the TCP connection stays open."""
         return self._gate.silence_deadline_ns
 
+    def latest_pre_read(self) -> float | None:
+        """Last possible start, even with every following rotation on time."""
+        if self.rolling_mode:
+            # Even a cold receiver can observe a complete reference cycle
+            # and all its candidate pairs in the next cycle.
+            return self.deadline - TIMEOUT + 2 * MAX_ROTATION_MS / 1000
+        for index, step in enumerate(self._steps):
+            if step.write:
+                return (
+                    self.deadline
+                    - CONFIRMATION_SECONDS
+                    - index * MIN_ROTATION_MS / 1000
+                )
+        return None
+
     def _send_limit(self) -> float | None:
         """Inclusive step limit. The delivery and operation deadlines are strict."""
         if not self._steps:
@@ -199,7 +216,9 @@ class BdeTransaction:
         pre_reads = next(
             (index for index, step in enumerate(self._steps) if step.write), 0
         )
-        earliest = self._previous + pre_reads * MIN_ROTATION_MS / 1000
+        earliest = self._previous
+        if not self.rolling_mode:
+            earliest += pre_reads * MIN_ROTATION_MS / 1000
         possible = self.deadline - earliest >= CONFIRMATION_SECONDS and (
             self._first is None or earliest <= self._first + _PREREQUISITE
         )
@@ -209,9 +228,11 @@ class BdeTransaction:
         """Re-evaluate the step limit after the serial turnaround interval."""
         return self._send_limit() if not self._failed and not self.confirmed else None
 
-    def observe_pause(self, now: float, delivered_at: float) -> None:
+    def observe_pause(self, now: float, delivered_at: float, data: bytes = b"") -> None:
         """A stalled reader before the first query earns no qualification credit."""
-        if self._first is None and self._gate.restart_after_pause(now, delivered_at):
+        if self._first is None and self._gate.restart_after_pause(
+            now, delivered_at, data
+        ):
             self._counts = dict.fromkeys(self._initial, 0)
             self._observed.clear()
 
@@ -231,12 +252,26 @@ class BdeTransaction:
         # deadlines are checked again at reservation and at the socket.
         return limit is not None and now + MAX_ROTATION_MS / 1000 < limit
 
-    def discard_unsent_read(self) -> None:
-        """The caller still owns the original deadline and has sent zero bytes."""
-        if self.write_attempted or self._first != self._last or self._failed:
-            raise ValueError("BDE transaction already in progress")
-        self._gate.discard_unsent_read()
-        self._first = self._last = self._response = self.handoff_budget = None
+    def discard_unsent_slot(self) -> None:
+        """Drop a reservation before socket handoff, preserving all deadlines."""
+        initial = self._first == self._last and not self.write_attempted
+        if (
+            self._failed
+            or self._response is None
+            or not (initial or self.rolling_mode)
+            or (self._steps[0].write and self.write_attempted)
+        ):
+            raise ValueError("Cannot discard an active BDE request")
+        self._gate.discard_unsent_slot()
+        if initial:
+            self._first = self._last = None
+        self._response = self.handoff_budget = None
+
+    def mark_write_attempted(self) -> None:
+        """Start the independent feedback check once, at the reserved trigger."""
+        self._observed.clear()
+        self._sent_at = self._last
+        self.write_attempted = True
 
     def dispatch_time(
         self,
@@ -568,7 +603,13 @@ class BdeTransaction:
                 if self.key == "boost" and self.requested is not None:
                     self._boost_replies.append(delivered_at)
                 return None
-            # BdeWindow has also verified the following regular request.
+            # A cyclic report can both close a mode slot and change the
+            # device state. Never discard it or the second frame of a pair.
+            if self.rolling_mode:
+                for frame in frames:
+                    self._observe(frame, now, delivered_at)
+                if self.write_attempted and not self._echoed:
+                    self._echoed = self._converged(now)
             self._response = None
             self._steps.pop(0)
             if self._steps and self._steps[0].write:
@@ -594,19 +635,30 @@ class BdeTransaction:
             # when another trigger arrives, until the controller corroborates it.
             self.confirmed = self._converged(now)
             return None
-        if not self._gate.ready or min(self._counts.values()) < 3:
+        if not self._gate.ready:
             return None
-        missing = self._initial.keys() - self._observed.keys()
-        if missing and not (
-            self.key == "boost" and self.write_attempted and missing == {"stage"}
-        ):
-            return None
-        if self._last is not None and (
-            now - self._last < 4.5 or min(self._observed.values()) <= self._last
-        ):
-            return None
-        if now - min(self._observed.values()) > 5.5:
-            raise ValueError("Stale cyclic reports")
+        if self.rolling_mode:
+            # One live cycle supplies the baseline. Read 0191 directly after
+            # ACK, independently of when the next 020A reaches Home Assistant.
+            # _converged still requires a new cyclic mode and boost report.
+            if queued_past_slot or min(self._counts.values()) < 1:
+                return None
+            if not self.write_attempted and now - min(self._observed.values()) > 5.5:
+                return None
+        else:
+            if min(self._counts.values()) < 3:
+                return None
+            missing = self._initial.keys() - self._observed.keys()
+            if missing and not (
+                self.key == "boost" and self.write_attempted and missing == {"stage"}
+            ):
+                return None
+            if self._last is not None and (
+                now - self._last < 4.5 or min(self._observed.values()) <= self._last
+            ):
+                return None
+            if now - min(self._observed.values()) > 5.5:
+                raise ValueError("Stale cyclic reports")
         step = self._steps[0]
         limit = self._send_limit()
         if limit is None or not now <= limit:
@@ -632,13 +684,13 @@ class BdeTransaction:
                 self.waiting_for_baseline = True
                 return None
         self.waiting_for_baseline = False
-        if step.write:
-            self._observed.clear()
-            self._sent_at = now
-            self.write_attempted = True
         if self._first is None:
             self._first = now
         self._last = now
+        # The mode session can release a missed slot before socket handoff.
+        # Until then retain the live preconditions and the original budget.
+        if step.write and not self.rolling_mode:
+            self.mark_write_attempted()
         self._response = step.reply
         self._gate.expect(self._response[:8])
         return step.request

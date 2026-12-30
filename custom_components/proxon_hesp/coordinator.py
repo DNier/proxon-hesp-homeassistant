@@ -463,7 +463,11 @@ class ProxonRuntime:
             )
             # An unmapped preset can cancel the estimate while leaving
             # both the flag deadline and the confirmed start duration intact.
-            self._observation_changed |= source in (BDE_DURATION_KEY, BDE_TARGET_KEY)
+            self._observation_changed |= source in (
+                BDE_DURATION_KEY,
+                BDE_TARGET_KEY,
+                BDE_MODE_KEY,
+            )
             self._observation_changed |= self.fan_observation.observe(
                 source,
                 readings,
@@ -742,6 +746,11 @@ class ProxonRuntime:
             sources = {r.key for r in readings}
             if not self._observed_sources.isdisjoint((*_COOLING_WORDS, BDE_MODE_KEY)):
                 sources.add("bde_permissions")
+            if (
+                BDE_MODE_KEY in self._observed_sources
+                and self._bde_session.active_mode_readback()
+            ):
+                sources.add(BDE_CONTROL_OPTIONS["mode"])
             sources.update(
                 BDE_CONTROL_OPTIONS[k] for k in access ^ self._last_control_visibility
             )

@@ -175,8 +175,12 @@ old, a later Comfort report cannot validate that target retroactively.
 The sensor may still show the reading. HA cannot use it to reserve a change
 or report that the target is already set.
 
-Missing or inconsistent readings can make a control temporarily unavailable,
-including during a transition. A requested change is checked separately
+An unknown valve word (such as `006C = 67000000`) blocks changes but
+does not invalidate a fresh operating mode from `020A`. When the current
+value is known and writes are blocked, the entity exposes `write_blocked: true`
+and the card shows a lock. A lost connection, an expired or rejected reading
+or a missing mode context still makes the affected value unavailable.
+A requested change is checked separately
 against the current operating state and direct panel replies. The boost switch verifies that the panel
 is already set to 30 minutes and leaves that setting unchanged. This check is
 made at command time. An available control does not guarantee that the
@@ -464,6 +468,47 @@ future slots. The actual command checks use monotonic clocks.
 [Measurement details in German](DIAGNOSTICS.md#empfangszeiten-der-p2)
 
 ## Timing on the reference path
+
+### Mode changes
+
+The reference P2 connection tracks the 98-frame sequence while idle.
+A mode request can reuse that sequence and fresh mode and boost reports.
+After reservation it must observe a fresh, isolated board exchange:
+a short read and response, or a cyclic report and its acknowledgement.
+Only the address and length pairs listed in
+[the timing code](../custom_components/proxon_hesp/hesp/bde_window.py)
+can qualify. A completed change preserves the live sequence on the same
+connection. Every command needs fresh input timing. Each
+direct answer has to match its own request and the next regular request
+must close the gap in order before another step can begin. A cold receiver
+needs a full sequence. The first query has a 10.1-second deadline.
+A missed handoff before the socket write leaves the same step pending
+within its original deadlines. A transmitted SET is never repeated.
+After an isolated direct reply, a TCP read may contain the next regular
+request and subsequent complete frames within 350 ms of the trigger.
+Every checksum and position in the reference cycle must match. This
+batch cannot qualify another send.
+
+A standalone mode change uses only `0191`. HA reads the starting mode,
+writes once and reads it back. The selector returns after a matching
+direct reply following the acknowledgement. It can show
+`source: bde_readback` and `write_blocked: true` until the next cyclic
+mode report takes precedence. The session keeps the journal open until
+fresh mode and boost reports arrive. An automation calling
+`require_bde_result` in the same context waits for that final result.
+
+The response service `set_bde_mode` waits for full confirmation. When the
+request also includes a permission, HA compares both stored choices and
+the heat permission mirror across the mode change before proceeding.
+A conflicting local choice stops the operation.
+After the mode SET, a change to the valve word does not cancel the
+remaining reads. A subsequent write must pass a new preflight. If a
+mode change stays unconfirmed, three matching isolated 020A reports on
+one validated connection can reconcile the current mode even when the
+controller overrides the requested fan stage. Reconciliation never
+reclassifies the original command as successful.
+
+### Single-trigger operations
 
 The receiver waits for more than 300 regular frames and at least 16 seconds
 on the same connection. It checks the complete cycle against a fixed header

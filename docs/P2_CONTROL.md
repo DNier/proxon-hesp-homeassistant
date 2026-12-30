@@ -19,6 +19,32 @@ aus, ob gerade ein Heizelement eingeschaltet ist.
 
 ## Betriebsart und Freigaben
 
+HA beobachtet den Bus bereits vor dem Wechsel. Die Luftstromkarte
+zeigt den Fortschritt über den **BDE-Auftragsstatus** an.
+Der Wähler liest die aktuelle Betriebsart, schreibt die neue Betriebsart
+einmal und liest sie direkt zurück. Alle drei Telegramme betreffen nur
+`0191`. Sobald das BDE die neue Betriebsart zurückmeldet, zeigt der
+Wähler sie an und der Aufruf von `select.select_option` endet.
+
+HA prüft im Hintergrund die regulären Meldungen zur Betriebsart und
+Intensivlüftung. Bis dahin bleibt der Auftrag offen. Automationen können
+mit `proxon_hesp.require_bde_result` auf die Bestätigung desselben
+Auftrags warten. Ein Schloss an der
+Luftstromkarte bedeutet, dass HA den aktuellen Wert kennt und die
+Bedienung gerade gesperrt ist. Warte, bis das Schloss verschwindet.
+Bei Verbindungsverlust oder fehlender aktueller Betriebsart zeigt der
+Wähler weiterhin „Nicht verfügbar“.
+
+Die drei Telegramme können in denselben Busumlauf fallen. Ist nach rund
+zehn Sekunden noch keine erste Abfrage möglich, bricht HA ab.
+Ein solcher Abbruch vor der ersten Abfrage löst keine Änderung aus.
+
+Nach einem unbestätigten Wechsel gleicht HA die Betriebsart mit drei
+neuen, übereinstimmenden Modusmeldungen ab. In Eco Winter kann die
+angeforderte Luftstufe von der Reglerstufe abweichen. Das hindert den
+Abgleich der Betriebsart nicht. Der ursprüngliche Auftragsstatus bleibt
+im Protokoll erhalten.
+
 Der Moduswähler ändert nur die Betriebsart. Für die Kombination gibt es
 die Aktion **proxon_hesp.set_bde_mode**. Beispiel für einen Wechsel auf
 Eco Winter mit ausdrücklicher Freigabe der Wärmeelemente
@@ -38,8 +64,10 @@ angegebene Feld ist das zugehörige Bedienrecht erforderlich. Ausgelassene
 Freigaben lösen keinen Schreibbefehl aus.
 
 Die Schritte laufen einzeln in der Reihenfolge Betriebsart, Wärmeelemente,
-Kühlung. HA liest beide Freigaben vor und nach einem Moduswechsel und
-vergleicht die direkten Antworten. Ein lokaler Eingriff oder eine fehlende
+Kühlung. Bei einem kombinierten Auftrag liest HA beide Freigaben vor und
+nach dem Moduswechsel und vergleicht die direkten Antworten. Bei einem
+reinen Moduswechsel entfällt dieser Vergleich. Die Aktion
+`proxon_hesp.set_bde_mode` wartet auf die reguläre Bestätigung. Ein lokaler Eingriff oder eine fehlende
 Bestätigung beendet die Folge. Bereits ausgeführte Schritte bleiben bestehen.
 Prüfe dann die aktuelle Anzeige am BDE. Mit `proxon_hesp.read_bde_permissions`
 kannst du die Werte erneut lesen und eine offene Freigabe klären.
@@ -66,9 +94,10 @@ zweiten Stellbefehl.
 Die P2 meldete alle fünf Betriebsarten über 020A. Direkte Wechsel zwischen
 Komfort und Eco Winter, Sollwerte von 20,5 und 21 °C und die Wärmeelemente
 über 023F mit Kontrolle an 028F wurden am Referenzgerät beobachtet.
-Die weiteren Moduscodes, die direkte
-Kühlfreigabe über 022A sowie der Erhalt beider Freigaben beim Moduswechsel
-sind bisher in HA simuliert.
+Beim Wechsel von Komfort auf Eco Winter blieben Wärmeelemente und
+Kühlung in den direkten Antworten vor und nach dem Wechsel freigegeben.
+Die anderen Moduswechsel und das Ändern der Kühlfreigabe über 022A
+sind hierdurch nicht geprüft.
 HA las in Komfort die Betriebsart über 0191, die Vorwahl über 0195
 und die Kühlfreigabe über 022A. Die Rückmeldung 022C zur Kühlung ist
 ein eigener Messwert. Mit der lokalen Zeitfensterkorrektur nach 1.0.0

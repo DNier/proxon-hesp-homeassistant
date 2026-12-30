@@ -209,7 +209,8 @@ async def test_contradictory_direct_readback_blocks_without_retry(panel):
             await task
     assert error.value.translation_key == "bde_control_unconfirmed"
     assert panel.session.attempted == 1 and panel.session.confirmed == 0
-    assert panel.session.blocked and panel.state() == "unavailable"
+    assert panel.session.blocked and panel.state() == "20.5"
+    assert panel.hass.states.get(panel.entity).attributes["write_blocked"]
     assert panel.session.runtime.get("target_temperature").value == 20.5
     assert panel.writer.write.call_count == 3
 

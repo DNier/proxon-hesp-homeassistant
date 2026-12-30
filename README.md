@@ -9,7 +9,7 @@ Das Projekt wird unabhängig von Zimmermann entwickelt. Der Hersteller
 unterstützt die [externe HESP-Auswertung](docs/MANUFACTURER_INFORMATION.md)
 nicht. [English overview](README.en.md)
 
-**Version 1.0.1 für die P2 mit BDE und die T300 mit Software 0038.**
+**Version 1.0.2 für die P2 mit BDE und die T300 mit Software 0038.**
 Die [P2-Bedienung](docs/P2_CONTROL.md) umfasst fünf
 Betriebsarten, getrennte Freigaben für Wärmeelemente und aktive Kühlung,
 den zentralen Sollwert, feste Eco-Stufen und die Intensivlüftung mit Dauer.
@@ -152,6 +152,14 @@ Stunde und die gemeinsame Änderung beider Werte sind am Gerät noch ungeprüft.
 [Hinweise zum Versionswechsel](docs/GETTING_STARTED.md#updates-und-bestehende-installationen) ·
 [Technische Abnahmegrenzen (Englisch)](docs/T300_WRITE_ACCEPTANCE.md) ·
 [Umfang und Einrichtung](docs/T300.md)
+
+### Wenn die Bedienung gesperrt ist
+
+Ein Schloss mit dem Hinweis **Nur Anzeige** auf der P2-Karte
+bedeutet, dass Home Assistant den aktuellen Wert kennt, Änderungen aber
+vorübergehend sperrt. So bleibt etwa **Komfort** im Verlauf sichtbar, wenn
+eine Ventilstellung unklar ist. Bei Verbindungsverlust oder veralteten
+Daten wird der betroffene Wert **nicht verfügbar**.
 
 ### Wenn eine Änderung offen bleibt
 
@@ -311,7 +319,7 @@ In Komfort kannst du die **Intensivlüftung** schalten, in Eco Winter und
 Eco Sommer die **Eco-Stufe** von 1 bis 4 anfordern. Die Reglerstufe kann
 davon abweichen. Unter **Weitere Einstellungen** findest du je nach
 Betriebsart die Intensivdauer und die Freigaben für Wärmeelemente und Kühlung.
-Ein Moduswechsel allein ändert diese Freigaben nicht.
+Bei einem reinen Moduswechsel liest und schreibt HA nur die Betriebsart.
 
 Beim Öffnen der Karte wird kein Befehl gesendet. Steht dort **Auslesen**,
 ruft ein Tipp die Vorwahl oder die Freigaben vom BDE ab. Tippe danach auf

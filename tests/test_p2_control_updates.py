@@ -64,25 +64,46 @@ async def test_irrelevant_read_does_not_report_controls(controls):
 
 
 @pytest.mark.parametrize(
-    ("bad", "key"),
+    ("bad", "key", "expected"),
     [
-        (frame("118000", 0x0226, bytes.fromhex("ffffffff")), "target"),
-        (frame("118000", 0x0227, bytes.fromhex("ffffffff")), "target"),
-        (frame("118000", 0x020A, b"\xff\xff"), "mode"),
-        (frame("118000", 0x00E1, b"\xff\xff"), "mode"),
-        (frame("224000", 0x051C, bytes.fromhex("ffffffff")), "boost"),
-        (frame("224000", 0x006C, bytes(4)), "boost"),
-        (frame("118000", 0x01F8, bytes.fromhex("ffffffff")), "boost"),
+        (frame("118000", 0x0226, bytes.fromhex("ffffffff")), "target", "21.0"),
+        (frame("118000", 0x0227, bytes.fromhex("ffffffff")), "target", "unavailable"),
+        (frame("118000", 0x020A, b"\xff\xff"), "mode", "unavailable"),
+        (frame("118000", 0x00E1, b"\xff\xff"), "mode", "comfort"),
+        (frame("224000", 0x051C, bytes.fromhex("ffffffff")), "boost", "off"),
+        (frame("224000", 0x006C, bytes(4)), "boost", "off"),
+        (frame("118000", 0x01F8, bytes.fromhex("ffffffff")), "boost", "unavailable"),
     ],
 )
-async def test_veto_in_a_mixed_read_is_visible(controls, bad, key):
+async def test_veto_in_a_mixed_read_is_visible(controls, bad, key, expected):
     _, receive, reports, state = controls
     assert state(key).state != "unavailable"
     await receive(102, bad + FILLER)
-    assert state(key).state == "unavailable"
+    assert state(key).state == expected
+    if expected != "unavailable":
+        assert state(key).attributes["write_blocked"]
     assert reports[key] == 1
     await receive(103, b"".join(_cycle(COMFORT)))
     assert state(key).state != "unavailable"
+    assert "write_blocked" not in state(key).attributes
+
+
+async def test_mode_survives_valve_transition_until_disconnect(controls):
+    _, receive, _, state = controls
+    for at, word in enumerate(("67000000", "47000000", "27000000"), 102):
+        await receive(at, frame("224000", 0x006C, bytes.fromhex(word)))
+        assert state("mode").state == "comfort"
+        assert bool(state("mode").attributes.get("write_blocked")) == (at != 104)
+    await receive(105, None)
+    assert state("mode").state == "unavailable"
+
+
+async def test_mode_expires_even_if_other_telemetry_continues(controls):
+    _, receive, _, state = controls
+    await receive(102, frame("224000", 0x006C, bytes.fromhex("67000000")))
+    assert state("mode").state == "comfort"
+    await receive(101 + const.STALE_SECONDS, FILLER)
+    assert state("mode").state == "unavailable"
 
 
 async def test_eco_reply_and_expiry_without_regular_telemetry(controls):

@@ -69,6 +69,31 @@ def test_unknown_but_repeatable_cycle_is_rejected():
         _feed(BdeWindow(), _synthetic_cycle(), 0, 98)
 
 
+@pytest.mark.parametrize("fault", ["short", "missing", "lead", "late", "pending"])
+def test_panel_pause_only_allows_complete_interior_telemetry(cycle, fault):
+    from custom_components.proxon_hesp.hesp.bde_settings import PanelChange
+
+    action = PanelChange("mode", "eco_winter", 100, mode="comfort", previous="comfort")
+    assert action.latest_pre_read() == 149
+    window = action._gate._delivery
+    _feed(window, cycle, 0, 393)
+    if fault == "pending":
+        window.expect(REPLY[:8])
+        with pytest.raises(ValueError):
+            window.feed(REPLY, _time(392) + 0.4)
+        return
+    first = 84 if fault == "lead" else 10
+    _feed(window, cycle, 393, 392 + first)
+    batch = cycle[first : first + (12 if fault == "lead" else 8)]
+    if fault == "short":
+        batch = batch[:2]
+    if fault == "missing":
+        del batch[3]
+    elapsed = 1.01 if fault == "late" else 0.4
+    with pytest.raises(ValueError):
+        window.feed(b"".join(batch), _time(391 + first) + elapsed)
+
+
 def test_only_immutable_isolated_frames_share_one_integrity_check(cycle, monkeypatch):
     gate = DeliveryWindow()
     calls = []

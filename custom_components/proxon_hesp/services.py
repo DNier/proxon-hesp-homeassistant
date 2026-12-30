@@ -92,6 +92,8 @@ def async_register_services(hass: HomeAssistant) -> None:
         ):
             for key, option in BDE_CONTROL_OPTIONS.items():
                 if row.unique_id == f"{entry.unique_id}_{option}":
+                    if key == "mode":
+                        await runtime._bde_session.wait_for_mode_result(call.context)
                     if result := runtime._bde_session.consume_result(
                         call.context, key, call.data["expected"]
                     ):

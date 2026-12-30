@@ -741,8 +741,8 @@ function registered(entityId, translationKey, deviceId = "central", platform = "
   };
 }
 
-test("P2 controls use this panel's HA dialogs and only read missing baselines on demand", async () => {
-  const { card } = harness();
+function panelHarness() {
+  const { card, timers, advance } = harness();
   const ha = { entities: {}, states: {}, devices: { central: { config_entries: ["p2"] } }, language: "de" };
   const calls = [];
   ha.callService = async (domain, name, data) => calls.push([domain, name, data.config_entry_id]);
@@ -761,6 +761,11 @@ test("P2 controls use this panel's HA dialogs and only read missing baselines on
   card.setConfig({});
   card.hass = ha;
   const edit = key => card.shadowRoot.querySelector(`[data-panel="${key}"]`);
+  return { card, ha, calls, edit, timers, advance };
+}
+
+test("P2 controls use this panel's HA dialogs and only read missing baselines on demand", async () => {
+  const { card, ha, calls, edit } = panelHarness();
   assert.equal(edit("cooling").hidden, true);
   assert.equal(edit("eco_level").hidden, true);
   edit("target").click();
@@ -783,6 +788,102 @@ test("P2 controls use this panel's HA dialogs and only read missing baselines on
   card.hass = { ...ha, connected: false };
   assert.equal(card.panel.hidden, true);
   assert.equal(calls.length, 2);
+});
+
+test("P2 controls show this panel's pending command without predicting the mode or repeating a request", async () => {
+  const { card, ha, calls, edit, timers, advance } = panelHarness();
+  const notice = card.panel.querySelector(".command");
+  ha.entities = { ...ha.entities,
+    "sensor.other": registered("sensor.other", "bde_command_status", "other"),
+    "sensor.request": registered("sensor.request", "bde_command_status"),
+  };
+  ha.states["sensor.other"] = { state: "preparing" };
+  const update = state => {
+    ha.states["sensor.request"] = { state, attributes: { setting: "mode" }, last_updated: new Date(initialTime).toISOString() };
+    card.hass = ha;
+  };
+  update("preparing");
+  assert.equal(notice.textContent, "Betriebsart · Voraussetzungen werden geprüft …");
+  assert.equal(edit("mode").querySelector("b").textContent, "Komfort");
+  for (const key of ["mode", "target", "boost", "duration"]) {
+    assert.equal(edit(key).disabled, true);
+    await card.openControl(key);
+  }
+  assert.deepEqual(calls, []);
+  assert.equal(card.lastEvent, undefined);
+  update("confirming");
+  assert.match(notice.textContent, /Bestätigung steht aus/);
+  assert.equal(edit("mode").disabled, true);
+  update("aborted");
+  assert.match(notice.textContent, /Kein Stellbefehl gesendet/);
+  assert.equal(edit("mode").disabled, false);
+  const [{ delay, handler }] = timers.values();
+  assert.equal(delay, 30_000);
+  advance(delay);
+  handler();
+  assert.equal(notice.textContent, "");
+  ha.entities = { ...ha.entities, "sensor.request": { ...ha.entities["sensor.request"], disabled_by: "user" } };
+  update("preparing");
+  assert.equal(notice.textContent, "");
+  assert.equal(edit("mode").disabled, false);
+});
+
+test("P2 controls keep fresh blocked values visible and allow stopping boost unless blocked", async () => {
+  const { card, ha, calls, edit } = panelHarness();
+  const label = key => edit(key).querySelector("b").textContent;
+  ha.states["number.renamed"].attributes.write_blocked = true;
+  card.hass = ha;
+  assert.equal(label("target"), "21 °C");
+  assert.equal(edit("target").disabled, true);
+  assert.equal(edit("target").querySelector(".read-only").hidden, false);
+  assert.equal(edit("target").getAttribute("aria-label"), "Solltemperatur, 21 °C, Nur Anzeige");
+  await card.openControl("target");
+  assert.equal(card.lastEvent, undefined);
+  ha.states["number.renamed"].attributes.write_blocked = false;
+  ha.states["switch.go"] = { state: "on", attributes: { remaining_minutes: 8 } };
+  ha.states["switch.heat"] = { state: "off" };
+  card.hass = ha;
+  assert.equal(label("mode"), "Komfort");
+  assert.equal(label("target"), "21 °C");
+  assert.equal(label("ptc"), "Gesperrt");
+  assert.equal(label("boost"), "Ein · ≈ 8 min");
+  for (const key of ["mode", "target", "ptc", "duration"]) assert.equal(edit(key).disabled, true);
+  await card.openControl("duration");
+  assert.deepEqual(calls, []);
+  edit("boost").click();
+  assert.equal(card.lastEvent.detail.entityId, "switch.go");
+  ha.states["switch.go"].attributes.write_blocked = true;
+  card.hass = ha;
+  assert.equal(edit("boost").disabled, true);
+  assert.equal(label("boost"), "Ein · ≈ 8 min");
+  ha.states["switch.go"] = { state: "off" };
+  card.hass = ha;
+  assert.equal(edit("target").disabled, false);
+  assert.equal(edit("target").title, "");
+  ha.states["sensor.fresh"] = { state: "unavailable" };
+  card.hass = ha;
+  assert.equal(label("target"), "Nicht verfügbar");
+  assert.equal(edit("target").disabled, true);
+});
+
+test("P2 mode distinguishes a write lock from loss of the validated mode", () => {
+  const { card, ha, calls, edit } = panelHarness();
+  ha.entities = { ...ha.entities, "sensor.mode": registered("sensor.mode", "operating_mode") };
+  ha.states["sensor.mode"] = { state: "eco_winter" };
+  ha.states["select.mode"] = { state: "eco_winter", attributes: { write_blocked: true } };
+  card.hass = { ...ha, language: "en" };
+  assert.equal(edit("mode").hidden, false);
+  assert.equal(edit("mode").disabled, true);
+  assert.equal(edit("mode").getAttribute("aria-label"), "Operating mode, Eco winter, Read only");
+  // An older passive value must never replace a rejected mode.
+  ha.states["select.mode"] = { state: "unavailable" };
+  card.hass = ha;
+  assert.equal(edit("mode").querySelector("b").textContent, "Nicht verfügbar");
+  assert.equal(edit("mode").querySelector(".read-only").hidden, true);
+  const { "select.mode": omitted, ...entities } = ha.entities;
+  card.hass = { ...ha, entities };
+  assert.equal(edit("mode").hidden, true);
+  assert.deepEqual(calls, []);
 });
 
 test("the bundle appears once in the HA picker and offers the native PROXON device selector", () => {

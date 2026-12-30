@@ -48,6 +48,7 @@ class BdeEcoLevel(BdeControl, SelectEntity):
         if self.available:
             comparison = self._runtime.fan_comparison() or {}
             return {
+                **super().extra_state_attributes,
                 "stored_level": self._runtime.eco_selection(),
                 "controller_level": comparison.get("controller_level"),
             }

@@ -1459,7 +1459,8 @@ Im passiven Betrieb läuft diese engere Abtastung nicht.
 Solange HA noch kein Byte des Auftrags gesendet hat, darf es bei einer
 Zeitüberschreitung das ungenutzte Fenster verwerfen. Nach einer Pause
 über 350 ms müssen beide Zeitmessungen und die regelmäßigen Zustandswerte
-neu zusammenpassen. Die Prüfung der Telegrammfolge läuft dabei weiter.
+neu zusammenpassen. Die Ausnahme für vollständig nachgelieferte
+Messmeldungen ist unten beschrieben. Die Prüfung der Telegrammfolge läuft weiter.
 Der Auftrag behält seine ursprüngliche Frist von 90 Sekunden.
 `skipped_initial_slots` zählt verworfene Reservierungen seit dem Start.
 
@@ -1514,10 +1515,163 @@ die Wärmeelementfreigabe bleibt ausgenommen.
 
 Am 30. Dezember 2026 kamen in HA auch fünf und sechs vollständige
 Telegramme gemeinsam an. Die Obergrenze von vier in rc4 verwarf dadurch
-korrekte Umläufe. Maßgeblich sind jetzt die Position innerhalb des
-geprüften Umlaufs und die unveränderte maximale Empfangspause von 350 ms.
-Der Block muss vollständig zwischen dem Abschluss und den vier einzelnen
-Vorlauftelegrammen liegen. Er kann selbst kein Sendefenster liefern.
+korrekte Umläufe. Der allgemeine Höchstabstand beträgt 350 ms.
+
+Bei Betriebsart und zentralem Sollwert darf innerhalb eines bereits
+erkannten Umlaufs ein vollständiger Block verspätet eintreffen. Das gilt
+nur nach dem Abschluss mit 02DF und vor den vier einzelnen Vorlauftelegrammen.
+Die Pause muss unter einer Sekunde bleiben und spätestens 350 ms vor
+dem frühestmöglichen nächsten Umlauf enden. Je angefangenem Telegrammpaar
+zählen höchstens 119 ms. Beide Zeitachsen, Prüfsummen, Reihenfolge und
+Zustandswerte werden weiterhin geprüft. Der Block selbst kann kein
+Sendefenster liefern. Für Direktantwort, Quittung, Abschluss und das
+eigentliche Senden gelten unverändert die engeren Fristen.
+
+Für einen HA-Moduswechsel zählt die laufende Beobachtung derselben
+Verbindung. Nach einem Verbindungswechsel muss die Folge aller 98
+Telegramme erneut zur Referenz passen. Vor der ersten Abfrage stehen
+höchstens zwei Umläufe (10,1 Sekunden) zur Verfügung. Beim zentralen
+Sollwert bleiben es 63,25 Sekunden. Der Abbruchgrund
+`no_window` kennzeichnet diesen Fall ohne Übertragung. Sobald die erste
+Abfrage gesendet wurde, gelten die bisherigen Schrittfristen.
+
+### Mehrere Fenster für die Betriebsart
+
+Als Auslöser dienen ausgewählte kurze Leseantworten der Hauptplatine
+(`108000 → 224000` mit 1, 2, 4 oder 8 Nutzbytes) und Quittungen regulärer
+Meldungen (`118000 → 234000`). Für jedes Paar prüft HA die Adresse,
+die erwartete Länge, den zeitlichen Vorlauf und die Position im bekannten
+98-Telegramm-Umlauf. Auch der nächste reguläre Auftrag muss zur Hauptplatine
+gehen. Schließt eine Meldung das vorherige Fenster, fließt ihr Inhalt
+weiter in den Vergleich ein. Die Beobachtung im Leerlauf gibt keinen Versand frei.
+Erst nach Reservierung des Auftrags prüft HA die freie Verbindung neu.
+Die direkte Antwort muss einzeln in weniger als 60 ms ankommen.
+Die nächste reguläre Anfrage muss an der erwarteten Position folgen,
+66–350 ms nach dem Auslöser und mindestens 12 ms nach der Antwort.
+TCP darf diese Anfrage zusammen mit weiteren vollständigen regulären
+Telegrammen zustellen. Prüfsummen und Reihenfolge müssen stimmen.
+Ein solches Paket kann kein neues Sendefenster begründen.
+Das Modul 7 bleibt ausgeschlossen.
+
+Jeder Schritt belegt ein eigenes Fenster. Ein reiner Wechsel prüft
+die Betriebsart per Direktabfrage. Bei einem kombinierten Auftrag prüft
+HA zusätzlich die gespeicherten Freigaben. Für die Bestätigung müssen
+nach dem Stellbefehl neue Meldungen zu Betriebsart und Intensivlüftung
+eintreffen. Ein gesendeter Stellbefehl wird nicht automatisch wiederholt.
+
+### Betriebsart über Home Assistant am 30. Dezember 2026
+
+Beim Wechsel von Komfort auf Eco Winter vergingen ab dem HA-Auftragsstatus
+„Voraussetzungen werden geprüft“ 3,43 s bis zum Versandstatus und 6,41 s bis zur
+zyklischen Modusmeldung. Die Antwort auf die Direktabfrage von `0191`
+zeigte bereits nach 4,36 s Eco Winter. Die Abfragen von `022A`, `023F`
+und `028F` lieferten vor und nach dem Wechsel jeweils `0100`.
+Die einzige Schreibquittung gehörte zu `0191`.
+
+Der erste Lauf blieb in HA unbestätigt. Auf die neue Modusmeldung folgte
+ein Wechsel von `006C` von `27000000` auf `67000000`. Die Regelung fuhr
+weiter auf Stufe 3 bei Anforderung 1. Für weitere Moduswechsel prüft HA
+die Ventilbedingungen vor dem Schreiben. Nach dem einmaligen SET dienen
+die direkten Antworten und die regulären Modus- und Intensivmeldungen
+zur Bestätigung. Die Bedeutung des geänderten Ventilbits bleibt offen.
+
+Bei der Rückstellung meldete `0191` nach 2,58 s wieder Komfort, die
+zyklische Meldung folgte nach 5,54 s. Die Vorbereitung der noch
+ungesendeten Leseanfrage für `022A` dauerte 1,76 ms. Das überschritt
+das Zeitbudget von 1,5 ms und HA meldete den Auftrag als unbestätigt.
+Auch die Vorbereitung des SET selbst verfehlte später mit 1,78 ms das
+Zeitbudget. Sobald eine Reservierung vor der Übergabe an den Socket
+verfällt, kann der noch ungesendete Schritt das nächste passende Fenster
+derselben Transaktion nutzen. Fristen, die Bindung der ersten Rücklesung
+an `0191` und das Verbot eines zweiten SET bleiben bestehen.
+
+### Abschlussmessung über den Betriebsartwähler
+
+Ein vollständiger Durchlauf am selben Abend über den HA-Dienst
+`select.select_option`. Die Zeiten beginnen jeweils beim Absenden des
+Dienstaufrufs im Heimnetz. Sie enthalten die Übertragung zu HA.
+
+| Wechsel | Quittung | Direktantwort `0191` | Regulär `020A` | HA-Aufruf beendet |
+| --- | ---: | ---: | ---: | ---: |
+| Komfort → Eco Winter | 1,45 s | 1,85 s | 3,81 s | 4,24 s |
+| Eco Winter → Komfort | 2,25 s | 2,35 s | 4,31 s | 4,73 s |
+
+HA bestätigte beide Aufträge. Pro Richtung gab es einen Stellbefehl
+und acht Leseabfragen. `022A`, `023F` und `028F` standen vor und nach
+beiden Wechseln auf `0100`. Die Empfangsverbindung blieb bestehen.
+Das ist eine einzelne Messung am Referenzgerät. Die Zeit bis zur
+nächsten Bedienmöglichkeit kann länger sein. Während der Umstellung
+meldete die Anlage auch die Ventilwerte `67000000` und `47000000`.
+Der installierte Wähler von 1.0.1 war nach dem Hinwechsel 19,72 s
+und nach der Rückstellung 19,87 s nicht verfügbar. Der separate
+Betriebsartsensor zeigte dabei durchgehend die gemeldete Betriebsart.
+
+### Direkte Anzeige am 30. Dezember 2026
+
+Beim ersten Versuch mit direkter Anzeige hatte der HA-Wähler den
+BDE-Wert Eco Winter nach 1,45 s übernommen. `020A` folgte nach 4,51 s.
+Bei der Rückstellung traf die Quittung nach 0,86 s isoliert ein. Darauf
+lieferte TCP die Anfrage und Antwort zu `011C` zusammen mit der Anfrage
+zu `0116`. Der Auftrag blieb zunächst unbestätigt. Die reguläre Meldung
+belegte Komfort nach 2,72 s und der passive Abgleich löste die Sperre.
+
+Die Nachprüfung mit denselben Empfangsdaten erkannte den vollständigen
+Block 183 ms nach dem Auslöser. Er schloss die Quittung ab. Der nächste
+mögliche Kandidat folgte 316 ms später. Die Nachprüfung hat keine
+Direktantwort für die damals ausgebliebene Rückfrage erzeugt.
+
+### Abschlusslauf nach der Korrektur des TCP-Empfangs
+
+Zeiten ab Absenden des HA-Dienstaufrufs im Heimnetz. Die Spalte
+„HA-Wähler“ bezeichnet den im Recorder gespeicherten Zustandswechsel.
+Die Renderzeit des Telefons ist darin nicht enthalten.
+
+| Wechsel | Quittung | Direktantwort `0191` | HA-Wähler | Regulär `020A` | HA-Aufruf beendet |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Komfort → Eco Winter | 3,81 s | 3,91 s | 3,92 s | 5,16 s | 5,82 s |
+| Eco Winter → Komfort | 2,32 s | 2,43 s | 2,43 s | 6,28 s | 6,72 s |
+
+HA bestätigte beide Aufträge. Pro Richtung gab es genau einen SET und
+acht GET. Die Antworten zu `022A`, `023F` und `028F` blieben jeweils
+`0100`. Der Wähler wechselte ohne „Nicht verfügbar“ von Komfort zu
+Eco Winter und zurück. Die Zwischenwerte von `006C` bestanden für
+19,67 s bzw. 19,60 s. Die Schreibprüfung blieb aktiv. Am Ende war der
+Wähler wieder bedienbar, Komfort mit Stufe 3 und 21 °C gemeldet und
+die Intensivlüftung aus.
+
+Der erste reguläre Bericht nach dem Wechsel kam in beiden Fällen
+später als die Direktantwort. Der Abstand von der Direktantwort zum
+Zustandswechsel im Wähler betrug nur wenige Millisekunden. Weder die
+Anzeige noch der vollständige Auftrag erreichten in diesem Lauf das
+Sekundenziel. Aus den einzelnen Läufen lässt sich keine generelle
+Verkürzung der Auftragsdauer ableiten.
+
+### Direktwechsel über 0191 auf der Referenz-P2 am 30.12.2026
+
+Lokaler Patch auf 1.0.1. Beim reinen Moduswechsel über
+`select.select_option` fragt HA die Betriebsart ab, schreibt sie einmal
+und liest sie zurück. Der HA-Aufruf endet nach der passenden Direktantwort.
+Die Auftragsbestätigung läuft mit den regulären Meldungen weiter.
+Alle Zeiten gelten ab Absenden des Aufrufs im Heimnetz. Die Wählerzeit
+stammt aus dem HA-Verlauf und enthält keine Darstellung auf dem Telefon.
+
+| Wechsel | Quittung | Direktantwort | HA-Wähler | HA-Aufruf beendet | Auftrag bestätigt |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Komfort → Eco Winter | 0,530 s | 0,932 s | 0,936 s | 0,948 s | 2,316 s |
+| Eco Winter → Komfort | 0,218 s | 0,319 s | 0,324 s | 0,329 s | 4,425 s |
+
+Im Messpaar gab es je Richtung zwei GET und einen SET zu `0191`.
+Der Wähler blieb durchgehend verfügbar. Während der Rückmeldung war
+die Bedienung gesperrt. Am Ende war Komfort mit Stufe 3, 21 °C und
+ausgeschalteter Intensivlüftung bestätigt und wieder bedienbar.
+
+Vor dem Messpaar war die Anlage bereits in Eco Winter. Der nötige
+Wechsel auf Komfort dauerte 4,22 s bis zum Ende des HA-Aufrufs.
+Anschließend kamen reguläre Meldungen nach einer Empfangspause von
+600 ms gebündelt an. Dieser Auftrag blieb unbestätigt. HA glich den
+aktuellen Zustand passiv ab. Der Stellbefehl wurde nicht wiederholt.
+Das Messpaar belegt daher keine garantierte Reaktionszeit unter einer
+Sekunde. Ein reiner Wechsel prüft die gespeicherten Freigaben nicht.
 
 ### Historische Prüfung bis rc4
 

@@ -11,10 +11,12 @@ from tests.test_bde_transaction import COMFORT, Trace, frame, query, reply
 from tests.test_bde_transaction import slots as slots
 
 
-def trace(key, requested, previous):
+def trace(key, requested, previous, *, retained=None):
     run = Trace.__new__(Trace)
     run.now = 100.0
-    run.tx = PanelChange(key, requested, run.now, mode="comfort", previous=previous)
+    run.tx = PanelChange(
+        key, requested, run.now, mode="comfort", previous=previous, retained=retained
+    )
     return run
 
 
@@ -35,8 +37,8 @@ def test_central_setpoint_during_heating():
 
 
 @pytest.mark.parametrize("conflict", [True, False])
-def test_mode_compares_both_permissions_before_and_after_set(conflict):
-    run = trace("mode", "eco_summer", "comfort")
+def test_combined_mode_compares_both_permissions_before_and_after_set(conflict):
+    run = trace("mode", "eco_summer", "comfort", retained={})
     req = run.start(COMFORT)
     for dp, val in [(0x22A, 0), (0x23F, 1), (0x28F, 1), (0x191, 3)]:
         assert req == query(dp)

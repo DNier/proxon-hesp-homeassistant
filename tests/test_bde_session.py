@@ -293,6 +293,19 @@ async def test_no_background_actions_clock_races_or_duplicate_commands(panel):
     writer.write.assert_not_called()
 
 
+async def test_first_read_deadline_stops_without_a_command(panel, monkeypatch):
+    rt, writer, _, _ = panel
+    session = rt._bde_session
+    monkeypatch.setattr(bde_session.PanelChange, "latest_pre_read", lambda _: 100)
+    with pytest.raises(HomeAssistantError) as error:
+        await rt.async_bde_control("target", 20.5)
+    assert error.value.translation_key == "bde_control_no_window"
+    assert session.command_status() == ("aborted", "target")
+    assert session.command_attributes()["abort_reason"] == "no_window"
+    assert not session.blocked and session.pending is None
+    writer.write.assert_not_called()
+
+
 async def test_silence_expires_and_cleans_up(panel, monkeypatch):
     rt, writer, _, _ = panel
     monkeypatch.setattr(bde_session, "TIMEOUT", 0)

@@ -63,6 +63,7 @@
     <button type="button" data-panel="${key}" hidden disabled>
       <ha-icon icon="mdi:${icon}" aria-hidden="true"></ha-icon>
       <div><small data-label="${label}"></small><b></b></div>
+      <ha-icon class="read-only" icon="mdi:lock-outline" aria-hidden="true" hidden></ha-icon>
     </button>`).join("");
   const PRIMARY = [...TEMPERATURES, ...DRIVES, BYPASS];
   const OPTIONAL_READINGS = [...COMPONENTS, ...AIR_PROBES];
@@ -98,6 +99,7 @@
     ["bypass_status", "bypass_status"],
     ["filter_days", "filter_days"],
     ["operating_mode", "operating_mode"],
+    ["bde_command_status", "command_status"],
     ...PANEL.map(([key]) => [`bde_control_${key}`, `control_${key}`]),
     ...SWITCH_STATES.map(({ key }) => [key, key]),
   ]);
@@ -154,6 +156,13 @@
     "Weitere Einstellungen": "More settings",
     "Freigegeben": "Allowed",
     "Gesperrt": "Blocked",
+    "Nur Anzeige": "Read only",
+    "BDE-Auftrag": "Panel request",
+    "Voraussetzungen werden geprüft …": "Checking prerequisites …",
+    "Bestätigung steht aus …": "Awaiting confirmation …",
+    "Abgebrochen. Kein Stellbefehl gesendet.": "Aborted. No change was sent.",
+    "Auftrag abgelehnt.": "Request declined.",
+    "Wirkung unklar. Bitte am BDE prüfen.": "Outcome uncertain. Check the panel.",
     "Auslesen": "Read from panel",
     "Wird gelesen …": "Reading …",
     "Wert konnte nicht gelesen werden.": "Could not read the value.",
@@ -330,7 +339,8 @@
       .panel b { margin-top: 2px; font-size: .95rem; font-weight: 620; font-variant-numeric: tabular-nums; }
       .panel button:disabled { cursor: default; color: var(--muted); }
       .panel button:disabled ha-icon { color: inherit; }
-      .panel button:disabled::after { visibility: hidden; }
+      .panel button:disabled::after { display: none; }
+      .panel .read-only { margin-inline-start: auto; --mdc-icon-size: 16px; }
       .panel button:enabled:hover { background: var(--tint); }
       .panel :focus-visible { outline: 2px solid var(--primary-color, #4684b3); outline-offset: -2px; }
       @container (width < 490px) {
@@ -338,6 +348,10 @@
         .panel ha-icon { --mdc-icon-size: 18px; }
       }
       .panel [role="status"] { font-size: .86rem; color: var(--error-color, #c73a43); }
+      .panel .command:not(:empty) {
+        margin-bottom: 8px; padding: 9px 12px; border-radius: 10px; background: var(--well);
+      }
+      .panel .command[data-busy="true"] { background: var(--tint); color: var(--ink); }
   `;
   const TEMPLATE = `
     <style>
@@ -1012,6 +1026,7 @@
         <span data-label="Filterwechsel fällig"></span>
       </button>
       <div class="panel" hidden>
+        <div class="command" role="status" aria-atomic="true"></div>
         <div class="panel-grid">${panelButtons(PANEL.slice(0, 4))}</div>
         <details>
           <summary data-label="Weitere Einstellungen"></summary>
@@ -1137,6 +1152,22 @@
     // A registry placeholder can carry a previous value while HA reloads.
     const value = entity?.state;
     return !entity?.attributes?.restored && typeof value === "string" ? value : undefined;
+  }
+
+  function panelFeedback(command, now) {
+    const phase = stateOf(command);
+    if (phase === "preparing") return { busy: true, message: "Voraussetzungen werden geprüft …" };
+    if (phase === "confirming") return { busy: true, message: "Bestätigung steht aus …" };
+    if (phase === "unconfirmed") return { message: "Wirkung unklar. Bitte am BDE prüfen." };
+    // HA retains the last outcome until another command, even after a reload.
+    if (phase === "aborted" || phase === "refused") {
+      const at = receiptTime(command.last_updated);
+      const expires = at + 30 * SECOND;
+      if (at <= now && now < expires) {
+        return { expires, message: phase === "aborted" ? "Abgebrochen. Kein Stellbefehl gesendet." : "Auftrag abgelehnt." };
+      }
+    }
+    return {};
   }
 
   function numericState(entity) {
@@ -1472,9 +1503,10 @@
       // Retain those boundaries, but only paint and schedule expiry when mounted.
       if (!this.isConnected) return;
       this.renderReadings(this.reports, this.bindings.entities, receiver, receiver.fresh === true);
-      this.renderPanel(receiver.fresh === true);
+      const noticeExpiry = this.renderPanel(receiver.fresh === true, now);
+      const expires = Math.min(receiver.expires ?? Infinity, noticeExpiry ?? Infinity);
       clearTimeout(this.timer);
-      this.timer = receiver.expires === undefined ? undefined : setTimeout(() => this.render(), receiver.expires - now);
+      this.timer = Number.isFinite(expires) ? setTimeout(() => this.render(), expires - now) : undefined;
     }
 
     // The edit dialog belongs to HA. Only an explicit "Read" tap may ask
@@ -1484,7 +1516,7 @@
       if (this.panel.hidden || control.button.hidden || control.button.disabled || !this.isConnected) return;
       if (!control.read) return this.openDetails(`control_${key}`);
       const { panelDevice } = this.bindings;
-      const status = this.panel.querySelector('[role="status"]');
+      const status = this.panel.querySelector('details [role="status"]');
       this.reading = key;
       status.textContent = "";
       this.render();
@@ -1500,8 +1532,10 @@
       }
     }
 
-    renderPanel(fresh) {
+    renderPanel(fresh, now) {
       const { entities, panelDevice } = this.bindings;
+      const command = this.reports[entities.command_status];
+      const { busy = false, message, expires } = fresh ? panelFeedback(command, now) : {};
       const state = key => stateOf(this.reports[entities[key]]);
       const observed = state("operating_mode");
       const mode = Object.hasOwn(MODES, observed) ? observed : state("control_mode");
@@ -1526,13 +1560,18 @@
         visible = true;
         more ||= permission || key === "duration";
         control.entry = this.ha.entities[id].config_entry_id ?? (entries?.length === 1 ? entries[0] : null);
-        control.read = !known && control.entry && typeof this.ha.callService === "function" ? BASELINES[key] : null;
-        const usable = fresh && (known || control.read) && (!active || key === "boost");
-        setIfChanged(button, "disabled", !usable || !!this.reading);
+        const blocked = busy || source?.attributes?.write_blocked === true || (active && key !== "boost");
+        const readable = fresh && known;
+        const readOnly = readable && blocked;
+        control.read = fresh && !blocked && !known && control.entry && typeof this.ha.callService === "function"
+          ? BASELINES[key] : null;
+        setIfChanged(button, "disabled", blocked || (!readable && !control.read) || !!this.reading);
+        setIfChanged(button.querySelector(".read-only"), "hidden", !readOnly);
+        setIfChanged(button, "title", readOnly ? this.text("Nur Anzeige") : "");
         let label;
-        if (this.reading === key) label = this.text("Wird gelesen …");
-        else if (!usable) label = this.text("Nicht verfügbar");
+        if (fresh && this.reading === key && !known) label = this.text("Wird gelesen …");
         else if (control.read) label = this.text("Auslesen");
+        else if (!readable) label = this.text("Nicht verfügbar");
         else if (permission) label = this.text(raw === "on" ? "Freigegeben" : "Gesperrt");
         else if (key === "mode") label = this.text(MODES[raw]);
         else if (key === "boost") {
@@ -1542,10 +1581,16 @@
         } else if (key === "eco_level") label = raw;
         else label = this.ha.formatEntityState?.(source) ?? `${raw} ${source.attributes?.unit_of_measurement ?? ""}`;
         setIfChanged(value, "textContent", label);
-        setAriaLabel(button, `${this.text(name)}, ${label}`);
+        setAriaLabel(button, [this.text(name), label, button.title].filter(Boolean).join(", "));
       }
       setIfChanged(this.panel.querySelector("details"), "hidden", !more);
       setIfChanged(this.panel, "hidden", !visible);
+      const notice = this.panel.querySelector(".command");
+      const field = PANEL.find(([key]) => key === command?.attributes?.setting)?.[2];
+      setIfChanged(notice.dataset, "busy", String(busy));
+      setIfChanged(notice, "textContent", visible && message
+        ? `${this.text(field ?? "BDE-Auftrag")} · ${this.text(message)}` : "");
+      return visible ? expires : undefined;
     }
 
     renderSwitchStates(states, entities, fresh) {

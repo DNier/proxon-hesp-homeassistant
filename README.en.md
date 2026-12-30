@@ -7,8 +7,8 @@ the system.
 
 This is an independent community project. [Deutsche Hauptdokumentation](README.md)
 
-**Version 1.0.1 for the P2 with BDE and T300 software 0038.**
-It adds separate permissions for heating elements and active cooling,
+**Version 1.0.2 for the P2 with BDE and T300 software 0038.**
+It supports separate permissions for heating elements and active cooling,
 a boost duration control and optional [T300 clock correction](docs/T300.md#uhr-automatisch-stellen).
 Keep the existing entries and export recordings before restarting HA.
 
@@ -160,9 +160,10 @@ For the HESP profile:
   18–30 °C target, [fixed Eco levels 1–4](docs/BDE_ECO.md) and
   [boost with a preset and estimated remaining time](docs/BDE_BOOST.md).
   Home Assistant automations can schedule levels in either Eco mode.
-  **Change operating mode** compares the
-  stored heating and cooling choices. Only explicit choices issue commands
-  for those permissions. Review the field evidence before enabling controls.
+  A standalone mode change reads back only the mode. **Change operating
+  mode** also compares stored permissions when you include a heating or
+  cooling choice. HA only writes explicitly requested settings.
+  Review the field evidence before enabling controls.
 - Optionally compare T3 with an independent outdoor temperature sensor selected
   in the HESP options. Enable **Fresh air deviation** on the device. Only
   fresh readings with a running supply fan count towards the comparison.
@@ -224,6 +225,13 @@ The [individual grants](docs/T300_CONTROL_QUALIFICATION.md) have been tested
 offline. Verification of this selection on a physical tank is pending.
 See [control and acceptance limits](docs/T300_WRITE_ACCEPTANCE.md).
 [Details and limits (German)](docs/T300.md)
+
+### When controls are locked
+
+A **Read only** lock on the P2 card means Home Assistant has a
+current reading but temporarily blocks changes. For example, **Comfort**
+stays visible in history while a valve position is unclear. If the
+connection drops or the reading expires, the value becomes **unavailable**.
 
 ### If a change remains unconfirmed
 

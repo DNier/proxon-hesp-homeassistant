@@ -73,7 +73,7 @@ class BdeRoomTarget(BdeControl, DeviceNumber):
 
     @property
     def extra_state_attributes(self):
-        return self._runtime.target_feedback()
+        return {**super().extra_state_attributes, **self._runtime.target_feedback()}
 
     @property
     def native_value(self):

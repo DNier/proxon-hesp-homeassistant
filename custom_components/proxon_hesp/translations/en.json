@@ -165,7 +165,8 @@
               "timing_order": "Inconsistent receive times",
               "pending_input": "More incoming data waiting",
               "transport_not_ready": "Connection not ready to send",
-              "time_budget": "Insufficient time in the slot or operation"
+              "time_budget": "Insufficient time in the slot or operation",
+              "no_window": "No suitable window for the first query"
             }
           },
           "missing_confirmation": {
@@ -1312,7 +1313,7 @@
     },
     "set_bde_mode": {
       "name": "Check and apply BDE mode and permissions",
-      "description": "Apply only the supplied settings. Check the target menu and compare stored permissions before and after each change. Stop on any conflict.",
+      "description": "Apply only the supplied settings. Check the target menu. Compare stored permissions when a permission is supplied. Stop on any conflict.",
       "fields": {
         "config_entry_id": {
           "name": "P2 entry"
@@ -1511,7 +1512,10 @@
       "message": "This value is outside the permitted BDE settings."
     },
     "bde_control_busy": {
-      "message": "Panel controls are in use or disabled. No additional command was started."
+      "message": "Panel controls are in use or disabled. Check the panel command status. Home Assistant did not start another operation."
+    },
+    "bde_control_no_window": {
+      "message": "No suitable window remained for the first query. Home Assistant sent nothing to the panel."
     },
     "bde_control_aborted": {
       "message": "No suitable window or matching panel state. No setting was sent. Check the panel command status for conflicting feedback."

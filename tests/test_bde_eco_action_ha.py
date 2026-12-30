@@ -176,7 +176,8 @@ async def test_conflicting_feedback_stops_without_retry(
             panel.writer.write.assert_called_once_with(READ)
     else:
         assert panel.writer.write.call_count == 3
-        assert panel.state == "unavailable"
+        assert panel.state == "2"
+        assert panel.hass.states.get(panel.entity).attributes["write_blocked"]
 
 
 @pytest.mark.parametrize(
