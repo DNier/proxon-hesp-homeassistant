@@ -9,8 +9,8 @@ Das Projekt wird unabhängig von Zimmermann entwickelt. Der Hersteller
 unterstützt die [externe HESP-Auswertung](docs/MANUFACTURER_INFORMATION.md)
 nicht. [English overview](README.en.md)
 
-**1.0.0rc4 ist eine Vorabversion für die P2 mit BDE und die T300 mit
-Software 0038.** Die [P2-Bedienung](docs/P2_CONTROL.md) umfasst fünf
+**Version 1.0.0 für die P2 mit BDE und die T300 mit Software 0038.**
+Die [P2-Bedienung](docs/P2_CONTROL.md) umfasst fünf
 Betriebsarten, getrennte Freigaben für Wärmeelemente und aktive Kühlung,
 den zentralen Sollwert, feste Eco-Stufen und die Intensivlüftung mit Dauer.
 An der T300 lässt sich die [automatische Uhrkorrektur](docs/T300.md#uhr-automatisch-stellen)
@@ -86,8 +86,8 @@ Für das HESP-Profil:
   und Regler. Der Vergleich löst keine Nachregelung aus.
 - [P2-Bedienung](docs/P2_CONTROL.md) mit sechs einzeln wählbaren Rechten,
   [Eco-Stufen 1–4](docs/BDE_ECO.md) und [Intensivlüftung](docs/BDE_BOOST.md)
-  mit 30 bis 120 Minuten Vorwahl und geschätzter Restzeit. Auto und
-  Wochenprogramm bleiben am BDE.
+  mit 30 bis 120 Minuten Vorwahl und geschätzter Restzeit. In Eco Winter
+  und Eco Sommer können HA-Automationen die Stufen zeitgesteuert wählen.
 - [Frischluftabweichung](docs/GETTING_STARTED.md#frischluftabweichung)
   vergleicht T3 bei laufendem Zuluftlüfter mit einem wählbaren Außenfühler.
 - Mit **Betriebsart ändern** lässt sich der Modus allein oder mit ausdrücklich gewählten

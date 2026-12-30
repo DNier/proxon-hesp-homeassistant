@@ -3,6 +3,15 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 1.0.0 – P2 im Alltag bedienen und die Geräteuhren abgleichen
+
+- **P2 mit BDE.** Fünf Betriebsarten, zentraler Sollwert von 18 bis 30 °C sowie getrennte Freigaben für Wärmeelemente und aktive Kühlung. Die Freigaben lassen sich auch beim Moduswechsel ausdrücklich mitgeben. Eingriffe am Bedienteil haben Vorrang.
+- **Lüftung.** Beide Eco-Modi bieten die Stufen 1 bis 4 für direkte Bedienung und HA-Zeitpläne. In Komfort regelt die Anlage die Stufe. Die Intensivlüftung bietet Ein/Aus, 30 bis 120 Minuten Vorwahl und eine gekennzeichnete Restzeitschätzung.
+- **Geräteuhren.** Der automatische Abgleich ist je Gerät optional. An der T300 mit Software 0038 kann HA bei bestätigter Abweichung die Stunde und die Minute stellen. Datum und Wochentag bleiben unverändert.
+- **P2-Empfang.** HA berücksichtigt zusammen eintreffende Messmeldungen, lässt dem Gateway Zeit zum Umschalten und prüft das Sendefenster erneut. Bei der Intensivlüftung erkennt HA auch die dokumentierten Lüftermeldungen im Heizbetrieb. Es gibt keine automatische Wiederholung eines unbestätigten Stellbefehls.
+
+Bestehende Einträge und Freigaben bleiben erhalten. Bitte vor dem Neustart [Aufnahmen sichern](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/docs/CONTROL_UPGRADE.md#vor-dem-neuladen). [P2-Bedienung und Gerätenachweise](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/docs/P2_CONTROL.md) · [T300 und Hinweise zum Display](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/docs/T300.md)
+
 ## 1.0.0rc4 – Zeitfenster für die P2-Bedienung
 
 Die P2-Bedienung erkennt geeignete Zeitfenster auch dann, wenn Home Assistant

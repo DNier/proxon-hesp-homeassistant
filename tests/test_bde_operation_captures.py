@@ -120,7 +120,7 @@ async def capture_trial(
             assert controls["status"] == "confirmed"
             assert controls["operation_id"] == proof["operation_id"]
             assert proof["readback"] is after.boost
-            assert proof["ms_from_set"]["confirmed"] == 8700
+            assert proof["ms_from_set"]["confirmed"] == 8695
             assert [
                 row["controller"] for row in report["bde_boost_fan_response"][key]
             ] == [before.level, before.level, after.level, after.level]
@@ -283,12 +283,12 @@ async def test_manual_and_event_recordings_span_boost_service(
             assert proof["preset_minutes"] == 30
             # The readback arrived one rotation before the final stage.
             assert proof["ms_from_set"] == {
-                "preset": -9779,
-                "previous": -4879,
-                "acknowledgement": 21,
-                "flag": 3380,
-                "readback": 4921,
-                "confirmed": 13600,
+                "preset": -9784,
+                "previous": -4884,
+                "acknowledgement": 16,
+                "flag": 3375,
+                "readback": 4916,
+                "confirmed": 13595,
             }
         else:
             assert report["bde_boost_operations"] is None

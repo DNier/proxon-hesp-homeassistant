@@ -18,6 +18,14 @@ If confirmation fails after dispatch, inspect the panel and repeat the
 **read** action. A fresh response clears the interlock and records the
 observed value. The original write remains unconfirmed and is never retried.
 
+## Heating in Comfort
+
+A running compressor can change the panel's status word. For valve word
+`27000000`, the level 3 check also recognises `1a130080` and `1a930080`,
+and level 4 recognises `22930080`. Both fan drives and the boost flag
+must agree with the level. A valve change or compressor start or stop
+during the command interrupts the exchange.
+
 ## What the timer means
 
 Switching reads the preset and the previous switch state before changing

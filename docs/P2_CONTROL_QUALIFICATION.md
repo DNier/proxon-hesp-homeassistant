@@ -1417,7 +1417,41 @@ Auswertung benutzt die Zeitstempel und die Gruppierung der empfangenen Bytes.
 Sie gibt nur zusammengefasste Ergebnisse aus. Die [synthetischen Tests](../tests/test_bde_ha_replay.py)
 prüfen den HA-Schalter mit simuliertem Empfänger getrennt von diesem Vergleich.
 
-### Weshalb die HA-Aufnahmen kein Sendefenster ergeben
+### Senden nach der Antwort auf 02D9
+
+Am 30. Dezember 2026 erhielten zwei aus HA gesendete Einzelabfragen
+zunächst keine Direktantwort. Eine identische Leseanfrage an 0196 vom
+separaten WLAN-Zugang wurde vom BDE beantwortet und auch in HA empfangen.
+Die Ursache im seriellen oder Netzwerkabschnitt ist damit nicht isoliert.
+
+Im anschließenden Gerätevergleich reservierte HA das Zeitfenster weiterhin
+innerhalb von 1,5 ms. Vor der Übertragung wartete HA mindestens 4 und
+weniger als 6 ms. Mit dieser Pause liefen beide Abfragen direkt aus HA.
+
+| Abfrage | Antwort an 124000 | Abstand zur Antwort auf 02D9 | Bis zur nächsten Anfrage 02DF |
+| --- | --- | ---: | ---: |
+| 0196, gespeicherter Zahlenwert | `0300` | 24 ms | 57 ms |
+| 0195, Intensivdauer | `1e` | 24 ms | 57 ms |
+
+Die Pause verschiebt keine Antwortfrist. Vor dem Senden prüft HA die
+Verbindung, Freigabe und ausstehende Daten erneut. Ein weiteres Telegramm,
+eine verspätete Ausführung oder der Verlust der Berechtigung verwirft
+das reservierte Fenster. In Version 1.0 liegt der geplante Sendezeitpunkt
+mit 5 ms in der Mitte des Intervalls. Bei einer Einzelabfrage kann HA
+ein bereits verspätetes Fenster vor der Reservierung auslassen. Die
+Gesamtfrist bleibt bestehen. Einen versendeten Befehl wiederholt HA
+nicht automatisch.
+
+### Gruppierte Messmeldungen in Home Assistant
+
+Am 30. Dezember 2026 kamen in HA auch fünf und sechs vollständige
+Telegramme gemeinsam an. Die Obergrenze von vier in rc4 verwarf dadurch
+korrekte Umläufe. Maßgeblich sind jetzt die Position innerhalb des
+geprüften Umlaufs und die unveränderte maximale Empfangspause von 350 ms.
+Der Block muss vollständig zwischen dem Abschluss und den vier einzelnen
+Vorlauftelegrammen liegen. Er kann selbst kein Sendefenster liefern.
+
+### Historische Prüfung bis rc4
 
 Nachprüfung am 29. Dezember 2026. Innerhalb des bestätigten Umlaufs
 können zwei bis vier vollständige Telegramme zusammen eintreffen. Alle

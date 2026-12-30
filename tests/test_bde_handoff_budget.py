@@ -30,7 +30,10 @@ async def test_budget_decomposition_includes_only_one_actual_attempt(
     at = await prepare(change)
     sample(session._lead, monkeypatch, at - before / 1e6)
 
+    immediate = bde_session.select
+
     def ready(*args):
+        monkeypatch.setattr(bde_session, "select", immediate)
         monkeypatch.setattr(
             bde_session.time, "monotonic", lambda: at + (queue + check) / 1e6
         )

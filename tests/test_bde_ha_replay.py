@@ -110,6 +110,22 @@ async def replay(
     await hass.async_block_till_done()
     runtime = entry.runtime_data
 
+    session = runtime._bde_session
+    schedule = session._schedule_turnaround
+
+    def advance_serial_clock(action, writer, frame, reserved):
+        nonlocal now
+        schedule(action, writer, frame, reserved)
+        session._turnaround.cancel()
+        now = reserved + 0.005
+        # The callback runs on its own turn, after any simulated delay in
+        # the receiving coroutine. Keep the delivery clock independent.
+        with monkeypatch.context() as tick:
+            tick.setattr(bde_session.time, "monotonic", lambda: now)
+            session._send_reserved(action, writer, frame, reserved)
+
+    monkeypatch.setattr(session, "_schedule_turnaround", advance_serial_clock)
+
     async def receive(at, raw, *, final=False):
         nonlocal now
         now = at
@@ -321,7 +337,7 @@ def read_selection(hass, session, user, key="boost_preset"):
     )
 
 
-async def await_query(session, writer, receive, task, state, point):
+async def await_query(session, writer, receive, task, state, point, *, withheld=False):
     while session._action is None:
         if task.done():
             await task
@@ -333,8 +349,67 @@ async def await_query(session, writer, receive, task, state, point):
             await receive(100 + turn * 4.9 + offset, packet)
     at = 100 + 4 * 4.9
     await receive(at, TRIGGER)
-    writer.write.assert_called_once_with(query(point))
+    if withheld:
+        writer.write.assert_not_called()
+    else:
+        writer.write.assert_called_once_with(query(point))
     return at
+
+
+async def test_standalone_read_skips_late_trigger_before_reservation(
+    hass, monkeypatch, hass_admin_user
+):
+    async with replay(hass, monkeypatch, COMFORT) as (session, writer, receive):
+        task = asyncio.create_task(read_selection(hass, session, hass_admin_user))
+        take_lead = session._take_lead
+
+        def late_sample():
+            empty = take_lead()
+            return None if empty is None else empty - 0.002
+
+        async with asyncio.timeout(4):
+            with monkeypatch.context() as patch:
+                patch.setattr(session, "_take_lead", late_sample)
+                at = await await_query(
+                    session, writer, receive, task, COMFORT, 0x195, withheld=True
+                )
+            assert not task.done()
+            for index, packet in enumerate(cycle(COMFORT)[1:], 1):
+                await receive(at + (index // 2 * 100 + index % 2 * 80) / 1000, packet)
+            await receive(at + 4.9, TRIGGER)
+            writer.write.assert_called_once_with(query(0x195))
+            await receive(at + 4.921, reply(0x195, 30))
+            await receive(at + 4.980, NEXT)
+            assert (await task)["preset_readback_minutes"] == 30
+
+
+@pytest.mark.parametrize("reason", ["pending_input", "time_budget"])
+async def test_read_turnaround_cancels_stale_query(
+    hass, monkeypatch, hass_admin_user, reason
+):
+    async with replay(hass, monkeypatch, COMFORT) as (session, writer, receive):
+        original = session._send_reserved
+
+        def intervene(*args):
+            if reason == "pending_input":
+                monkeypatch.setattr(session, "_unprocessed_input", lambda: True)
+            else:
+                monkeypatch.setattr(
+                    bde_session.time, "monotonic", lambda: args[-1] + 0.007
+                )
+            original(*args)
+
+        monkeypatch.setattr(session, "_send_reserved", intervene)
+        task = asyncio.create_task(read_selection(hass, session, hass_admin_user))
+        async with asyncio.timeout(4):
+            await await_query(
+                session, writer, receive, task, COMFORT, 0x195, withheld=True
+            )
+            with pytest.raises(HomeAssistantError):
+                await task
+        assert session.diagnostics()["handoff_rejections"]["query"] == {reason: 1}
+        assert session._turnaround is None
+        writer.write.assert_not_called()
 
 
 @pytest.mark.parametrize(

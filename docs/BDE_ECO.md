@@ -6,21 +6,25 @@ level are separate observations. For example, a request for level 1 can
 coexist with controller level 3 during heating.
 
 With the Eco control permission, run `proxon_hesp.read_bde_eco_level` with
-the P2 `config_entry_id` for one read. In Comfort this reads the saved Eco
-setting without switching modes. Keep intensive ventilation off.
+the P2 `config_entry_id` for one read. The panel can also answer in Comfort,
+where manual level selection is unavailable. The numeric value alone
+cannot distinguish a scheduled level from a fixed selection. Keep
+intensive ventilation off.
 
 | Response field | Meaning |
 | --- | --- |
 | `mode` | Operating mode during this read |
 | `raw_0196` | Unsigned little-endian word from the direct panel reply |
-| `stored_level` | Numeric selection 1–4, otherwise null |
+| `stored_level` | Numeric 0196 value 1–4, otherwise null |
 | `requested_level` | Request in the current mode, including Comfort |
 | `controller_level` | Independently observed controller level, if available |
 
 A Comfort read cannot enable the Eco control or confirm a later Eco write.
 Changing modes discards the previous comparison. The panel's weekly
-programme can request the same level as a fixed selection. Leave Auto
-and programme editing at the panel until the menu encoding is confirmed.
+programme can request the same level as a fixed selection. There is no
+separate Auto option in Home Assistant. For scheduled changes, use a
+Home Assistant automation to select levels 1–4 in either Eco mode.
+The integration does not edit the panel's weekly programme.
 
 A fixed selection needs a fresh matching `0196` before the single SET, an
 acknowledgement, a matching panel readback and the new request on `00E1`.

@@ -57,6 +57,20 @@ def cyclic_sample(frame: bytes) -> tuple[str, bytes] | None:
     return name, data
 
 
+_HEATING_STAGES = {
+    bytes.fromhex("1a130080"): bytes.fromhex("1a100080"),
+    bytes.fromhex("1a930080"): bytes.fromhex("1a100080"),
+    bytes.fromhex("22930080"): bytes.fromhex("22100080"),
+}
+
+
+def comfort_stage(status: bytes, valves: bytes | None) -> bytes:
+    """Compare only documented Comfort heating pairs with the fan baseline."""
+    if valves == bytes.fromhex("27000000"):
+        return _HEATING_STAGES.get(status, status)
+    return status
+
+
 def operating_context(
     key: str, value, *, eco_mode: str = "eco_winter"
 ) -> dict[str, bytes]:
