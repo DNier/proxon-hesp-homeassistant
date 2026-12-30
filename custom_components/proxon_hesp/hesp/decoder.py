@@ -139,8 +139,8 @@ BDE_MODE_KEY = "bde_mode_readback"
 BDE_TARGET_KEY = "bde_target_readback"
 # The panel menu is wider than the set of verified direct replies.
 BDE_PRESET_MENU = range(30, 121, 5)
-BDE_BOOST_MINUTES = 30
-BDE_PRESET_READBACKS = frozenset({BDE_BOOST_MINUTES})
+# 124000/0195 returned 0x23 after setting 35 and again before restoring 30.
+BDE_PRESET_READBACKS = frozenset({30, 35})
 
 
 def known_preset(value) -> bool:

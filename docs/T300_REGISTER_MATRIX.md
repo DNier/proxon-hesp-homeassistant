@@ -10,9 +10,8 @@ Die Schreibfreigabe F17 (H39) gehört nicht zu den sieben Blöcken.
 **Die Variante „nur lesen“ bleibt schreibgeschützt.** Das optionale
 [gemeinsame Bedienprofil](T300.md#gemeinsames-bedienprofil) nutzt dieselben
 Leseblöcke. Die Zuordnung eines Messwerts belegt noch keine erfolgreiche
-Änderung am Gerät. Ob das Bedienteil auf Eingaben
-reagiert, lässt sich an den Modbus-Antworten allein nicht erkennen. Bitte die
-[Hinweise zum Bedienausfall](T300.md#zeitweiser-bedienausfall) beachten.
+Änderung am Gerät. Eine [Lücke in den Messwerten](T300.md#zeitweiser-bedienausfall)
+allein zeigt nicht, ob das Bedienteil noch auf Eingaben reagiert.
 
 ## Die 22 Register
 

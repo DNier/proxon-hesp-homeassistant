@@ -361,12 +361,19 @@ async def await_query(session, writer, receive, task, state, point, *, withheld=
     return at
 
 
-async def test_standalone_read_skips_late_trigger_before_reservation(
-    hass, monkeypatch, hass_admin_user
+@pytest.mark.parametrize("late", ["input", "timer"])
+async def test_standalone_read_skips_late_trigger(
+    hass, monkeypatch, hass_admin_user, late
 ):
     async with replay(hass, monkeypatch, COMFORT) as (session, writer, receive):
         task = asyncio.create_task(read_selection(hass, session, hass_admin_user))
         take_lead = session._take_lead
+        send = session._send_reserved
+
+        def delayed(*args):
+            with monkeypatch.context() as tick:
+                tick.setattr(bde_session.time, "monotonic", lambda: args[-1] + 0.007)
+                send(*args)
 
         def late_sample():
             empty = take_lead()
@@ -374,7 +381,10 @@ async def test_standalone_read_skips_late_trigger_before_reservation(
 
         async with asyncio.timeout(4):
             with monkeypatch.context() as patch:
-                patch.setattr(session, "_take_lead", late_sample)
+                if late == "input":
+                    patch.setattr(session, "_take_lead", late_sample)
+                else:
+                    patch.setattr(session, "_send_reserved", delayed)
                 at = await await_query(
                     session, writer, receive, task, COMFORT, 0x195, withheld=True
                 )
@@ -388,20 +398,55 @@ async def test_standalone_read_skips_late_trigger_before_reservation(
             assert (await task)["preset_readback_minutes"] == 30
 
 
-@pytest.mark.parametrize("reason", ["pending_input", "time_budget"])
-async def test_read_turnaround_cancels_stale_query(
-    hass, monkeypatch, hass_admin_user, reason
+async def test_single_read_can_use_last_seconds_without_a_set_reserve(
+    hass, monkeypatch, hass_admin_user
+):
+    async with replay(hass, monkeypatch, COMFORT) as (session, writer, receive):
+        task = asyncio.create_task(read_selection(hass, session, hass_admin_user))
+        async with asyncio.timeout(4):
+            while session._action is None:
+                if task.done():
+                    await task
+                    pytest.fail("No preset read started")
+                await asyncio.sleep(0)
+            session._action.deadline = 100 + 4 * 4.9 + 1
+            at = await await_query(session, writer, receive, task, COMFORT, 0x195)
+            await receive(at + 0.024, reply(0x195, 30))
+            await receive(at + 0.081, NEXT)
+            assert (await task)["preset_readback_minutes"] == 30
+
+
+async def test_early_wakeup_waits_for_serial_turnaround(
+    hass, monkeypatch, hass_admin_user
+):
+    async with replay(hass, monkeypatch, COMFORT) as (session, writer, receive):
+        send = session._send_reserved
+
+        def early_then_on_time(*args):
+            with monkeypatch.context() as tick:
+                tick.setattr(bde_session.time, "monotonic", lambda: args[-1] + 0.003)
+                send(*args)
+            writer.write.assert_not_called()
+            session._turnaround.cancel()
+            send(*args)
+
+        monkeypatch.setattr(session, "_send_reserved", early_then_on_time)
+        task = asyncio.create_task(read_selection(hass, session, hass_admin_user))
+        async with asyncio.timeout(4):
+            at = await await_query(session, writer, receive, task, COMFORT, 0x195)
+            await receive(at + 0.024, reply(0x195, 30))
+            await receive(at + 0.081, NEXT)
+            assert (await task)["preset_readback_minutes"] == 30
+
+
+async def test_read_turnaround_cancels_query_on_pending_input(
+    hass, monkeypatch, hass_admin_user
 ):
     async with replay(hass, monkeypatch, COMFORT) as (session, writer, receive):
         original = session._send_reserved
 
         def intervene(*args):
-            if reason == "pending_input":
-                monkeypatch.setattr(session, "_unprocessed_input", lambda: True)
-            else:
-                monkeypatch.setattr(
-                    bde_session.time, "monotonic", lambda: args[-1] + 0.007
-                )
+            monkeypatch.setattr(session, "_unprocessed_input", lambda: True)
             original(*args)
 
         monkeypatch.setattr(session, "_send_reserved", intervene)
@@ -412,7 +457,9 @@ async def test_read_turnaround_cancels_stale_query(
             )
             with pytest.raises(HomeAssistantError):
                 await task
-        assert session.diagnostics()["handoff_rejections"]["query"] == {reason: 1}
+        assert session.diagnostics()["handoff_rejections"]["query"] == {
+            "pending_input": 1
+        }
         assert session._turnaround is None
         writer.write.assert_not_called()
 

@@ -48,6 +48,8 @@ async def test_failed_stop_after_confirmed_start(hass, monkeypatch, tmp_path, st
                 if step == "set":
                     await stop.rotation(BOOST, READ, reply(0x19A, True))
                 at = 100 + stop.turn * 4.9
+                if step == "set":
+                    session._action.deadline = at + 23
                 sample(session._lead, monkeypatch, at - 0.003)
                 await receive(at, TRIGGER)
                 stop.turn += 1

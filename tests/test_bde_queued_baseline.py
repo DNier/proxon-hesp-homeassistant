@@ -102,15 +102,29 @@ async def test_no_second_chance_after_change_or_next_miss(change, monkeypatch, e
     assert change.writer.write.call_args_list == [call(PRESET)]
 
 
-@pytest.mark.parametrize("stage", ["preset", "set", "readback"])
-async def test_queue_delay_does_not_defer_another_step(change, monkeypatch, stage):
-    if stage != "preset":
-        await change.rotation(change.before, PRESET, reply(0x195, 30))
-        await change.rotation(change.before, READ, reply(0x19A, change.before.boost))
-    if stage == "readback":
-        await change.rotation(change.after, change.command, ACK)
+@pytest.mark.parametrize("intervention", [False, True])
+async def test_stale_socket_sample_before_set(change, monkeypatch, intervention):
+    await change.rotation(change.before, PRESET, reply(0x195, 30))
+    await change.rotation(change.before, READ, reply(0x19A, change.before.boost))
+    action = change.session._action
+    before = action._pre_read, action.deadline
+    at = await late_trigger(change, monkeypatch, before=0.00243822, delay=0.000198922)
+    assert not action.write_attempted and not action._gate.pending
+    await finish_unused(change, at, change.after if intervention else change.before)
+    assert (action._pre_read, action.deadline) == before
+    if intervention:
+        await change.rejected()
+        return
+    await change.rotation(change.lagging, change.command, ACK)
+    await change.rotation(change.lagging, READ, reply(0x19A, change.after.boost))
+    await change.rotation(change.after, converging=True)
+    await change.confirmed()
+
+
+async def test_queue_delay_does_not_repeat_a_setting(change, monkeypatch):
+    await change.set_once()
     await late_trigger(change, monkeypatch)
-    await change.rejected("readback" if stage == "readback" else None)
+    await change.rejected("readback")
     assert "boost_baseline_wait_us" not in change.session.diagnostics()
 
 

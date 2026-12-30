@@ -1,5 +1,13 @@
 # Stand der Bedienfunktionen bis 1.0
 
+### Lokaler Geräteabgleich nach 1.0.0
+
+HA stellte am 30. Dezember die Intensivvorwahl [von 30 auf 35 Minuten
+und zurück](P2_CONTROL_QUALIFICATION.md#vorwahl-über-home-assistant-am-30-dezember-2026).
+Beide Stellbefehle wurden quittiert und getrennt zurückgelesen.
+Der Test belegt die gespeicherte Vorwahl. Die tatsächliche Laufdauer
+und die übrigen Menüwerte bleiben offen.
+
 ### Version 1.0.0
 
 Die Eco-Bedienung bietet Stufen 1 bis 4. Ein HA-Zeitplan kann sie

@@ -73,19 +73,19 @@ _REVIEWED_IMAGES = {
     "custom_components/proxon_hesp/brand/logo.png": (_BRAND_SHA256, "brand"),
     # Screenshots of the cards rendered with simulated readings.
     "docs/images/proxon-airflow-card.png": (
-        "80a43d67063b71a7b4bb2bf66821f5b981239563be0eb50ef25d010deaead982",
+        "76ac3abfdd3b3b5ca92cb6c7b3f4d7b40d335c4f0300c99882333e53a0c66345",
         "documentation",
     ),
     "docs/images/proxon-airflow-card-light.png": (
-        "baeb893abe30cd48fb7afa8c96e3efe3d7c815effe97477cdccb1926d0385776",
+        "bc174dad8b01151f225c3da795d44f9468330b94552fce9917afd4f883140a5e",
         "documentation",
     ),
     "docs/images/proxon-t300-card.png": (
-        "7ec1430022a1c38293f38199ed22643316c28815de7f882298b59a77e685853b",
+        "12a4730a86fadf51c760e692e8f723c0742df9ca644ae2f4dbf65ce1c3c2ff9d",
         "documentation",
     ),
     "docs/images/proxon-t300-card-light.png": (
-        "8f35b7e150af2ca182fb5225a19c740a1753ad5a0772af926f96d8abfa39b832",
+        "5e0e2f32839cc0cf9577b644735cf0093b69c84670855e291a46c90d82166040",
         "documentation",
     ),
 }

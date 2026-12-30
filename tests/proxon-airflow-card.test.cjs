@@ -153,7 +153,7 @@ test("each reading has one control in the reading order of the mobile cutaway", 
   const markup = card.shadowRoot.innerHTML;
   const diagramStart = markup.indexOf('<div class="diagram"');
   assert.ok(diagramStart >= 0);
-  const diagram = markup.slice(diagramStart);
+  const diagram = markup.slice(diagramStart, markup.indexOf('<div class="panel"'));
   const bindings = [...diagram.matchAll(/<button[^>]+data-entity="([^"]+)"/g)]
     .map(([, key]) => key);
   assert.deepEqual(bindings, [
@@ -740,6 +740,50 @@ function registered(entityId, translationKey, deviceId = "central", platform = "
     platform,
   };
 }
+
+test("P2 controls use this panel's HA dialogs and only read missing baselines on demand", async () => {
+  const { card } = harness();
+  const ha = { entities: {}, states: {}, devices: { central: { config_entries: ["p2"] } }, language: "de" };
+  const calls = [];
+  ha.callService = async (domain, name, data) => calls.push([domain, name, data.config_entry_id]);
+  function add(id, key, state, device) {
+    ha.entities[id] = registered(id, key, device);
+    ha.states[id] = { state, attributes: { unit_of_measurement: "°C" } };
+  }
+  add("sensor.fresh", "temperature_fresh", "4");
+  add("select.mode", "bde_control_mode", "comfort");
+  add("select.eco", "bde_control_eco_level", "unavailable");
+  add("number.renamed", "bde_control_target", "21");
+  add("switch.go", "bde_control_boost", "off");
+  add("switch.heat", "bde_control_ptc", "unknown");
+  add("switch.other", "bde_control_cooling", "on", "other");
+  add("number.preset", "bde_control_duration", "unavailable");
+  card.setConfig({});
+  card.hass = ha;
+  const edit = key => card.shadowRoot.querySelector(`[data-panel="${key}"]`);
+  assert.equal(edit("cooling").hidden, true);
+  assert.equal(edit("eco_level").hidden, true);
+  edit("target").click();
+  assert.equal(card.lastEvent.detail.entityId, "number.renamed");
+  assert.deepEqual(calls, []);
+  await edit("duration").events.get("click")();
+  await edit("ptc").events.get("click")();
+  assert.deepEqual(calls, [["proxon_hesp", "read_bde_boost_preset", "p2"], ["proxon_hesp", "read_bde_permissions", "p2"]]);
+  ha.states["number.preset"] = { state: "35", attributes: { unit_of_measurement: "min" } };
+  card.hass = ha;
+  edit("duration").click();
+  assert.equal(card.lastEvent.detail.entityId, "number.preset");
+  ha.states["select.mode"] = { state: "eco_winter" };
+  ha.states["select.eco"] = { state: "2" };
+  card.hass = ha;
+  assert.equal(edit("boost").hidden, true);
+  assert.equal(edit("duration").hidden, true);
+  edit("eco_level").click();
+  assert.equal(card.lastEvent.detail.entityId, "select.eco");
+  card.hass = { ...ha, connected: false };
+  assert.equal(card.panel.hidden, true);
+  assert.equal(calls.length, 2);
+});
 
 test("the bundle appears once in the HA picker and offers the native PROXON device selector", () => {
   const { card, context, loadCard } = harness();

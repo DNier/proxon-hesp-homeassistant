@@ -84,6 +84,27 @@ function harness(start = "2026-12-15T16:55:00Z") {
   return { card, ha, button, timers, expire, register, field };
 }
 
+test("T300 edits follow the selected tank, independent of same-key readouts and renamed controls", () => {
+  const { card, ha, register, field } = harness();
+  card.hass = { ...ha, entities: { ...ha.entities }, states: { ...ha.states } };
+  assert.equal(card.panel.hidden, true);
+  register("target_temperature", "number.renamed", "49", { unit_of_measurement: "°C" });
+  register("boost_configured", "switch.other", "off");
+  ha.entities["switch.other"].device_id = "other";
+  register("legionella_config", "switch.locked", "unavailable");
+  card.hass = { ...ha, entities: { ...ha.entities } };
+  const edit = key => card.shadowRoot.querySelector(`[data-panel="${key}"]`);
+  assert.equal(edit("boost_configured").hidden, true);
+  assert.equal(edit("legionella_config").disabled, true);
+  card.shadowRoot.click({ target: field("target_temperature") });
+  assert.equal(card.lastEvent.detail.entityId, "sensor.target_temperature");
+  card.shadowRoot.click({ target: edit("target_temperature") });
+  assert.equal(card.lastEvent.detail.entityId, "number.renamed");
+  card.setConfig({ hide_controls: true });
+  assert.equal(card.panel.hidden, true);
+  assert.equal(edit("target_temperature").dataset.entity, "");
+});
+
 test("T300 uses the HA zone, localizes the estimate and opens the renamed sensor", () => {
   const { card, ha, button } = harness();
   card.hass = ha;

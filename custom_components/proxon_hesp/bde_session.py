@@ -278,11 +278,21 @@ class _InputSample:
         # cannot become admissible just because HA handles it later.
         if now >= self.earliest:
             self.empty_at = now
-        self.timer = asyncio.get_running_loop().call_later(0.0005, self.sample)
+        self.timer = self._next_sample()
+
+    def _next_sample(self):
+        return asyncio.get_running_loop().call_later(0.0005, self.sample)
 
 
 class _TriggerLead(_InputSample):
     """Owned exclusively by one operation. Never use a diagnostic sample."""
+
+    def _next_sample(self):
+        # A sub-millisecond timer can take longer than the 1.5 ms budget.
+        # Yield to the socket and other tasks on every loop turn instead.
+        # Only while a service call is active, from 14 to 24 ms after 02D9
+        # (at most 10 ms per ~4.9 s rotation), ending at the first input.
+        return asyncio.get_running_loop().call_soon(self.sample)
 
     def __init__(self, session, at: float) -> None:
         self.action = session._action
@@ -349,6 +359,7 @@ class BdeSession:
         self._handoff_stop: _HandoffStop | None = None
         self._baseline_wait: tuple[str, dict[str, float]] | None = None
         self._handoff_counts: dict[str, dict[str, int]] = {}
+        self._skipped_slots = 0
         self._set_started = False
         self._dispatch: float | None = None
         self._last_request: float | None = None
@@ -768,6 +779,10 @@ class BdeSession:
         # recent cyclic sample or an ACK may have time remaining.
         left = action.silence_deadline_ns - round(time.monotonic() * 1_000_000_000)
         if left <= 0:
+            # Until the first request there is no reply at risk. The next
+            # delivery must rebuild the full qualification on this connection.
+            if self._last_request is None and self._turnaround is None:
+                return
             self.abort()
             return
         self._silence_timer = asyncio.get_running_loop().call_later(
@@ -1903,6 +1918,8 @@ class BdeSession:
             if not bde_operating_conditions(self.runtime, action.key):
                 self.abort()
                 return
+            if self._last_request is None:
+                action.observe_pause(now, received_at)
             # An isolated trigger arrived inside its slot but the short HA
             # queue consumed the rest. Never extend the slot or reuse it.
             queued_past_slot = (
@@ -1912,15 +1929,20 @@ class BdeSession:
                 and now < received_at + SEND_BUDGET
                 and data.startswith(CYCLE_START)
             )
-            # For a standalone read, an already late trigger is just another
-            # observed rotation. No request has been prepared for this slot.
+            # A stale empty-input sample cannot grant this slot. A standalone
+            # query or still-unsent SET can observe it without transmitting.
             if (
-                isinstance(action, SelectionRead)
-                and previous_in_time
+                previous_in_time
                 and empty_at is not None
                 and empty_at <= received_at <= now
                 and now >= empty_at + SEND_BUDGET
                 and data.startswith(CYCLE_START)
+                and (
+                    isinstance(action, SelectionRead)
+                    or (
+                        now < received_at + SEND_BUDGET and action.can_wait_for_set(now)
+                    )
+                )
             ):
                 queued_past_slot = True
             frame = action.feed(
@@ -1997,6 +2019,13 @@ class BdeSession:
             if self.pending.done():
                 return
             if dispatch is None:
+                if (
+                    self._last_request is None
+                    and action.transmission_limit() is not None
+                    and now <= time.monotonic() < action.deadline
+                ):
+                    self._skip_initial_slot(action)
+                    return
                 self._reject_handoff(action, "time_budget")
                 return
             self._schedule_turnaround(action, writer, frame, dispatch)
@@ -2006,9 +2035,16 @@ class BdeSession:
         except ValueError, OSError, RuntimeError, AttributeError, TypeError:
             self.abort()
 
+    def _skip_initial_slot(self, action) -> None:
+        # No packet was handed to the socket. Keep observing this exact
+        # operation, its baseline, sequence, permissions and original deadline.
+        action.discard_unsent_read()
+        self._skipped_slots += 1
+
     def _schedule_turnaround(self, action, writer, frame, reserved) -> None:
-        # Aim at the centre, allowing for timer rounding in both directions.
-        delay = (_TURNAROUND + _MAX_TURNAROUND) / 2
+        # Wake one timer tick early. The final millisecond yields to HA
+        # between checks and cannot move either transmission boundary.
+        delay = max(0, reserved + _TURNAROUND - 0.001 - time.monotonic())
         self._turnaround = asyncio.get_running_loop().call_later(
             delay, self._send_reserved, action, writer, frame, reserved
         )
@@ -2020,6 +2056,15 @@ class BdeSession:
         if self.pending is None or self.pending.done():
             return
         try:
+            wake = time.monotonic()
+            if not wake >= reserved:
+                self._reject_handoff(action, "timing_order")
+                return
+            if wake < reserved + _TURNAROUND:
+                self._turnaround = asyncio.get_running_loop().call_soon(
+                    self._send_reserved, action, writer, frame, reserved
+                )
+                return
             if (
                 self.runtime.writer is not writer
                 or not self._allowed(action.key)
@@ -2043,13 +2088,14 @@ class BdeSession:
                 or self._action is not action
             ):
                 return
-            if (
-                limit is None
-                or now > limit
-                or now >= action.deadline
-                or not reserved + _TURNAROUND <= now < reserved + _MAX_TURNAROUND
-            ):
+            if limit is None or now > limit or now >= action.deadline:
                 self._reject_handoff(action, "time_budget")
+                return
+            if not reserved + _TURNAROUND <= now < reserved + _MAX_TURNAROUND:
+                if self._last_request is None and now >= reserved + _MAX_TURNAROUND:
+                    self._skip_initial_slot(action)
+                else:
+                    self._reject_handoff(action, "time_budget")
                 return
             self._write_frame(action, writer, frame, now)
         except (
@@ -2153,6 +2199,7 @@ class BdeSession:
             "storage_error": self.journal.error,
             "operation_id": record.operation_id if record else None,
             **self._handoff_details(record, diagnostics=True),
+            "skipped_initial_slots": self._skipped_slots,
             "handoff_rejections": {
                 step: counts.copy() for step, counts in self._handoff_counts.items()
             },

@@ -36,15 +36,20 @@ reported stop sets the remaining time to zero. HA sends no timed stop.
 
 ## Evidence and limits
 
-The P2 recordings contain ten distinct one-byte `124000/0195` replies,
+The initial P2 recordings contain ten distinct one-byte `124000/0195` replies,
 all `0x1e` (30). The [panel menu and field observations](P2_CONTROL_QUALIFICATION.md#dauer-und-restzeit)
 support the menu range. The integration interprets a solicited, isolated
-one-byte menu value as minutes. For example, 35 uses `0x23`. An unsolicited
-code outside the recorded values remains an unconfirmed candidate.
+one-byte menu value as minutes. Passive reception accepts 30 (`0x1e`) and
+35 (`0x23`) after the HA comparison below. Other unsolicited menu codes
+remain unconfirmed candidates.
 The four-byte `224000/0195` response is unrelated.
 
-The additional values, preset writes and switching during compressor
-operation have been [tested in simulation](../tests/test_bde_preset.py).
+With the local timing fix after 1.0.0, Home Assistant changed the preset
+from 30 to 35 minutes and back on the reference P2. Each change received
+an acknowledgement and an independent one-byte readback. Boost stayed off.
+The [field record](P2_CONTROL_QUALIFICATION.md#vorwahl-über-home-assistant-am-30-dezember-2026)
+also documents a withheld command before restoration. Other durations
+and switching during compressor operation have been [tested in simulation](../tests/test_bde_preset.py).
 The controller must maintain the same temperature target and compressor
 run state throughout a change. Comparison of the new settings and actual
 automatic stop times with the panel is still pending.

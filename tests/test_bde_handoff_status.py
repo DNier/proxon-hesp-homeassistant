@@ -17,7 +17,21 @@ from tests.test_bde_receiver_latency import prepare
 from tests.test_bde_transaction import TRIGGER, reply
 
 
-@pytest.mark.parametrize("step", ["prerequisite", "baseline", "set", "readback"])
+async def test_missed_first_query_keeps_original_operation(change, monkeypatch):
+    session = change.session
+    deadline = session._action.deadline
+    at = 100 + change.turn * 4.9
+    sample(session._lead, monkeypatch, at - 0.003)
+    await change.rotation(change.before)
+    change.writer.write.assert_not_called()
+    assert session.diagnostics()["skipped_initial_slots"] == 1
+    assert session._action.deadline == deadline
+    await change.early_readback()
+    await change.rotation(change.after, converging=True)
+    await change.confirmed()
+
+
+@pytest.mark.parametrize("step", ["baseline", "set", "readback"])
 async def test_exact_step_is_withheld_once(change, hass, monkeypatch, step):
     session = change.session
     requested = "on" if change.after.boost else "off"
@@ -26,6 +40,8 @@ async def test_exact_step_is_withheld_once(change, hass, monkeypatch, step):
         await change.rotation(change.before, PRESET, reply(0x195, 30))
     elif step == "set":
         await prepare(change)
+        # This is the last opportunity with room for confirmation.
+        session._action.deadline = 100 + change.turn * 4.9 + 23
     elif step == "readback":
         await change.set_once()
     assert "abort_step" not in status(hass).attributes

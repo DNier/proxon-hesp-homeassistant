@@ -229,7 +229,7 @@ class BdeWindow(P2Sequence):
         self._last: int | None = None
         self._recent: deque[int] = deque(maxlen=_LEAD_FRAMES)
         self._trigger: int | None = None
-        self._clean = self._pristine = 0
+        self._clean = 0
         self._ready = False
         self._irregular_close = False
         self._expected: bytes | None = None
@@ -322,7 +322,10 @@ class BdeWindow(P2Sequence):
         # the batch. A TCP packet count cannot identify a serial time slot.
         # _regular still checks each frame, in order, before another trigger.
         pos = (self._count - self._cycle.index(CYCLE_START)) % _CYCLE_SIZE
-        return 2 <= pos and pos + len(frames) <= _CYCLE_SIZE - _LEAD_FRAMES
+        # A bundle reaching into the lead-in disqualifies this opportunity
+        # via _recent.clear(). It cannot invalidate a previously observed
+        # isolated 02D9 → 02DF interval. Never include either boundary.
+        return 2 <= pos and pos + len(frames) <= _CYCLE_SIZE
 
     def _parse(self, data: bytes, at: int, frames: list[bytes]) -> list[bytes]:
         isolated = len(frames) == 1 and frames[0] == data
@@ -333,7 +336,7 @@ class BdeWindow(P2Sequence):
             self._recent.clear()
             if not self._interior_batch(data, frames):
                 self._trigger = None
-                self._clean = self._pristine = 0
+                self._clean = 0
         for frame in frames:
             if self.pending and self._reply(frame, at):
                 continue
@@ -358,15 +361,14 @@ class BdeWindow(P2Sequence):
                 and 71 * _MS <= recent[-1] - recent[-2] <= 91 * _MS
             )
             if self._trigger is None or not rotation_in_time(at - self._trigger):
-                self._clean = self._pristine = 0
+                self._clean = 0
             self._trigger = at
-            self._pristine = self._pristine + 1 if pristine else 0
-            # After an ACK and clean boundary, only the matching read is
-            # possible. It still needs three clean gaps and a clean current
-            # lead-in, but jitter in either earlier lead-in need not delay it.
+            # History measures the actual gap from each trigger to 02DF.
+            # Lead-in jitter only disqualifies its own trigger. Both clocks
+            # must still qualify the current four frames and all three gaps.
             self._ready = (
                 self._clean >= REQUIRED_GAPS
-                and self._pristine >= (1 if self._readback is not None else 3)
+                and pristine
                 and self._count > 300
                 and at - self._start >= MIN_STREAM_MS * _MS
             )
@@ -374,7 +376,7 @@ class BdeWindow(P2Sequence):
             if regular_close(frame, at - self._trigger):
                 self._clean += 1
             else:
-                self._clean = self._pristine = 0
+                self._clean = 0
                 self._irregular_close = True
         self._recent.append(at)
 
@@ -439,6 +441,35 @@ class DeliveryWindow:
     def expect(self, header: bytes) -> None:
         self._delivery.expect(header)
         self._dispatch.expect(header)
+
+    def discard_unsent_read(self) -> None:
+        """Release only an untransmitted initial query, never a SET or readback."""
+        for window in (self._delivery, self._dispatch):
+            if (
+                not window.pending
+                or window._expected[0] != 0x12
+                or window._replied is not None
+                or window._readback is not None
+            ):
+                raise ValueError("Not an unsent initial read")
+            window._expected = None
+        self._margin_ns = 0
+        self._trigger_at = None
+
+    def restart_after_pause(self, now: float, delivered_at: float) -> bool:
+        """Rebuild both timing histories without losing byte or sequence checks."""
+        if self.pending or not any(
+            w._last is not None and round(t * 1e9) - w._last > _MAX_GAP
+            for w, t in ((self._delivery, delivered_at), (self._dispatch, now))
+        ):
+            return False
+        for w in (self._delivery, self._dispatch):
+            w._start = w._trigger = None
+            w._clean = 0
+            w._recent.clear()
+            w._last = None
+        self._trigger_at = None
+        return True
 
     def limit_reply(self, earliest: float) -> None:
         """Charge both clocks only for the delay before transport delivery."""

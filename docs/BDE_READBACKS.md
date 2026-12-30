@@ -165,8 +165,8 @@ tested offline only.
 ## Preset and central target
 
 On the reference P2, direct replies on route `124000` must match the
-point, payload length and checksum. The decoder accepts only the following
-values seen in the archived streams.
+point, payload length and checksum. The initial archived streams contained
+the following values. The later HA trial is described below.
 
 | Point | Payload | Distinct receipt times | Diagnostic field |
 |---|---|---|---|
@@ -195,8 +195,11 @@ The action `proxon_hesp.read_bde_boost_preset` takes a `config_entry_id`.
 It requires the P2 boost grant and access to the enabled switch. In Comfort
 with stable demand for level 3 (4 during boost), even while heating,
 it queries `0195` once. The result includes `mode`, `active` and `raw_0195`.
-Code 30 supplies `preset_readback_minutes`. Code 35 and other unverified
-menu codes supply only `unconfirmed_preset_code`. The unused field is null.
+An isolated reply to this request supplies `preset_readback_minutes`
+for a valid menu value. Passive decoding accepts 30 and 35 minutes. In the
+[separate HA trial](P2_CONTROL_QUALIFICATION.md#vorwahl-über-home-assistant-am-30-dezember-2026)
+the panel returned `0x23` after the change and again before restoration.
+Other unsolicited menu values supply only `unconfirmed_preset_code`.
 A late or ambiguous reply fails the action, even with a cached preset.
 This read sends no SET and cannot start or extend a countdown.
 

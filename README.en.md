@@ -7,7 +7,7 @@ the system.
 
 This is an independent community project. [Deutsche Hauptdokumentation](README.md)
 
-**Version 1.0.0 for the P2 with BDE and T300 software 0038.**
+**Version 1.0.1 for the P2 with BDE and T300 software 0038.**
 It adds separate permissions for heating elements and active cooling,
 a boost duration control and optional [T300 clock correction](docs/T300.md#uhr-automatisch-stellen).
 Keep the existing entries and export recordings before restarting HA.
@@ -18,19 +18,13 @@ Since 0.17.0, you can add a separately connected **PROXON T300** with software
 identifier `0038` as its own configuration entry and device. Home Assistant
 polls the Modbus registers every 30 seconds.
 
-> On one installation the **T300 control panel stopped responding on
-> several occasions**, including with the read-only seven-block profile.
-> The cause remains unresolved. If the panel fails to respond even to ESC,
-> disable the T300 entry in Home Assistant. Stopping a recording alone
-> leaves polling active. Before setup, read the
-> [observations and when to stop polling (German)](docs/T300.md#zeitweiser-bedienausfall).
-
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./docs/images/proxon-airflow-card.png">
   <img src="./docs/images/proxon-airflow-card-light.png" width="1038" alt="PROXON airflow card showing four colour-coded air paths, temperatures and fan speeds">
 </picture>
 
-*Airflow card with simulated readings.* [View the separate T300 card](#t300-hot-water-tank)
+*Airflow card with simulated readings and controls enabled.*
+[View the separate T300 card](#t300-hot-water-tank)
 
 The air paths and component layout are based on Zimmermann's drawing.
 [Airflow diagram in the PROXON operating manual (PDF, page 2)](https://www.zimmermann-lueftung.de/fileadmin/user_upload/downloads/20200402-ZIM-Bedienung-PSerie-T300-V02.pdf#page=2).
@@ -314,7 +308,18 @@ Missing or stale readings appear as **–**. The card hides unassigned entities.
 
 Select a measurement to open its entity details. Enable **Gateway connection**
 and **Last valid data received** on the PROXON device to show confirmed reception
-status. The card reads Home Assistant states and sends no commands to the system.
+status.
+
+With [P2 controls enabled](docs/P2_CONTROL.md), tap **Operating mode** or
+**Room setpoint** below the diagram to open the corresponding Home Assistant
+dialog. Comfort offers **Boost ventilation**. Eco winter and Eco summer
+offer fixed levels 1 to 4. The controller may run at a different level.
+**More settings** shows the duration and the heating and cooling permissions
+that apply to the current mode. Selecting a mode leaves the permissions alone.
+
+Opening the card sends no commands. Tap **Read from panel** to retrieve a
+missing duration or permission, then tap the value to edit it in Home Assistant.
+Select **Hide controls** (`hide_controls: true`) for a display-only card.
 
 With a single system, YAML only needs `type: custom:proxon-airflow-card`.
 Optional settings are `name`, `device_id`, `max_age_seconds` (1–30 seconds,
@@ -338,9 +343,12 @@ In the dashboard, choose **Add card** and search for **PROXON T300**.
 For one tank, `type: custom:proxon-t300-card` is enough. Select the device
 if you have several tanks. The card uses existing Home Assistant entities.
 Tap any reading to open its details. Missing readings show a dash.
-When the corresponding binary sensors are present, the footer shows the
-saved Legionella protection and Boost settings. These settings alone do
-not indicate whether a heating cycle is running or has completed.
+With [control permissions](docs/T300.md#t300-bedienen-oder-prüfen), tap
+**Water setpoint**, **Operation** or **Boost** below the diagram to open
+the corresponding Home Assistant dialog. **More settings** holds the heater
+setpoint, PV priority, Legionella protection and display standby. Only configured
+controls appear. Use `hide_controls: true` to hide them on this card without
+changing permissions for other cards or automations.
 
 Enable **Water heating end (estimate)** on the T300 device to see an
 approximate compressor stop time on the card. The estimate appears during

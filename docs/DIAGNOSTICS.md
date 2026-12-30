@@ -1270,7 +1270,8 @@ hinzu. Den Vergleich während dieses zweiten Laufs sichern. Sobald er endet,
 ersetzt sein Wertepaar das vorherige. Bei unterbrochenem Empfang, nach
 einem Neustart oder nach Abwahl der P2-Referenzanzeige fehlt der Vergleich.
 
-`observed_30` steht für die belegte Vorwahl von 30 Minuten.
+`observed_30` und `observed_35` stehen für die belegten Vorwahlen von
+30 und 35 Minuten.
 `unconfirmed_120` bezeichnet beispielsweise den empfangenen Code 120.
 Die Einheit und die Wirkung dieses Codes sind an der P2 noch offen.
 `missing` bedeutet, dass eine zeitlich passende Antwort fehlt.
@@ -1594,8 +1595,8 @@ Vorwahlantwort des Ausschaltvorgangs möglich gewesen sein.
 
 Die Diagnosefelder `bde_boost_duration_readback` (`0195`, `minutes`) und
 `bde_target_readback` (`0194`, `temperature_c`) zeigen einzelne Antworten
-mit `age_seconds`. Derzeit sind nur 30 Minuten sowie 20,5 und 21,0 °C
-zugeordnet. Nach 30 Sekunden, einem verworfenen Wert oder dem Verlust
+mit `age_seconds`. Die P2 bestätigte 30 und 35 Minuten sowie 20,5 und
+21,0 °C. Nach 30 Sekunden, einem verworfenen Wert oder dem Verlust
 der Verbindung entfällt die jeweilige Beobachtung. Die separaten Zähler
 heißen `statistics.bde_duration_replies` und `statistics.bde_target_replies`.
 Der angezeigte zentrale Sollwert stammt weiterhin aus `0227`.
