@@ -45,7 +45,7 @@ vergeben. Erst dann legt Home Assistant das jeweilige Bedienelement an.
 | Anzeige ohne Bedienrecht | Zusätzliches Bedienelement | Umfang in 1.0.0rc3 |
 |---|---|---|
 | Betriebsart | BDE-Betriebsart | Auswahl aus fünf Betriebsarten mit Prüfung der Freigaben. |
-| Angeforderte Luftstufe | BDE-Stufe in Eco | Feste Stufen 1 bis 4. Auto und Wochenplan am BDE. |
+| Angeforderte Luftstufe | BDE-Stufe in Eco | Stufen 1 bis 4, auch für HA-Zeitpläne. |
 | Solltemperatur | BDE-Solltemperatur | Zentraler Sollwert von 18 bis 30 °C. |
 | Intensivlüftung aktiv | BDE-Intensivlüftung und Vorwahl | In Komfort schalten und die Dauer ändern. |
 | Wärmeelementfreigabe | BDE-Wärmeelemente | Komfort, Eco Winter und Ofen. |

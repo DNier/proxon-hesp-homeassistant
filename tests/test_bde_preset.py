@@ -74,7 +74,9 @@ def test_duration_requires_a_known_previous_value():
         BdeTransaction("duration", 35, 100)
 
 
-@pytest.mark.parametrize("requested,state", [(35, COMFORT), (120, BOOST)])
+@pytest.mark.parametrize(
+    "requested,state", [(35, COMFORT), (120, BOOST), (35, replace(COMFORT, rpm=3480.0))]
+)
 async def test_duration_number_in_isolated_home_assistant(
     hass, monkeypatch, tmp_path, requested, state
 ):
@@ -103,6 +105,12 @@ async def test_duration_number_in_isolated_home_assistant(
             start = 105
             await receive(104.9, b"".join(cycle(BOOST)))
             session.runtime.confirm_boost_start(103, 104.9, 30)
+        rotation = cycle(state)
+        if state.rpm:
+            rotation[31] = frame("224000", 0x6C, bytes.fromhex("27000000"))
+            rotation[66] = frame("224000", 0x208, bytes.fromhex("1a130080"))
+            start = 105
+            await receive(104.9, b"".join(rotation))
         await receive(start, reply(0x195, 30))
         assert float(hass.states.get(entity_id).state) == 30
         attrs = hass.states.get(entity_id).attributes
@@ -127,7 +135,7 @@ async def test_duration_number_in_isolated_home_assistant(
                         pytest.fail("No duration transaction started")
                     await asyncio.sleep(0)
                 for turn in range(7):
-                    for index, raw in enumerate(cycle(state)):
+                    for index, raw in enumerate(rotation):
                         offset = (index // 2 * 100 + index % 2 * 80) / 1000
                         at = start + turn * 4.9 + offset
                         await receive(at, raw)

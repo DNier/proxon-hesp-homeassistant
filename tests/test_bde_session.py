@@ -106,6 +106,19 @@ async def panel_fixture(monkeypatch, hass, tmp_path):
         bde_session, "time", SimpleNamespace(monotonic=lambda: clock.now)
     )
 
+    # This synchronous replay jumps directly to the next packet. Drive the
+    # scheduled send first, at the same offset as the async receiver fixture.
+    session = runtime._bde_session
+    schedule = session._schedule_turnaround
+
+    def advance_serial_clock(action, writer, frame, reserved):
+        schedule(action, writer, frame, reserved)
+        session._turnaround.cancel()
+        clock.now = reserved + 0.005
+        session._send_reserved(action, writer, frame, reserved)
+
+    monkeypatch.setattr(session, "_schedule_turnaround", advance_serial_clock)
+
     def feed(at, data, elapsed=0.001):
         clock.now = at
         if lead := runtime._bde_session._lead:
@@ -302,7 +315,7 @@ async def test_no_delayed_or_out_of_context_settings(panel, reason):
         if reason == "socket":
             writer.get_extra_info.return_value = None
         if reason == "deferred":
-            writer.transport.get_write_buffer_size.side_effect = [0, 5]
+            writer.transport.get_write_buffer_size.side_effect = [0, 0, 5]
         if reason == "room":
             rt.values["room_temperature"] = (
                 Reading("room_temperature", 61.0),

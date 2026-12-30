@@ -313,12 +313,13 @@ class BdeWindow(P2Sequence):
         """Only complete telemetry away from both slot boundaries can coalesce."""
         if (
             self._count < _CYCLE_SIZE
-            or not 2 <= len(frames) <= 4
+            or len(frames) < 2
             or self._partial
             or b"".join(frames) != data
         ):
             return False
-        # The verified P2 fingerprint fixes the slot within every rotation.
+        # The 350 ms silence deadline and the verified cycle boundaries bound
+        # the batch. A TCP packet count cannot identify a serial time slot.
         # _regular still checks each frame, in order, before another trigger.
         pos = (self._count - self._cycle.index(CYCLE_START)) % _CYCLE_SIZE
         return 2 <= pos and pos + len(frames) <= _CYCLE_SIZE - _LEAD_FRAMES

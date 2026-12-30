@@ -148,4 +148,6 @@ async def test_within_budget_dispatch_can_complete_the_operation(change, monkeyp
     key = "on" if change.after.boost else "off"
     proof = change.session.runtime.diagnostics()["bde_boost_operations"][key]
     # Delivery of the ACK is not its later processing time.
-    assert proof["ms_from_set"]["acknowledgement"] == 19.501
+    assert (
+        proof["ms_from_set"]["acknowledgement"] == 14.501
+    )  # 21 ms less 1.499 ms dispatch and 5 ms turnaround

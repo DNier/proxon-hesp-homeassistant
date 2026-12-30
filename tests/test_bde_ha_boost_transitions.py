@@ -181,7 +181,7 @@ async def test_direct_019a_and_demand_wait_for_late_controller_and_drive(change,
     assert attrs["requested_level"] == attrs["controller_level"] == change.after.level
     direction = "on" if change.after.boost else "off"
     operations = change.session.runtime.diagnostics()["bde_boost_operations"]
-    assert operations[direction]["ms_from_set"]["confirmed"] == 18500
+    assert operations[direction]["ms_from_set"]["confirmed"] == 18495
 
 
 async def test_local_eco_takeover_after_restart_never_replays_a_boost(

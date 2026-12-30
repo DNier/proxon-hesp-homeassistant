@@ -1,5 +1,31 @@
 # Stand der Bedienfunktionen bis 1.0
 
+### Version 1.0.0
+
+Die Eco-Bedienung bietet Stufen 1 bis 4. Ein HA-Zeitplan kann sie
+zeitgesteuert auswählen. Das BDE zeigt auch bei aktivem Wochenprogramm
+die gerade angeforderte Stufe an. Eine eigene Automatikstufe gehört
+nicht zum Funktionsumfang.
+
+Die P2 antwortete über den HA-Zugang auf die direkten Abfragen für
+Stufe, Vorwahl, Betriebsart und Kühlfreigabe. Die [Zeitmessungen](P2_CONTROL_QUALIFICATION.md#senden-nach-der-antwort-auf-02d9)
+beschreiben den Abstand zur nächsten Busanfrage. Ein unvollständiger
+Abgleich der Freigaben lässt die gemeinsame Rückmeldung offen.
+
+### Geräteabgleich mit 1.0.0rc4
+
+Nach der morgendlichen Strompause am 30. Dezember 2026 prüfte Home Assistant
+die Uhr der T300 mit Software 0038 automatisch. Beide Vergleiche um 07:34 Uhr
+MEZ bestätigten dieselbe Minute wie HA. Der gemeldete Anlass war
+`reconnect`, das Ergebnis `already_current`. Es war kein Stellbefehl
+erforderlich. Die automatische Korrektur einer tatsächlich abweichenden
+Stunde bleibt am Gerät offen.
+
+In Komfort gab die P2 auf dem separaten Testzugang für `124000/0196/2`
+den Wert `0300` zurück. HA empfing dieselbe Antwort. In Komfort gibt es
+am BDE keine manuelle Wahl der Luftstufe. Aus diesem Vergleich lässt sich
+keine Zuordnung für Auto im Eco-Menü ableiten.
+
 ### 1.0.0rc3 · P2-Bedienung und automatische T300-Uhrkorrektur
 
 [Umfang und Nachweise der P2](P2_CONTROL.md) · [Automatischer Uhrabgleich](T300.md#uhr-automatisch-stellen)

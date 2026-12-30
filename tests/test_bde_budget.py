@@ -62,7 +62,10 @@ async def test_second_read_needs_room_for_set_before_preset_expiry(change, extra
 @pytest.mark.parametrize("overrun", [0.0, 0.0004])
 async def test_socket_readiness_cannot_outlive_the_preset(change, monkeypatch, overrun):
     first = 100 + change.turn * 4.9
-    period = 4.9999
+    # Positive case: reserve the last 5 ms for the serial turnaround.
+    # Negative case: readiness itself expires before a send can be scheduled.
+    ready = first + 30 + overrun if overrun else first + 30 - 0.005
+    period = (30 - (0 if overrun else 0.005) - 0.0006) / 6
     for offset in range(6):
         # 0195 at t0. Only the sixth trigger qualifies for the 019A pre-read.
         direct = {
@@ -77,13 +80,17 @@ async def test_socket_readiness_cannot_outlive_the_preset(change, monkeypatch, o
             direct=direct,
         )
 
+    checks = 0
+
     def delay(*args):
-        monkeypatch.setattr(bde_session.time, "monotonic", lambda: first + 30 + overrun)
+        nonlocal checks
+        checks += 1
+        if checks == 1:
+            monkeypatch.setattr(bde_session.time, "monotonic", lambda: ready)
         return [], args[1], []
 
     monkeypatch.setattr(bde_session, "select", delay)
-    # The trigger qualifies at 29.9994 s. Both ready times are still inside
-    # the 1.5 ms socket budget, but only one preserves the 30 s prerequisite.
+    # Both readiness checks finish inside the 1.5 ms processing budget.
     await change.receive(first + 6 * period, TRIGGER)
     if overrun:
         await change.rejected()

@@ -7,7 +7,7 @@ the system.
 
 This is an independent community project. [Deutsche Hauptdokumentation](README.md)
 
-**1.0.0rc4 is a pre-release for the P2 with BDE and T300 software 0038.**
+**Version 1.0.0 for the P2 with BDE and T300 software 0038.**
 It adds separate permissions for heating elements and active cooling,
 a boost duration control and optional [T300 clock correction](docs/T300.md#uhr-automatisch-stellen).
 Keep the existing entries and export recordings before restarting HA.
@@ -165,7 +165,8 @@ For the HESP profile:
 - [P2 controls](docs/P2_CONTROL.md) support all five modes, a central
   18–30 °C target, [fixed Eco levels 1–4](docs/BDE_ECO.md) and
   [boost with a preset and estimated remaining time](docs/BDE_BOOST.md).
-  Leave Auto and the weekly schedule on the panel. **Change operating mode** compares the
+  Home Assistant automations can schedule levels in either Eco mode.
+  **Change operating mode** compares the
   stored heating and cooling choices. Only explicit choices issue commands
   for those permissions. Review the field evidence before enabling controls.
 - Optionally compare T3 with an independent outdoor temperature sensor selected

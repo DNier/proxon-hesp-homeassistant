@@ -35,7 +35,7 @@ from .const import (
 )
 from .endpoint import owns_endpoint
 from .hesp import bde_preset
-from .hesp.bde_feedback import operating_context
+from .hesp.bde_feedback import comfort_stage, operating_context
 from .hesp.bde_heat import HeatPermission
 from .hesp.bde_mode import PanelSettings
 from .hesp.bde_recovery import DeliveryRecovery
@@ -48,6 +48,7 @@ from .hesp.bde_transaction import (
     EcoSelectionRead,
     FeedbackMismatch,
     ModeRead,
+    SelectionRead,
 )
 from .hesp.bde_window import (
     CYCLE_START,
@@ -71,6 +72,11 @@ from .hesp.decoder import (
 from .hesp.readiness import BOOST_OBSERVE_SECONDS, OBSERVE_SECONDS, ReadinessProbe
 from .hesp.transport import ReadBatch, ReceiptReader, socket_input_pending
 from .p2_binding import binding_for, binding_matches
+
+# Keep the original deadline for accepting the trigger. On a low-latency
+# gateway, leave a short idle interval for the serial direction change.
+_TURNAROUND = 0.004
+_MAX_TURNAROUND = 0.006
 
 # A newer direct reply can contradict a periodic setting. Stored Eco choice
 # (0196) has its own guard and is not the requested or the actual fan level.
@@ -353,6 +359,7 @@ class BdeSession:
         self._recovery = DeliveryRecovery()
         self._timer: asyncio.TimerHandle | None = None
         self._silence_timer: asyncio.TimerHandle | None = None
+        self._turnaround: asyncio.TimerHandle | None = None
         self._lead: _TriggerLead | None = None
         self._probe: tuple[ReceiptReader, ReadinessProbe] | None = None
         self._probe_lead: _ProbeLead | None = None
@@ -641,7 +648,10 @@ class BdeSession:
         if self.pending is None or self.pending.done() or self._action is not action:
             return
         record = self.journal.record
-        if record is not None and action.requested is not None:
+        if isinstance(action, SelectionRead):
+            counts = self._handoff_counts.setdefault("query", {})
+            counts[reason] = counts.get(reason, 0) + 1
+        elif record is not None and action.requested is not None:
             step = action.prepared_step
             self._handoff_stop = _HandoffStop(
                 record.operation_id, step, reason, action.handoff_budget
@@ -724,6 +734,7 @@ class BdeSession:
         if key is not None and key != self.last_key:
             return
         self._take_lead()
+        self._cancel_turnaround()
         if self.pending is not None and not self.pending.done():
             self._cancel_silence_timer()
             self.pending.set_result(False)
@@ -737,6 +748,11 @@ class BdeSession:
         empty_at = lead.empty_at if lead.current() else None
         self._lead = None
         return empty_at
+
+    def _cancel_turnaround(self) -> None:
+        if self._turnaround is not None:
+            self._turnaround.cancel()
+            self._turnaround = None
 
     def _cancel_silence_timer(self) -> None:
         if self._silence_timer is not None:
@@ -919,10 +935,13 @@ class BdeSession:
         else:
             expected = operating_context(key, value)
         status = self.runtime.control_input("raw_0208")
+        valves = self.runtime.control_input("raw_006c")
         if (
             "controller_fan_level" not in self._complete_fan_reports
             or status is None
-            or status.value != expected["stage"].hex()
+            or valves is None
+            or comfort_stage(bytes.fromhex(status.value), bytes.fromhex(valves.value))
+            != expected["stage"]
         ):
             return "controller_fan_level"
         supply = self.runtime.control_input("fan_supply_control")
@@ -1368,6 +1387,7 @@ class BdeSession:
             action.pin_boost_context(
                 self.runtime.control_input("target_temperature").value,
                 self.runtime.control_input("compressor_rpm").value,
+                bytes.fromhex(self.runtime.control_input("raw_006c").value),
             )
         if key == "mode" and current == value and current in ECO_MODES:
             action.eco_selection = self.runtime.control_input("fan_level").value
@@ -1426,6 +1446,7 @@ class BdeSession:
             action.pin_boost_context(
                 self.runtime.control_input("target_temperature").value,
                 self.runtime.control_input("compressor_rpm").value,
+                bytes.fromhex(self.runtime.control_input("raw_006c").value),
             )
         self.already_current = None
         self.interrupt_timing()
@@ -1598,6 +1619,7 @@ class BdeSession:
                 return {"ptc": value, "cooling": True}
         finally:
             self._take_lead()
+            self._cancel_turnaround()
             self._cancel_silence_timer()
             self._reserving = None
             writer = self._writer
@@ -1801,7 +1823,10 @@ class BdeSession:
     def feed(
         self, data: bytes, received_at: float | None, *, batch: ReadBatch | None = None
     ) -> None:
-        """Never await between receiving an isolated trigger and using its slot."""
+        """Only an isolated trigger can reserve a slot. New input cancels it."""
+        if self._turnaround is not None:
+            self.abort()
+            return
         empty_at = self._take_lead()
         previous_in_time = self._previous_read_in_time
         self._previous_read_in_time = False
@@ -1887,6 +1912,17 @@ class BdeSession:
                 and now < received_at + SEND_BUDGET
                 and data.startswith(CYCLE_START)
             )
+            # For a standalone read, an already late trigger is just another
+            # observed rotation. No request has been prepared for this slot.
+            if (
+                isinstance(action, SelectionRead)
+                and previous_in_time
+                and empty_at is not None
+                and empty_at <= received_at <= now
+                and now >= empty_at + SEND_BUDGET
+                and data.startswith(CYCLE_START)
+            ):
+                queued_past_slot = True
             frame = action.feed(
                 data, now, delivered_at=received_at, queued_past_slot=queued_past_slot
             )
@@ -1963,31 +1999,90 @@ class BdeSession:
             if dispatch is None:
                 self._reject_handoff(action, "time_budget")
                 return
-            if frame[0] == 0x31:
-                self._set_started = True
-                self.attempted += 1
-            writer.write(frame)
-            self._last_request = dispatch
-            if frame[0] == 0x31:
-                self._dispatch = dispatch
-            self.sent_bytes += len(frame)
-            self.runtime.application_bytes_sent += len(frame)
-            if writer.transport.get_write_buffer_size():
-                # Drop deferred output instead of flushing into another slot.
-                self.abort()
-                writer.transport.abort()
-                return
-            # Only a new request shortens the running timer. Keep timer
-            # management out of the time-critical path before writer.write.
-            self._watch_silence(action)
-            if frame[0] == 0x31:
-                # Notify only after the time-critical send is fully finished.
-                asyncio.get_running_loop().call_soon(self.runtime._notify_diagnostics)
+            self._schedule_turnaround(action, writer, frame, dispatch)
         except FeedbackMismatch as err:
             self._conflict = err.field
             self.abort()
         except ValueError, OSError, RuntimeError, AttributeError, TypeError:
             self.abort()
+
+    def _schedule_turnaround(self, action, writer, frame, reserved) -> None:
+        # Aim at the centre, allowing for timer rounding in both directions.
+        delay = (_TURNAROUND + _MAX_TURNAROUND) / 2
+        self._turnaround = asyncio.get_running_loop().call_later(
+            delay, self._send_reserved, action, writer, frame, reserved
+        )
+
+    def _send_reserved(self, action, writer, frame: bytes, reserved: float) -> None:
+        if self._action is not action or self._turnaround is None:
+            return
+        self._turnaround = None
+        if self.pending is None or self.pending.done():
+            return
+        try:
+            if (
+                self.runtime.writer is not writer
+                or not self._allowed(action.key)
+                or not bde_operating_conditions(self.runtime, action.key)
+                or self._unprocessed_input()
+                or writer.transport.get_write_buffer_size()
+            ):
+                self._reject_handoff(action, "pending_input")
+                return
+            sock = writer.get_extra_info("socket")
+            if sock is None or select([sock], [sock], [sock], 0) != ([], [sock], []):
+                self._reject_handoff(action, "transport_not_ready")
+                return
+            # Recheck the original command, authorization and step deadline.
+            # A late callback cannot extend the prerequisite or readback period.
+            limit = action.transmission_limit()
+            now = time.monotonic()
+            if (
+                self.pending is None
+                or self.pending.done()
+                or self._action is not action
+            ):
+                return
+            if (
+                limit is None
+                or now > limit
+                or now >= action.deadline
+                or not reserved + _TURNAROUND <= now < reserved + _MAX_TURNAROUND
+            ):
+                self._reject_handoff(action, "time_budget")
+                return
+            self._write_frame(action, writer, frame, now)
+        except (
+            ValueError,
+            OSError,
+            RuntimeError,
+            AttributeError,
+            TypeError,
+            OverflowError,
+        ):
+            self.abort()
+
+    def _write_frame(self, action, writer, frame: bytes, dispatch: float) -> None:
+        if frame[0] == 0x31:
+            self._set_started = True
+            self.attempted += 1
+        writer.write(frame)
+        self._last_request = dispatch
+        if frame[0] == 0x31:
+            self._dispatch = dispatch
+        self.sent_bytes += len(frame)
+        self.runtime.application_bytes_sent += len(frame)
+        if writer.transport.get_write_buffer_size():
+            # Drop deferred output instead of flushing into another slot.
+            self.abort()
+            writer.transport.abort()
+            return
+        # Only a new request shortens the running timer. Keep timer
+        # management out of the time-critical path before writer.write.
+        self._watch_silence(action)
+        if frame[0] == 0x31:
+            # Notify only after the time-critical send is fully finished.
+            asyncio.get_running_loop().call_soon(self.runtime._notify_diagnostics)
 
     def _panel_options(self) -> dict | None:
         """Describe only the reference BDE menu for a fresh regular mode."""

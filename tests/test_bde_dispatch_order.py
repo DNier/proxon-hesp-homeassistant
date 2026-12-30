@@ -67,8 +67,11 @@ async def test_reply_must_follow_socket_dispatch(change, monkeypatch, write, del
     at = await prepare(change) if write else 100 + change.turn * 4.9
 
     with monkeypatch.context() as patch:
+        immediate = bde_session.select
 
         def check(*args):
+            # Delay only the initial socket check. The timer checks it again.
+            patch.setattr(bde_session, "select", immediate)
             patch.setattr(bde_session.time, "monotonic", lambda: at + 0.001)
             return [], args[1], []
 

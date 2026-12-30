@@ -1,4 +1,4 @@
-# P2-Bedienung ab 1.0.0rc3
+# P2-Bedienung in Version 1.0
 
 Unter **Einstellungen → Geräte & Dienste → PROXON HESP → Konfigurieren**
 den P2-Eintrag auswählen und die BDE-Bedienung öffnen. Sechs Rechte sind
@@ -53,7 +53,10 @@ sind weiterhin erforderlich. Bei fehlender Bestätigung sendet HA keinen
 zweiten Stellbefehl.
 
 - [Eco-Auswahl](BDE_ECO.md) trennt gespeicherte Stufe, Anforderung und
-  Reglerstufe. Auto und Wochenprogramm werden weiter am BDE gewählt.
+  Reglerstufe. In beiden Eco-Modi können HA-Automationen die Stufen 1 bis 4
+  per Zeitplan wählen. Eine eigene Stufe „Auto“ gibt es in HA nicht. Am BDE
+  kann die angezeigte Stufe auch aus dem Wochenprogramm stammen. HA ändert
+  diesen Plan nicht. In Komfort gibt es keine manuelle Stufenwahl.
 - [Intensivlüftung](BDE_BOOST.md) hat ein gemeinsames Bedienrecht für
   Schalter und Dauer. Vor dem Ändern der Dauer einmal
   `proxon_hesp.read_bde_boost_preset` aufrufen. Die Restzeit ist geschätzt.
@@ -65,5 +68,8 @@ Komfort und Eco Winter, Sollwerte von 20,5 und 21 °C und die Wärmeelemente
 über 023F mit Kontrolle an 028F wurden am Referenzgerät beobachtet.
 Die weiteren Moduscodes, die Daueränderung über 0195, die direkte
 Kühlfreigabe über 022A sowie der Erhalt beider Freigaben beim Moduswechsel
-sind in diesem Kandidaten zunächst durch Simulation abgedeckt.
-Die Rückmeldung 022C zur Kühlung ist ein eigener Messwert.
+sind bisher in HA simuliert.
+HA las in Komfort die Betriebsart über 0191, die Vorwahl über 0195
+und die Kühlfreigabe über 022A. Die Rückmeldung 022C zur Kühlung ist
+ein eigener Messwert. Bei einem abgebrochenen Versuch zur Änderung der
+Dauer blieb der Zähler für gesendete Stellbefehle auf null.

@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from .bde_feedback import (
     CONTROL_MODES,
     CYCLIC_FIELDS,
+    comfort_stage,
     cyclic_sample,
     operating_context,
     room_sample,
@@ -204,6 +205,10 @@ class BdeTransaction:
         )
         return math.inf if possible else None
 
+    def transmission_limit(self) -> float | None:
+        """Re-evaluate the step limit after the serial turnaround interval."""
+        return self._send_limit() if not self._failed and not self.confirmed else None
+
     def dispatch_time(
         self,
         earliest: float,
@@ -212,7 +217,7 @@ class BdeTransaction:
         *,
         delivered_at: float | None = None,
     ) -> float | None:
-        """Sample the final timestamp only after all budget calculations."""
+        """Reserve the trigger only after all handoff budget calculations."""
         limit = self._send_limit()
         if limit is None:
             self.handoff_budget = {"limits": ["step_unavailable"]}
@@ -315,11 +320,12 @@ class BdeTransaction:
             return "readback"
         return "cyclic_values"
 
-    def pin_boost_context(self, target: float, rpm: float) -> None:
+    def pin_boost_context(self, target: float, rpm: float, valves: bytes) -> None:
         """Hold the actual setpoint and compressor state throughout a fan command."""
         if self.key not in ("boost", "duration") or self.requested is None:
             raise ValueError("Invalid boost context")
         self._pin_fan_context(target, rpm)
+        self._valve_word = valves
 
     def pin_eco_context(self, target: float, rpm: float) -> None:
         """Verify the saved level and demand even when the controller overrides it."""
@@ -358,6 +364,8 @@ class BdeTransaction:
             if not 0 <= rpm <= 10000:
                 raise FeedbackMismatch("rpm")
             return "rpm", bytes([rpm > 0]) + bytes(3)
+        if self.key in ("boost", "duration") and sample and sample[0] == "stage":
+            return "stage", comfort_stage(sample[1], self._valve_word)
         if sample is not None and sample[0] == "valves":
             # A known heating state can start a transaction. Pin the first
             # word, including during reservation, to catch even a brief change.
@@ -574,6 +582,8 @@ class BdeTransaction:
         limit = self._send_limit()
         if limit is None or not now <= limit:
             raise ValueError("No time left for confirmation")
+        if queued_past_slot and isinstance(self, SelectionRead):
+            return None
         if (
             queued_past_slot
             and self.key == "boost"
