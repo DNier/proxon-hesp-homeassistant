@@ -410,7 +410,8 @@ def test_pre_read_does_not_relax_subsequent_write_slot(qualified, cycle):
     qualified.feed(REPLY, _time(392) + 0.024)
     _feed(qualified, cycle, 393, 489)
     qualified.feed(REQUEST, _time(489) - 0.006)
-    _feed(qualified, cycle, 490, 589)
+    # Check the SET at the spoiled trigger itself, before the next clean one.
+    _feed(qualified, cycle, 490, 491)
     assert not qualified.ready
     with pytest.raises(ValueError, match="qualified"):
         qualified.expect(ACK[:8])

@@ -508,7 +508,7 @@ class PreparedPanel:
             except ValueError:
                 pass  # The observed values remain useful without a slot.
             else:
-                if self._window.ready:
+                if self._window.ready_for_panel_review:
                     slot = baseline.trigger
         return replace(panel, ptc=baseline, window_at=slot)
 

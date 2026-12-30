@@ -229,7 +229,7 @@ class BdeWindow(P2Sequence):
         self._last: int | None = None
         self._recent: deque[int] = deque(maxlen=_LEAD_FRAMES)
         self._trigger: int | None = None
-        self._clean = 0
+        self._clean = self._pristine = 0
         self._ready = False
         self._irregular_close = False
         self._expected: bytes | None = None
@@ -241,6 +241,11 @@ class BdeWindow(P2Sequence):
     def ready(self) -> bool:
         """Only the current unconsumed trigger can qualify."""
         return self._ready and not self._failed
+
+    @property
+    def ready_for_panel_review(self) -> bool:
+        """The offline PTC handover requires three consecutive clean lead-ins."""
+        return self.ready and self._pristine >= 3
 
     @property
     def pending(self) -> bool:
@@ -336,7 +341,7 @@ class BdeWindow(P2Sequence):
             self._recent.clear()
             if not self._interior_batch(data, frames):
                 self._trigger = None
-                self._clean = 0
+                self._clean = self._pristine = 0
         for frame in frames:
             if self.pending and self._reply(frame, at):
                 continue
@@ -361,8 +366,9 @@ class BdeWindow(P2Sequence):
                 and 71 * _MS <= recent[-1] - recent[-2] <= 91 * _MS
             )
             if self._trigger is None or not rotation_in_time(at - self._trigger):
-                self._clean = 0
+                self._clean = self._pristine = 0
             self._trigger = at
+            self._pristine = self._pristine + 1 if pristine else 0
             # History measures the actual gap from each trigger to 02DF.
             # Lead-in jitter only disqualifies its own trigger. Both clocks
             # must still qualify the current four frames and all three gaps.
@@ -376,7 +382,7 @@ class BdeWindow(P2Sequence):
             if regular_close(frame, at - self._trigger):
                 self._clean += 1
             else:
-                self._clean = 0
+                self._clean = self._pristine = 0
                 self._irregular_close = True
         self._recent.append(at)
 
@@ -465,7 +471,7 @@ class DeliveryWindow:
             return False
         for w in (self._delivery, self._dispatch):
             w._start = w._trigger = None
-            w._clean = 0
+            w._clean = w._pristine = 0
             w._recent.clear()
             w._last = None
         self._trigger_at = None
