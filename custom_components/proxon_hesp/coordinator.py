@@ -882,6 +882,7 @@ class ProxonRuntime:
         ):
             self._notify()
         if general_due:
+            self._bde_session.refresh_settings(now)
             self._notify_diagnostics()
         self._schedule_expiry()
 

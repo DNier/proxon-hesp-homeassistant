@@ -3,6 +3,13 @@
 Die Abschnitte beschreiben jeweils den Stand bei Veröffentlichung. Für einen
 GitHub-Release wird ausschließlich der Abschnitt seiner Version verwendet.
 
+## 1.0.3 – Freigaben und Intensivdauer automatisch auslesen
+
+- **P2 mit BDE.** Home Assistant kann die Freigaben für Wärmeelemente und aktive Kühlung automatisch anzeigen. In Komfort bleibt die vorgewählte Dauer auch bei ausgeschalteter Intensivlüftung sichtbar.
+- **Aktivierung.** Öffne im HESP-Eintrag **Konfigurieren → BDE-Bedienung konfigurieren** und aktiviere **Freigaben und Vorwahl der Intensivlüftung automatisch auslesen**. Die Option ist standardmäßig aus. Sie sendet ausschließlich Leseanfragen und erteilt keine zusätzlichen Schreibrechte.
+- **Aktualisierung.** Unter stabilen Bedingungen aktualisiert Home Assistant die gespeicherten Werte etwa alle zwei Minuten. Bei Verbindungsverlust verwirft es die Anzeige sofort. Eine Bedienung hat Vorrang. [Details zur P2-Bedienung](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/docs/P2_CONTROL.md#freigaben-und-intensivdauer-automatisch-anzeigen)
+- **Update.** Vor dem Neustart [Aufnahmen sichern](https://github.com/DNier/proxon-hesp-homeassistant/blob/main/docs/CONTROL_UPGRADE.md#vor-dem-neuladen). Nach dem Update Home Assistant neu starten. Bestehende Einstellungen bleiben erhalten.
+
 ## 1.0.2 – Schnellere Betriebsartwechsel an der P2
 
 - **Betriebsart.** Bei einem reinen Moduswechsel liest Home Assistant die Betriebsart, schreibt sie einmal und liest sie direkt zurück. Damit entfallen sechs Leseabfragen. Wer gleichzeitig eine Freigabe ändert, behält den Vergleich der gespeicherten Freigaben.

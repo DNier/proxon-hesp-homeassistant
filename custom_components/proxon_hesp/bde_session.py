@@ -1,4 +1,4 @@
-"""One explicit P2 operation on the current receiver, with no background queue."""
+"""One P2 transaction at a time. Explicit operations take priority over refreshes."""
 
 import asyncio
 import struct
@@ -26,6 +26,7 @@ from .bde_controls import (
 from .bde_journal import BdeJournal, Intent
 from .const import (
     BDE_CONTROL_OPTIONS,
+    CONF_BDE_AUTO_READ,
     CONF_P2_BINDING,
     CONF_P2_REFERENCE_DISPLAY,
     CONF_PROFILE,
@@ -83,6 +84,11 @@ from .p2_binding import binding_for, binding_matches
 # gateway, leave a short idle interval for the serial direction change.
 _TURNAROUND = 0.004
 _MAX_TURNAROUND = 0.006
+
+# These are saved menu choices, not live operating values or write receipts.
+_REFRESH_SECONDS = 120
+_DISPLAY_SECONDS = 300
+_RETRY_SECONDS = 30
 
 # A newer direct reply can contradict a periodic setting. Stored Eco choice
 # (0196) has its own guard and is not the requested or the actual fan level.
@@ -353,6 +359,10 @@ class BdeSession:
         self._panel_replies: dict[str, tuple[float, Reading | None]] = {}
         self._preset_conflict_at: float | None = None
         self._last_choices = None
+        self._display_cache: dict[str, tuple[float, bool | int]] = {}
+        self._refresh_due: dict[str, float] = {}
+        self._refresh_task: asyncio.Task | None = None
+        self._refresh_mode: str | None = None
         self._panel_report: tuple[Reading | None, float | None] | None = None
         self.comfort_target_ready = True
         self._complete_fan_reports: set[str] = set()
@@ -405,6 +415,7 @@ class BdeSession:
         await self._idle.wait()
 
     def disconnect(self) -> None:
+        self._reset_refresh()
         self._mode_stream = ModeStream()
         self._result = None
         self.already_current = None
@@ -582,7 +593,7 @@ class BdeSession:
         """Local progress, distinct from both current telemetry and the audit log."""
         if self.journal.error:
             return "storage_error", self.last_key
-        if self.pending is not None:
+        if self.pending is not None and not self._refreshing:
             return ("confirming" if self._set_started else "preparing"), self.last_key
         record = self.journal.record
         foreign = record is not None and (
@@ -687,10 +698,127 @@ class BdeSession:
             else frozenset()
         )
         if self.permissions != granted:
+            self._reset_refresh()
             self._mode_stream = ModeStream()
             self.abort()
             self._refusal = None
         self.permissions = granted
+
+    @property
+    def auto_read(self) -> bool:
+        return (
+            self.entry is not None
+            and self.entry.options.get(CONF_BDE_AUTO_READ) is True
+            and bool(self.permissions & {"boost", "ptc", "cooling"})
+        )
+
+    @property
+    def _refreshing(self) -> bool:
+        return self._refresh_task is not None and not self._refresh_task.done()
+
+    def _reset_refresh(self) -> None:
+        self._display_cache.clear()
+        self._refresh_due.clear()
+        self._refresh_mode = None
+        if self._refreshing:
+            self.abort()
+
+    def display_setting(self, key: str, mode: str):
+        """Never pass a saved display value to the command journal."""
+        cached = self._display_cache.get(key)
+        if (
+            cached
+            and self.auto_read
+            and self._refresh_mode == mode
+            and 0 <= time.monotonic() - cached[0] < _DISPLAY_SECONDS
+        ):
+            return cached[1]
+        return None
+
+    def displayed_cooling(self, mode: str) -> bool | None:
+        """Prefer the cyclic report. A disagreement must remain visible."""
+        current = self.cooling_readback()
+        if current is not None or not self.auto_read:
+            return current
+        snapshot = self.runtime.cooling_observation.snapshot(time.monotonic()) or {}
+        if snapshot.get("report"):
+            return None
+        cached = self.display_setting("cooling", mode)
+        direct = snapshot.get("readback")
+        if direct and bool(direct["value"]) is not cached:
+            return None
+        return cached
+
+    def refresh_settings(self, now: float) -> None:
+        """Run from the existing expiry sweep. Never queue a second query."""
+        mode = self.panel_mode() if self.auto_read else None
+        if mode != self._refresh_mode:
+            self._reset_refresh()
+            self._refresh_mode = mode
+            self.runtime._notify()
+        if not mode or mode == "off":
+            return
+        expired = [
+            k
+            for k, (at, _) in self._display_cache.items()
+            if now - at >= _DISPLAY_SECONDS
+        ]
+        for key in expired:
+            del self._display_cache[key]
+        if expired:
+            self.runtime._notify()
+        if (
+            self._refreshing
+            or self.pending is not None
+            or self.blocked
+            or self._unprocessed_input()
+        ):
+            return
+        candidates = []
+        if "boost" in self.permissions and self._preset_active() is not None:
+            candidates.append("boost")
+        menu = PanelSettings(mode).menu_choices()
+        if "ptc" in menu and "ptc" in self.permissions and heat_ready(self.runtime):
+            candidates.append("ptc")
+        elif (
+            "cooling" in menu
+            and "cooling" in self.permissions
+            and self.cooling_readback() is None
+            and heat_ready(self.runtime)
+        ):
+            candidates.append("cooling")
+        for key in sorted(candidates, key=lambda k: self._refresh_due.get(k, 0)):
+            if now >= self._refresh_due.get(key, 0) and self._allowed(key):
+                self._refresh_due[key] = now + _RETRY_SECONDS
+                self._refresh_task = self.entry.async_create_background_task(
+                    self.runtime.hass,
+                    self._refresh(key, mode),
+                    "proxon_hesp_bde_read",
+                    eager_start=False,
+                )
+                return
+
+    async def _refresh(self, key: str, mode: str) -> None:
+        if (
+            not self.auto_read
+            or self.panel_mode() != mode
+            or self.blocked
+            or self.pending is not None
+        ):
+            return
+        try:
+            await self._execute(key, None, None, read_only=True, automatic=True)
+        except HomeAssistantError:
+            # A local change or missed slot is normal. Try again on a later sweep.
+            return
+        if self._refresh_mode == mode:
+            self._refresh_due[key] = time.monotonic() + _REFRESH_SECONDS
+
+    async def _yield_to_user(self) -> None:
+        task = self._refresh_task
+        if self._refreshing and task is not asyncio.current_task():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
     def _bound(self) -> bool:
         rt, entry = self.runtime, self.entry
@@ -719,6 +847,7 @@ class BdeSession:
     def _allowed(self, key: str) -> bool:
         return (
             self._bound()
+            and (not self._refreshing or self.auto_read)
             and (self._revision is None or self._revision.matches(self.entry))
             and control_group(key) in self.permissions
             # _bound checks the P2 profile, reference display and the current
@@ -857,6 +986,10 @@ class BdeSession:
                 # Distinguish a rejected mode from the first rotation, which
                 # normally starts with the target before the first 020A.
                 mode = next((r for r in readings if r.key == source), None)
+                if self._refresh_mode and (
+                    not mode or received is None or mode.value != self._refresh_mode
+                ):
+                    self._reset_refresh()
                 if mode is None or (
                     self._last_choices and mode.value != self._last_choices[0]
                 ):
@@ -877,6 +1010,7 @@ class BdeSession:
             else:
                 self._complete_fan_reports.add(source)
         if source == BDE_DURATION_KEY:
+            self._display_cache.pop("duration", None)
             # A repeated ON or OFF skips the direct preset check. A conflicting
             # 0195 is a veto only. Never let the same delivery clear it.
             if (
@@ -1112,6 +1246,12 @@ class BdeSession:
     async def execute(self, key: str, value, *, context: Context | None = None) -> None:
         self._result = None
         try:
+            if key == "duration" and bde_current_value(self.runtime, key) is None:
+                expected = self.display_setting("duration", "comfort")
+                if expected is not None:
+                    check = await self._execute("boost", None, context, read_only=True)
+                    if check["preset_readback_minutes"] != expected:
+                        raise _error("aborted")
             if key == "mode":
                 await self._select_mode(value, context)
             else:
@@ -1227,6 +1367,7 @@ class BdeSession:
         Later steps start with a new panel read and compare the retained
         selections. A local change stops the chain, without a compensating SET.
         """
+        await self._yield_to_user()
         start = self.panel_mode()
         if start is None:
             raise _error("unavailable")
@@ -1363,10 +1504,23 @@ class BdeSession:
         context: Context | None,
         *,
         read_only: bool = False,
+        automatic: bool = False,
         retained: dict | None = None,
         revision: _ControlRevision | None = None,
         mode_read: asyncio.Future[None] | None = None,
     ) -> dict | None:
+        if automatic:
+            if (
+                not read_only
+                or not self.auto_read
+                or asyncio.current_task() is not self._refresh_task
+                or key not in ("boost", "ptc", "cooling")
+                or value is not None
+                or self.blocked
+            ):
+                raise _error("invalid")
+        else:
+            await self._yield_to_user()
         try:
             if key in ("ptc", "cooling"):
                 if not read_only and type(value) is not bool:
@@ -1435,6 +1589,7 @@ class BdeSession:
 
             if (
                 key == "ptc"
+                and not automatic
                 and not retained
                 and mode == "comfort"
                 and self.cooling_report_enabled()
@@ -1505,7 +1660,8 @@ class BdeSession:
             )
         if key == "mode" and current == value and current in ECO_MODES:
             action.eco_selection = self.runtime.control_input("fan_level").value
-        self._refusal = None
+        if not automatic:
+            self._refusal = None
         if (
             key == "eco_level"
             and not read_only
@@ -1521,9 +1677,10 @@ class BdeSession:
         if conflict := self._panel_conflict(
             key, not read_only and current == value, current
         ):
-            self.already_current = None
-            self._refusal = _Refusal(key, panel_conflict=conflict)
-            self._notify_outcome(context)
+            if not automatic:
+                self.already_current = None
+                self._refusal = _Refusal(key, panel_conflict=conflict)
+                self._notify_outcome(context)
             raise _error("panel_conflict")
         # A standalone pair plus 022C is not a direct cooling confirmation.
         # With no joint comparison, check both choices even for a repeated Yes.
@@ -1562,11 +1719,13 @@ class BdeSession:
                 self.runtime.control_input("compressor_rpm").value,
                 bytes.fromhex(self.runtime.control_input("raw_006c").value),
             )
-        self.already_current = None
+        if not automatic:
+            self.already_current = None
         self.interrupt_timing()
         self._idle.clear()
         self._writer = self.runtime.writer
-        self.last_key = key
+        if not automatic:
+            self.last_key = key
         self._set_started = False
         self._dispatch = None
         self._last_request = None
@@ -1579,7 +1738,8 @@ class BdeSession:
         self._revision = revision
         self.pending = asyncio.get_running_loop().create_future()
         self._mode_read = mode_read
-        self.status = "pending"
+        if not automatic:
+            self.status = "pending"
         completed = False
         try:
             self.runtime._notify_diagnostics()
@@ -1616,7 +1776,13 @@ class BdeSession:
                             )
                         )
                     ):
-                        if isinstance(action, PanelChange) and key == "mode":
+                        if automatic:
+                            stream, self._mode_stream = self._mode_stream, ModeStream()
+                            try:
+                                stream.begin_read(action, time.monotonic())
+                            except ValueError:
+                                raise _error("aborted") from None
+                        elif isinstance(action, PanelChange) and key == "mode":
                             stream, self._mode_stream = self._mode_stream, ModeStream()
                             try:
                                 action.use_mode_stream(stream, time.monotonic())
@@ -1667,6 +1833,12 @@ class BdeSession:
                         or self._preset_active() is not current
                     ):
                         raise _error("aborted")
+                    if (
+                        minutes is not None
+                        and self.auto_read
+                        and self._refresh_mode == "comfort"
+                    ):
+                        self._display_cache["duration"] = action.received_at, minutes
                     if self.journal.blocked:
                         if minutes is None:
                             raise _error("aborted")
@@ -1710,6 +1882,10 @@ class BdeSession:
                         time.monotonic(),
                         action.choices.copy(),
                     )
+                    if self.auto_read and self._refresh_mode == action.initial_mode:
+                        for choice, setting in action.choices.items():
+                            if choice in self.permissions:
+                                self._display_cache[choice] = time.monotonic(), setting
                     if self.journal.blocked:
                         await self.journal.resolve("panel", action.choices[key])
                     return {
@@ -1759,6 +1935,13 @@ class BdeSession:
             self._reserving = None
             writer = self._writer
             if (
+                automatic
+                and action.confirmed
+                and self.runtime.writer is writer
+                and self.auto_read
+            ):
+                self._mode_stream = stream
+            elif (
                 isinstance(action, PanelChange)
                 and self.status == "confirmed"
                 and writer is self.runtime.writer
@@ -1772,11 +1955,11 @@ class BdeSession:
             if self.status == "pending":
                 self.status = "unconfirmed" if self._set_started else "aborted"
             try:
-                if read_only:
+                if read_only and not automatic:
                     record = self.journal.record
                     self.status = record.status if record else "idle"
                     self.last_key = record.key if record else None
-                elif self.journal.blocked and not self.journal.error:
+                elif not read_only and self.journal.blocked and not self.journal.error:
                     missing = None
                     if self.status == "unconfirmed":
                         missing = action.missing_confirmation or "unknown"
@@ -1992,7 +2175,11 @@ class BdeSession:
         # observe_reservation still checks each frame for contradictions.
         if self._result is not None and not self._result_matches(self._result):
             self._result = None
-        if self.reference and self._action is None and "mode" in self.permissions:
+        if (
+            self.reference
+            and self._action is None
+            and ("mode" in self.permissions or self.auto_read)
+        ):
             if received_at is None or self.runtime._clock_pending is not None:
                 self._mode_stream = ModeStream()
             else:
@@ -2194,6 +2381,9 @@ class BdeSession:
                 return
             self._schedule_turnaround(action, writer, frame, dispatch)
         except FeedbackMismatch as err:
+            if err.field in ("ptc", "cooling"):
+                self._display_cache.pop(err.field, None)
+                self._last_choices = None
             self._conflict = err.field
             self.abort()
         except ValueError, OSError, RuntimeError, AttributeError, TypeError:
@@ -2297,7 +2487,15 @@ class BdeSession:
             self.abort()
 
     def _write_frame(self, action, writer, frame: bytes, dispatch: float) -> None:
+        if self._refreshing and (
+            not self.auto_read or not frame.startswith(b"\x10\x40\0")
+        ):
+            self.abort()
+            return
         if frame[0] == 0x31:
+            if action.key in ("mode", "ptc", "cooling", "duration"):
+                self._display_cache.clear()
+                self._refresh_due.clear()
             if action.rolling_mode:
                 action.mark_write_attempted()
             self._set_started = True
@@ -2369,6 +2567,14 @@ class BdeSession:
             record = None
         status = record.status if record else self.status
         extra = {}
+        if self.auto_read:
+            extra["auto_read"] = {
+                "pending": self._refreshing,
+                "age_seconds": {
+                    k: int(time.monotonic() - at)
+                    for k, (at, _) in self._display_cache.items()
+                },
+            }
         if (
             self._baseline_wait
             and record

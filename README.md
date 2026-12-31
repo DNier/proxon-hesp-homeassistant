@@ -9,7 +9,7 @@ Das Projekt wird unabhängig von Zimmermann entwickelt. Der Hersteller
 unterstützt die [externe HESP-Auswertung](docs/MANUFACTURER_INFORMATION.md)
 nicht. [English overview](README.en.md)
 
-**Version 1.0.2 für die P2 mit BDE und die T300 mit Software 0038.**
+**Version 1.0.3 für die P2 mit BDE und die T300 mit Software 0038.**
 Die [P2-Bedienung](docs/P2_CONTROL.md) umfasst fünf
 Betriebsarten, getrennte Freigaben für Wärmeelemente und aktive Kühlung,
 den zentralen Sollwert, feste Eco-Stufen und die Intensivlüftung mit Dauer.
@@ -203,11 +203,18 @@ Für den normalen Betrieb empfehlen wir die stabile Version.
 
 **P2-Bedienung freigeben.** Im HESP-Eintrag unter **Konfigurieren** die
 **BDE-Anzeige für P2-Referenzgerät** und **BDE-Bedienung konfigurieren**
-wählen. Alle fünf Rechte sind zunächst aus. Ihre Freigabe startet keine
-Abfrage. Prüfe vor der Auswahl deine Automationen. Bereits die
+wählen. Alle sechs Rechte sind zunächst aus. Prüfe vor der Auswahl deine
+Automationen. Bereits die
 Referenzauswahl kann die Schaltfläche für den Uhrabgleich wieder
 nutzbar machen. Ein Wechsel der Gateway-Adresse oder des Ports setzt die
-P2-Auswahl, die Bedienrechte und beide Uhrenautomatiken zurück.
+P2-Auswahl, die Bedienrechte, das automatische Auslesen und beide Uhrenautomatiken zurück.
+
+**Freigaben und Vorwahl der Intensivlüftung automatisch auslesen** ist eine
+separate Option in der BDE-Bedienung. Damit zeigt Home Assistant die
+Freigaben für Wärmeelemente und aktive Kühlung sowie in Komfort die
+eingestellte Dauer auch bei ausgeschalteter Intensivlüftung an.
+Die [automatischen Leseabfragen](docs/P2_CONTROL.md#freigaben-und-intensivdauer-automatisch-anzeigen)
+sind standardmäßig aus und erteilen keine zusätzlichen Schreibrechte.
 
 Mit Administratorrechten und ausgewähltem P2-Referenzgerät kannst du seit
 0.19.0 über `proxon_hesp.get_p2_receive_timing` den

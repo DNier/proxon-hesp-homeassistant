@@ -941,7 +941,7 @@
           "event_capture_enabled": "Puffert bis zu 180 Sekunden vor und nach Verdichterstart, Verdichterstopp oder einem Wechsel von Bit 28 (0x0208). Die vier neuesten Aufnahmen bleiben beim Neuladen desselben Anschlusses im Arbeitsspeicher. Vor einem HA-Neustart herunterladen.",
           "p2_reference_display": "Nur für P2 mit LT-ZIM V1.6 und BDE Comfort. Setzt das Modell auf PROXON P2 (HESP) und erweitert die Auswertung der oberen grünen LED, der Betriebsanzeige und der Luftstufe laut Steuerung. Eine aktivierte Schaltfläche für den Zeitabgleich kann damit auch für bestehende Automationen wieder nutzbar werden.",
           "outdoor_temperature_sensor": "Unabhängigen, möglichst schattigen Außenfühler in °C oder °F wählen. Für den Vergleich die Diagnose „Frischluftabweichung“ am Gerät aktivieren. Leeren beendet den Vergleich.",
-          "configure_bde_controls": "Öffnet die sechs BDE-Berechtigungen im nächsten Schritt. Sonst bleiben sie unverändert. Wenn du die P2-Anzeige abwählst, entziehst du alle sechs Rechte und schaltest den automatischen Zeitabgleich bei Zeitumstellung und Wiederverbindung aus."
+          "configure_bde_controls": "Im nächsten Schritt kannst du die sechs BDE-Berechtigungen und das automatische Auslesen ändern. Sonst bleiben sie unverändert. Wenn du die P2-Anzeige abwählst, entziehst du alle sechs Rechte und deaktivierst das automatische Auslesen sowie den Zeitabgleich bei Zeitumstellung und Wiederverbindung."
         }
       },
       "t300": {
@@ -987,22 +987,24 @@
       },
       "bde_controls": {
         "title": "P2 · BDE-Bedienung (experimentell)",
-        "description": "Für P2 mit LT-ZIM V1.6 und BDE Comfort. Wähle die Funktionen, die du auch für Automationen freigeben möchtest. Speichern sendet keine Befehle. Beende die Intensivlüftung vor anderen Änderungen. Die Bedienung am BDE hat Vorrang.",
+        "description": "Für P2 mit LT-ZIM V1.6 und BDE Comfort. Wähle die Funktionen, die du auch für Automationen freigeben möchtest. Speichern ändert keine Einstellungen am BDE. Beende die Intensivlüftung vor anderen Änderungen. Die Bedienung am BDE hat Vorrang.",
         "data": {
           "bde_control_mode": "Betriebsart ändern",
           "bde_control_eco_level": "Feste Luftstufe ändern (Eco Winter und Sommer, 1 bis 4)",
           "bde_control_target": "Zentrale Solltemperatur ändern (18 bis 30 °C)",
           "bde_control_boost": "Intensivlüftung schalten und Dauer vorwählen (Komfort)",
           "bde_control_ptc": "Freigabe der Wärmeelemente ändern",
-          "bde_control_cooling": "Freigabe der aktiven Kühlung ändern"
+          "bde_control_cooling": "Freigabe der aktiven Kühlung ändern",
+          "bde_auto_read": "Freigaben und Vorwahl der Intensivlüftung automatisch auslesen"
         },
         "data_description": {
           "bde_control_mode": "Komfort, Eco Winter, Eco Sommer, Ofen oder Aus. Der Betriebsartwechsel allein sendet keine Änderung der Freigaben.",
           "bde_control_eco_level": "Die Auswahl zeigt die Anforderung. Die Reglerstufe und die direkt gelesene Stufe stehen separat in den Details. Auto und Wochenplan bleiben am BDE.",
-          "bde_control_boost": "Erlaubt auch Automationen, die Intensivlüftung zu schalten und 30 bis 120 Minuten in Fünferschritten vorzuwählen. Lies die Vorwahl vor der Änderung am BDE aus. Änderungen der Dauer sind bisher nur simuliert.",
+          "bde_control_boost": "Erlaubt auch Automationen, die Intensivlüftung zu schalten und 30 bis 120 Minuten in Fünferschritten vorzuwählen. Zum Ändern der Vorwahl ist ein aktueller Lesewert vom BDE erforderlich. Änderungen der Dauer sind bisher nur simuliert.",
           "bde_control_target": "In allen Betriebsarten außer Aus in Schritten von 0,5 °C. Die Raumthermostate bleiben unverändert.",
           "bde_control_ptc": "In Komfort, Eco Winter und Ofen. Die Freigabe zeigt an, ob die Wärmeelemente verwendet werden dürfen.",
-          "bde_control_cooling": "In Komfort und Eco Sommer. Die Freigabe erlaubt aktiven Kühlbetrieb bei Bedarf."
+          "bde_control_cooling": "In Komfort und Eco Sommer. Die Freigabe erlaubt aktiven Kühlbetrieb bei Bedarf.",
+          "bde_auto_read": "Home Assistant fragt die Freigaben für Wärmeelemente und Kühlung sowie die vorgewählte Dauer direkt am BDE ab. Das gilt nur für aktivierte Funktionen und erteilt keine zusätzlichen Schreibrechte."
         }
       }
     },

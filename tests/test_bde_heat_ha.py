@@ -395,3 +395,71 @@ async def test_no_toggle_or_write_without_grant(hass, heating):
             await service(hass, heating, name, Context(), **fields)
     assert session.journal.record is None
     writer.write.assert_not_called()
+
+
+async def test_auto_read_idle_comfort(hass, monkeypatch, tmp_path):
+    """Both stored values arrive with boost off, without a SET or journal entry."""
+    from custom_components.proxon_hesp.const import CONF_BDE_AUTO_READ
+    from tests.test_bde_transaction import reply
+
+    hass.config.config_dir = str(tmp_path)
+    entry = create_entry(
+        hass,
+        {
+            REF: True,
+            GRANTS["boost"]: True,
+            GRANTS["ptc"]: True,
+            CONF_BDE_AUTO_READ: True,
+        },
+    )
+    monkeypatch.setattr(panel, "create_entry", lambda *_: entry)
+    regular = panel.cycle(COMFORT)
+    for i, point in enumerate(range(0x2D0, 0x2D6)):
+        regular[81 + 2 * i] = frame("108000", point, b"\x01\0")
+        regular[82 + 2 * i] = frame("224000", point, bytes(4))
+    regular[57] = frame("118000", 0x022C, bytes((1, 0)))
+    monkeypatch.setattr(panel, "cycle", lambda _: regular)
+    expected = [
+        (query(0x195), reply(0x195, 30)),
+        (query(0x191), reply(0x191, COMFORT.mode)),
+        *(
+            (query(dp), frame("124000", dp, bytes((dp == 0x22A, 0))))
+            for dp in (0x22A, 0x23F, 0x28F)
+        ),
+    ]
+    async with panel.replay(hass, monkeypatch, COMFORT) as (session, writer, feed):
+        for turn in range(4):
+            for i, raw in enumerate(regular):
+                at = 101 + turn * 4.9 + (i // 2 * 100 + i % 2 * 80) / 1000
+                n = writer.write.call_count
+                await feed(at, raw)
+                if writer.write.call_count > n:
+                    packet, response = expected[n]
+                    assert writer.write.call_args == call(packet)
+                    await feed(at + 0.021, response)
+                if session.pending is not None and session.pending.done():
+                    await session._refresh_task
+            if turn in (0, 1):
+                session.refresh_settings(at)
+                await asyncio.sleep(0)
+        assert writer.write.call_count == len(expected)
+        assert session.attempted == 0 and session.journal.record is None
+        assert session.command_status() == ("idle", None)
+        assert hass.states.is_state(ids(hass)["ptc"], "off")
+        duration = er.async_get(hass).async_get_entity_id(
+            "number", DOMAIN, "panel_bde_control_duration"
+        )
+        assert float(hass.states.get(duration).state) == 30
+        assert session.display_setting("ptc", "comfort") is False
+        assert session.display_setting("duration", "comfort") == 30
+        assert session.display_setting("ptc", "eco_winter") is None
+        with monkeypatch.context() as tick:
+            tick.setattr(panel.bde_session.time, "monotonic", lambda: at + 40)
+            assert session.heat_readback() is None
+            assert session.display_setting("ptc", "comfort") is False
+            assert session.display_setting("duration", "comfort") == 30
+            tick.setattr(panel.bde_session.time, "monotonic", lambda: at + 301)
+            assert session.display_setting("duration", "comfort") is None
+        await feed(at + 1, None)
+        assert session.display_setting("ptc", "comfort") is None
+        assert session.display_setting("duration", "comfort") is None

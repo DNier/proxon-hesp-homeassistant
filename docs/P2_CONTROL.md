@@ -17,6 +17,24 @@ Ein fehlender Messwert bleibt unbekannt. „Entfällt“ beschreibt eine im
 Menü fehlende Frage. Die Freigabe für Wärmeelemente sagt nichts darüber
 aus, ob gerade ein Heizelement eingeschaltet ist.
 
+### Freigaben und Intensivdauer automatisch anzeigen
+
+Die optionale automatische Abfrage ist zunächst aus. Sie gilt nur für die
+aktivierten Funktionen am P2-Referenzgerät und vergibt keine Schreibrechte.
+Home Assistant verwendet die regelmäßigen Meldungen für Kühlfreigabe und
+angeforderte Eco-Stufe. Für die Wärmeelemente vergleicht es die beiden
+direkten Antworten `023F` und `028F`. In Komfort liest es die Vorwahl
+`0195` auch bei ausgeschalteter Intensivlüftung. Die Vorwahl ist unabhängig
+von der verbleibenden Laufzeit.
+
+Nach dem Verbindungsaufbau und nach einem Betriebsartwechsel wartet HA auf
+passende Meldungen. Bei gleichbleibendem Betrieb aktualisiert HA die
+Einstellungen etwa alle zwei Minuten. Fällt eine Abfrage aus, bleibt der
+bestätigte Wert bis zu fünf Minuten sichtbar. Bei einem Verbindungsabbruch
+verwirft HA die Anzeige sofort. Eine Bedienung hat Vorrang und erfordert
+weiterhin eine aktuelle Prüfung. Im rein passiven Betrieb bleibt die
+automatische Abfrage ausgeschaltet.
+
 ## Betriebsart und Freigaben
 
 HA beobachtet den Bus bereits vor dem Wechsel. Die Luftstromkarte
@@ -86,8 +104,9 @@ zweiten Stellbefehl.
   kann die angezeigte Stufe auch aus dem Wochenprogramm stammen. HA ändert
   diesen Plan nicht. In Komfort gibt es keine manuelle Stufenwahl.
 - [Intensivlüftung](BDE_BOOST.md) hat ein gemeinsames Bedienrecht für
-  Schalter und Dauer. Vor dem Ändern der Dauer einmal
-  `proxon_hesp.read_bde_boost_preset` aufrufen. Die Restzeit ist geschätzt.
+  Schalter und Dauer. Bei ausgeschalteter automatischer Abfrage kannst du
+  die Vorwahl mit `proxon_hesp.read_bde_boost_preset` abrufen.
+  Die Restzeit ist geschätzt.
 
 ## Nachweis am Referenzgerät
 

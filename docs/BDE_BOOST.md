@@ -6,10 +6,13 @@ to start or stop ventilation. Changing the number leaves the switch alone.
 
 ## Set a duration
 
-1. In Comfort, run `proxon_hesp.read_bde_boost_preset` for the P2 entry.
-   The action requires control of the enabled boost switch.
-2. Select **30 to 120 minutes in five-minute steps** while the reading is
-   fresh. The number becomes unavailable after 30 seconds without a reading.
+1. In Comfort, wait for the automatic reading or run
+   `proxon_hesp.read_bde_boost_preset` for the P2 entry. The manual action
+   requires control of the enabled boost switch.
+2. Select **30 to 120 minutes in five-minute steps**. With automatic
+   reads enabled, the last confirmed preset can stay visible for up to
+   five minutes while connected, even when boost is off. A manual reading
+   alone expires after 30 seconds.
 3. Check the panel. Home Assistant reads the previous value again, writes
    only `0195` once and requires both an acknowledgement and an exact new
    readback. A different starting value cancels the change.

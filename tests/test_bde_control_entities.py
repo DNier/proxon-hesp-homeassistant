@@ -546,12 +546,33 @@ async def test_permission_form_is_explicit_and_stale_submission_aborts(hass):
     error = await flow.async_configure(form["flow_id"], {MENU: True})
     assert error["errors"] == {REF: "bde_reference_required"}
     options = await flow.async_configure(form["flow_id"], {REF: True, MENU: True})
-    assert options["data_schema"]({}) == dict.fromkeys(ALL, False)
+    assert options["data_schema"]({}) == dict.fromkeys(
+        {*ALL, c.CONF_BDE_AUTO_READ}, False
+    )
     assert entry.options == {}
     hass.config_entries.async_update_entry(entry, options={"other": 1})
     result = await flow.async_configure(form["flow_id"], ALL)
     assert result["reason"] == "options_changed"
     assert entry.options == {"other": 1}
+
+
+async def test_auto_read_is_separate_from_control_grants(hass):
+    auto = c.CONF_BDE_AUTO_READ
+    entry = create_entry(hass, {REF: True, GRANTS["ptc"]: True})
+    flow = hass.config_entries.options
+    for previous, selected in ((False, True), (True, False)):
+        form = await flow.async_init(entry.entry_id)
+        review = await flow.async_configure(form["flow_id"], {MENU: True})
+        assert review["data_schema"]({})[auto] is previous
+        await flow.async_configure(form["flow_id"], {auto: selected})
+        assert (auto in entry.options) is selected
+        assert bde_permissions(entry) == {"ptc"}
+
+    await edit(hass, entry, {auto: True, GRANTS["ptc"]: False})
+    assert entry.options[auto] is True and not bde_permissions(entry)
+    form = await flow.async_init(entry.entry_id)
+    await flow.async_configure(form["flow_id"], {REF: False})
+    assert auto not in entry.options
 
 
 @pytest.mark.parametrize("review", [False, True])
@@ -637,7 +658,9 @@ async def test_reselecting_reference_cannot_revive_old_permissions(hass):
 
 async def test_reconfiguring_endpoint_clears_grants(hass):
     clocks = {c.CONF_AUTO_CLOCK_SYNC: True, c.CONF_RECONNECT_CLOCK_SYNC: True}
-    entry = create_entry(hass, {REF: True, **ALL, **clocks, "other": 2})
+    entry = create_entry(
+        hass, {REF: True, **ALL, **clocks, c.CONF_BDE_AUTO_READ: True, "other": 2}
+    )
     flow = hass.config_entries.options
     old_form = await flow.async_init(entry.entry_id)
     with (
@@ -676,7 +699,8 @@ def test_control_labels(name):
     assert set(status["state_attributes"]["setting"]["state"]) == {*GRANTS, "duration"}
     assert set(status["state_attributes"]["conflict"]["state"]) == FEEDBACK_FIELDS
     assert strings["config"]["abort"]["already_in_progress"]
-    assert set(strings["options"]["step"]["bde_controls"]["data"]) == set(ALL)
+    fields = strings["options"]["step"]["bde_controls"]["data"]
+    assert set(fields) == {*ALL, c.CONF_BDE_AUTO_READ}
     for key, platform in DOMAINS.items():
         assert strings["entity"][platform][GRANTS[key]]["name"]
 

@@ -941,7 +941,7 @@
           "event_capture_enabled": "Buffers up to 180 seconds before and after a compressor start, stop or change of bit 28 (0x0208). Keeps the four latest recordings in memory across reloads of the same connection. Download them before restarting Home Assistant.",
           "p2_reference_display": "Only for a P2 with LT-ZIM V1.6 and BDE Comfort. Sets the model to PROXON P2 (HESP) and extends interpretation of the upper green LED, panel display and controller fan level. If enabled, the clock sync button may become available to existing automations again.",
           "outdoor_temperature_sensor": "Choose an independent outdoor sensor in °C or °F, preferably in shade. Enable the “Fresh air deviation” diagnostic on the device. Clear this field to stop comparing.",
-          "configure_bde_controls": "Review the six BDE permissions in the next step. Otherwise they stay unchanged. Deselecting the P2 display revokes all six permissions and turns off automatic clock sync for both daylight saving changes and reconnections."
+          "configure_bde_controls": "Review the six BDE permissions and automatic reads in the next step. Otherwise they stay unchanged. Deselecting the P2 display revokes all six permissions and turns off automatic reads and clock sync on daylight saving changes and reconnections."
         }
       },
       "t300": {
@@ -987,22 +987,24 @@
       },
       "bde_controls": {
         "title": "P2 · BDE controls (experimental)",
-        "description": "For P2 with LT-ZIM V1.6 and BDE Comfort. Select the controls you want to enable, including for automations. Saving sends no commands. Stop intensive ventilation before other changes. Local panel operation takes priority.",
+        "description": "For P2 with LT-ZIM V1.6 and BDE Comfort. Select the controls you want to enable, including for automations. Saving does not change settings on the panel. Stop intensive ventilation before other changes. Local panel operation takes priority.",
         "data": {
           "bde_control_mode": "Change operating mode",
           "bde_control_eco_level": "Change fixed fan level (Eco winter and summer, 1 to 4)",
           "bde_control_target": "Change central target temperature (18 to 30 °C)",
           "bde_control_boost": "Switch intensive ventilation and set its duration (Comfort)",
           "bde_control_ptc": "Change heating element permission",
-          "bde_control_cooling": "Change active cooling permission"
+          "bde_control_cooling": "Change active cooling permission",
+          "bde_auto_read": "Automatically read permissions and the intensive ventilation preset"
         },
         "data_description": {
           "bde_control_mode": "Comfort, Eco winter, Eco summer, Stove or Off. Selecting a mode alone sends no change to the permissions.",
           "bde_control_eco_level": "The selector shows demand. Its details show the controller level and the level read directly from the panel. Use the panel for Auto and the weekly schedule.",
-          "bde_control_boost": "Allows automations to switch intensive ventilation and set a preset of 30 to 120 minutes in five-minute steps. Read the panel preset before changing it. Preset changes have only been tested in simulation.",
+          "bde_control_boost": "Allows automations to switch intensive ventilation and set a preset of 30 to 120 minutes in five-minute steps. Changing the preset requires a current reading from the panel. Preset changes have only been tested in simulation.",
           "bde_control_target": "In all modes except Off, in 0.5 °C steps. Room thermostats are unaffected.",
           "bde_control_ptc": "In Comfort, Eco winter and Stove. This permission indicates whether heating elements may be used.",
-          "bde_control_cooling": "In Comfort and Eco summer. This permission allows active cooling when needed."
+          "bde_control_cooling": "In Comfort and Eco summer. This permission allows active cooling when needed.",
+          "bde_auto_read": "Home Assistant sends read requests to the panel for heating element and cooling permissions and the preset duration. Only enabled controls are queried. This option grants no additional control."
         }
       }
     },

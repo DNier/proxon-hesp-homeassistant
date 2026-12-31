@@ -260,7 +260,7 @@ OPTIONS = {
         "configure_bde_controls",
         "outdoor_temperature_sensor",
     },
-    "bde_controls": ALL.keys(),
+    "bde_controls": {*ALL, c.CONF_BDE_AUTO_READ},
     "t300": {
         "t300_extra_readings",
         "t300_clock_after_gap",

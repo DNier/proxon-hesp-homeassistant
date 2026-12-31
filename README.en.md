@@ -7,7 +7,7 @@ the system.
 
 This is an independent community project. [Deutsche Hauptdokumentation](README.md)
 
-**Version 1.0.2 for the P2 with BDE and T300 software 0038.**
+**Version 1.0.3 for the P2 with BDE and T300 software 0038.**
 It supports separate permissions for heating elements and active cooling,
 a boost duration control and optional [T300 clock correction](docs/T300.md#uhr-automatisch-stellen).
 Keep the existing entries and export recordings before restarting HA.
@@ -67,12 +67,18 @@ boards, panel and bus segment with the [compatibility guide](docs/COMPATIBILITY.
    Software `0038` and the unit ID alone cannot uniquely identify the tank.
 
 **Enable P2 controls.** Open **Configure** on the HESP entry and select
-**P2 reference BDE display** and **Configure BDE controls**. All five
-permissions default to off. Granting access starts no queries.
+**P2 reference BDE display** and **Configure BDE controls**. All six
+permissions default to off.
 Review automations before granting access.
 Selecting the reference display alone can make the clock sync button
 available again. Changing the gateway host or port clears the P2 selection,
-its control permissions and both automatic clock settings.
+its control permissions, automatic reads and both automatic clock settings.
+
+**Automatically read permissions and the intensive ventilation preset**
+is a separate option in the BDE controls. It keeps heating element and
+cooling permissions visible and shows the preset duration in Comfort
+even when boost is off. Automatic reads default to off and grant no
+additional write permissions.
 
 Since 0.19.0, administrators with the P2 reference option selected can
 use `proxon_hesp.get_p2_receive_timing` to
@@ -146,7 +152,8 @@ For the HESP profile:
   one cooling context on the reference P2.
 - With **P2 reference BDE display** enabled, diagnostics show recent
   [panel replies](docs/BDE_READBACKS.md) for mode, central target, reported
-  level, requested level, stored Eco level, boost and preset. No polling is added.
+  level, requested level, stored Eco level, boost and preset. Exporting
+  diagnostics sends no queries.
 - On the reference P2, **Intensive ventilation active** shows the requested
   and reported levels when both are available, even without control permission.
   The [timer](docs/BDE_CONTROLS_UI.md#intensive-ventilation-timer) separates
