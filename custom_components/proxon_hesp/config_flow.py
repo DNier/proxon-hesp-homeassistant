@@ -19,6 +19,7 @@ from homeassistant.helpers import selector
 from .capture import DURATION, MAX_DURATION, MIN_DURATION, validate_duration
 from .const import (
     BDE_CONTROL_OPTIONS,
+    CONF_BDE_AUTO_READ,
     CONF_CAPTURE_DURATION,
     CONF_EVENT_CAPTURE,
     CONF_OUTDOOR_TEMPERATURE_SENSOR,
@@ -52,10 +53,7 @@ from .t300_options import T300OptionsFlow, t300_acquiring
 from .t300_reconfigure import T300BindingChange
 
 _CONFIGURE_BDE = "configure_bde_controls"
-
-
-def _without_bde_controls(options):
-    return {k: v for k, v in options.items() if k not in BDE_CONTROL_OPTIONS.values()}
+_BDE_FIELDS = (*BDE_CONTROL_OPTIONS.values(), CONF_BDE_AUTO_READ)
 
 
 class ProxonConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -423,19 +421,19 @@ class ProxonOptionsFlow(OptionsFlow):
         if self._changed():
             return self.async_abort(reason="options_changed")
         options = self._pending_options
-        fields = BDE_CONTROL_OPTIONS.values()
         if user_input is not None:
-            options = _without_bde_controls(options)
-            for field in fields:
+            for field in _BDE_FIELDS:
                 if user_input.get(field) is True:
                     options[field] = True
+                else:
+                    options.pop(field, None)
             return self.async_create_entry(data=options)
         return self.async_show_form(
             step_id="bde_controls",
             data_schema=vol.Schema(
                 {
                     vol.Required(key, default=options.get(key) is True): bool
-                    for key in fields
+                    for key in _BDE_FIELDS
                 }
             ),
         )

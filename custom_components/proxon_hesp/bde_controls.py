@@ -213,10 +213,18 @@ def _reported_value(runtime, key: str) -> str | int | float | bool | None:
         active = value("intensive_ventilation")
         if key == "boost":
             return active if type(active) is bool else None
-        return (runtime.boost_status() or {}).get("preset_readback_minutes")
+        status = runtime.boost_status() or {}
+        if "unconfirmed_preset_code" in status:
+            return None
+        return status.get(
+            "preset_readback_minutes"
+        ) or runtime._bde_session.display_setting("duration", mode)
     if key in ("ptc", "cooling") and key in PanelSettings(mode).menu_choices():
         session = runtime._bde_session
-        return session.heat_readback() if key == "ptc" else session.cooling_readback()
+        if key == "cooling":
+            return session.displayed_cooling(mode)
+        heat = session.heat_readback()
+        return heat if heat is not None else session.display_setting("ptc", mode)
     return None
 
 
@@ -366,6 +374,14 @@ class BdeControl(Entity):
         if self._key == "ptc":
             return bool if permission_ready(self._runtime, self._key) else None
         baseline = bde_current_value(self._runtime, self._key)
+        if (
+            self._key == "duration"
+            and baseline is None
+            and _boost_baseline(self._runtime)[0] is not None
+        ):
+            # The cached value only permits asking for a fresh comparison.
+            if type(self._current_value()) is int:
+                return int
         return type(baseline) if baseline is not None else None
 
     def _granted(self, *, for_display: bool = False) -> bool:

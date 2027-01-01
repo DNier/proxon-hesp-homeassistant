@@ -108,6 +108,24 @@ class ModeStream(DeliveryWindow):
         self.samples = {}
         self._modes = deque(maxlen=3)
 
+    def begin_read(self, action, now):
+        """Reuse only fresh telemetry. Each GET needs its own live slot."""
+        if (
+            action.requested is not None
+            or any(step.write for step in action._steps)
+            or self.pending
+            or not self.at_frame_boundary
+        ):
+            raise ValueError("Invalid BDE read stream")
+        action.rolling_mode = True
+        action._gate = self
+        for key, (value, received) in self.samples.items():
+            if key in action._initial and 0 <= now - received <= 5.5:
+                if value != action._initial[key]:
+                    raise FeedbackMismatch(key)
+                action._counts[key] = 1
+                action._observed[key] = received
+
     def stable_mode(self, now):
         """Reconcile only 020A, independently of demand and forced fan stage."""
         if len(self._modes) != 3 or not self.at_frame_boundary:

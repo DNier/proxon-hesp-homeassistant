@@ -51,6 +51,7 @@ CONF_AUTO_CLOCK_SYNC = "auto_clock_sync"
 CONF_RECONNECT_CLOCK_SYNC = "reconnect_clock_sync"
 CONF_P2_REFERENCE_DISPLAY = "p2_reference_display"
 CONF_P2_BINDING = "p2_reference_binding"
+CONF_BDE_AUTO_READ = "bde_auto_read"
 
 # Full payloads with independently observed MV-Abtau indications.
 DEFROST_VALVE_BIT = 7

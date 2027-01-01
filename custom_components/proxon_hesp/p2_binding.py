@@ -10,6 +10,7 @@ from homeassistant.core import HomeAssistant, callback
 from .const import (
     BDE_CONTROL_OPTIONS,
     CONF_AUTO_CLOCK_SYNC,
+    CONF_BDE_AUTO_READ,
     CONF_P2_BINDING,
     CONF_P2_REFERENCE_DISPLAY,
     CONF_PROFILE,
@@ -39,9 +40,10 @@ def binding_matches(entry: ConfigEntry) -> bool:
 
 
 def without_write_permissions(options):
-    """Clear individual grants and the automatic clock preferences together."""
+    """Clear control grants, automatic reads and clock preferences together."""
     exclude = {
         *BDE_CONTROL_OPTIONS.values(),
+        CONF_BDE_AUTO_READ,
         CONF_AUTO_CLOCK_SYNC,
         CONF_RECONNECT_CLOCK_SYNC,
         CONF_P2_BINDING,
